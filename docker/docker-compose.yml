@@ -31,6 +31,14 @@ services:
       MONGO_URI: mongodb://mongo:27017/allergymap
       SECRET_KEY: ${SECRET_KEY:-change-me}
       GOOGLE_POLLEN_API_KEY: ${GOOGLE_POLLEN_API_KEY:-}
+      # Accounts: plain http://localhost, behind the nginx `frontend` proxy.
+      SESSION_COOKIE_SECURE: "false"
+      TRUSTED_PROXY_COUNT: "1"
+      # Email: "console" prints sign-up / reset codes to this service's log.
+      MAIL_BACKEND: ${MAIL_BACKEND:-console}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      APP_BASE_URL: ${APP_BASE_URL:-}
     ports:
       - "5000:5000"
 

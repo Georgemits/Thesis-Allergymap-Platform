@@ -41,7 +41,9 @@ Document shape:
         # Google Maps Platform Pollen API, daily Universal Pollen Index (0-5).
         # None when pollen_source == "open_meteo" (Google unavailable / skipped).
         "overall": {"grass": {"value": int, "category": str, "in_season": bool}, "tree": {...}, "weed": {...}},
-        "plants":  {"olive": {"value": int, "category": str, "in_season": bool}, "graminales": {...}, ...},
+        "plants":  {"olive": {"value": int, "category": str, "in_season": bool}, "grass": {...}, ...},
+        # plant keys as mapped by PLANT_CODE_MAP in data_collection/google_pollen_fetcher.py
+        # (GRAMINALES -> "grass", OLIVE -> "olive", ...; unmapped codes kept lower-cased)
     } | None,
     "pollen_source": "google" | "open_meteo",   # which provider's UPI is attached
     "pollen_source_fallback_reason": str,        # present only on a Google->Open-Meteo fallback

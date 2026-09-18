@@ -43,6 +43,14 @@ from Open-Meteo and the platform is fully functional. Supplying a Google Maps
 Platform key with the Pollen API enabled promotes Google to the primary pollen
 source, with Open-Meteo as the fallback and historical backfill provider.
 
+**Creating an account needs no email setup.** Locally the backend does not
+send email: the 6-digit sign-up (or password-reset) code is printed in the
+backend log instead. Keep this running in a second terminal while you sign up:
+
+```bash
+docker compose logs -f backend
+```
+
 ---
 
 ## What's Inside
@@ -54,33 +62,51 @@ Thesis-Allargymap-Platform/
 │   ├── run.py                 ← Start the server with: python run.py
 │   ├── requirements.txt       ← Python packages needed
 │   ├── .env.example           ← Copy this to .env before running (incl. GOOGLE_POLLEN_API_KEY)
+│   ├── requirements-dev.txt   ← Adds mongomock for the route-level tests
 │   ├── README.md               ← Backend-specific notes
+│   ├── scripts/
+│   │   └── cleanup_device_identity.py ← One-off removal of pre-account leftovers
 │   └── app/
 │       ├── __init__.py        ← App setup (registers all routes)
 │       ├── config.py          ← Dev / Production settings
 │       ├── extensions.py      ← MongoDB connection
 │       ├── models/            ← Data structure definitions
+│       │   ├── user.py        ← Account (email + password hash)
+│       │   ├── allergy_profile.py ← Declarable allergens + severity
 │       │   ├── report.py      ← Symptom report (what users submit)
 │       │   └── env_snapshot.py← Environmental data (pollen, weather)
+│       ├── db_indexes.py      ← MongoDB indexes, created on startup
 │       ├── routes/
 │       │   ├── health.py      ← GET /health  (just checks the server is alive)
-│       │   ├── users.py       ← POST/GET/DELETE /api/users/me (anonymous identity)
+│       │   ├── auth.py        ← /api/auth/... (sign up with an emailed code, sign in, reset password)
+│       │   ├── users.py       ← DELETE /api/users/me (erase your account)
+│       │   ├── profiles.py    ← /api/profiles/... (allergy profile)
 │       │   ├── correlations.py ← GET /api/correlations   (symptoms vs environment)
 │       │   ├── reports.py     ← POST/GET /api/reports  (user symptom reports)
-│       │   └── env_data.py    ← GET /api/env/...       (environmental data)
+│       │   └── env_data.py    ← GET /api/env/...       (environmental data, landing map)
+│       ├── services/          ← Pure logic: correlation, statistics, map readings,
+│       │                        email codes, sessions, mailer
 │       └── utils/
+│           ├── auth.py        ← Sessions and @login_required
+│           ├── throttle.py    ← Limits on sign-in attempts and emailed codes
 │           └── geo.py         ← Location helper functions
 │
 ├── frontend/                  ← The website (plain HTML + JavaScript)
-│   ├── index.html             ← Main page: Leaflet map with allergen heatmap
-│   ├── report.html            ← Form where users submit their symptoms (VAS tool)
+│   ├── index.html             ← Main page: interactive allergen map (click for values)
+│   ├── report.html            ← Form where signed-in users submit their symptoms (VAS tool)
 │   ├── dashboard.html         ← Charts for environmental + symptom data, date-range picker
-│   ├── css/style.css          ← Clinical dark theme (WCAG AA contrast-checked, see frontend/README.md)
+│   ├── login.html             ← Sign in, create an account, reset a password
+│   ├── profile.html           ← Allergy profile and account settings
+│   ├── css/style.css          ← Light clinical theme (WCAG AA contrast-checked, see frontend/README.md)
+│   ├── vendor/                ← Leaflet + Leaflet.heat, copied in (see vendor/README.md)
 │   ├── README.md               ← Frontend-specific notes (design system, contrast notes)
 │   └── js/
 │       ├── api.js             ← Handles all communication with the backend
-│       ├── map.js             ← Leaflet allergen-concentration heatmap (olive/grass/ragweed/dust)
-│       ├── navbar.js           ← Shared mobile nav toggle
+│       ├── session.js         ← Who is signed in (asks the server once per page)
+│       ├── map.js             ← The allergen map: colours, click details, city ranking
+│       ├── auth.js            ← The sign-in page
+│       ├── profile.js         ← Allergy profile, password change, account deletion
+│       ├── navbar.js           ← Shared mobile nav toggle + account menu
 │       ├── report.js          ← Handles form submission + GPS location
 │       └── dashboard.js       ← Draws the charts
 │
@@ -211,16 +237,14 @@ You should see:
  * Debug mode: on
 ```
 
-**Step 3 — Open the frontend**
+**Step 3 — Open the app**
 
-Open a second PowerShell window and run:
+The Flask server also serves the pages, so open http://localhost:5000 in your
+browser. Use this address rather than a separate static server (for example
+`python -m http.server`): sign-in relies on a cookie that the browser only
+sends when the pages and the API share one address.
 
-```powershell
-cd path\to\Thesis-Allargymap-Platform\frontend
-python -m http.server 8080
-```
-
-Then open http://localhost:8080 in your browser.
+Sign-up codes are printed in this terminal (`MAIL_BACKEND=console`).
 
 ---
 
@@ -251,22 +275,39 @@ collected environmental series with it.
    it must never be committed and should be rotated if it leaks.
 2. Create a Blueprint on Render pointing at this repository. It reads
    `render.yaml` and builds `docker/Dockerfile.backend`.
-3. Set the two secrets in the Render dashboard, not in the repo:
-   `MONGO_URI` (the Atlas connection string) and `GOOGLE_POLLEN_API_KEY`.
-   `SECRET_KEY` is generated by Render.
-4. Create the indexes once against the Atlas database — `mongo-init/init.js`
-   only runs for a local Mongo container:
-   ```bash
-   mongosh "<your Atlas connection string>" --eval '
-     db.reports.createIndex({location: "2dsphere"});
-     db.reports.createIndex({timestamp: -1});
-     db.env_snapshots.createIndex({city: 1, timestamp: -1});
-     db.users.createIndex({device_id: 1}, {unique: true});
-     db.users.createIndex({username: 1}, {unique: true, sparse: true});
-     db.allergy_profiles.createIndex({device_id: 1}, {unique: true});'
-   ```
+3. Set the secrets in the Render dashboard, not in the repo:
+   `MONGO_URI` (the Atlas connection string), `GOOGLE_POLLEN_API_KEY`,
+   `RESEND_API_KEY` and `MAIL_FROM` (see **Email** below). `SECRET_KEY` is
+   generated by Render; `SESSION_COOKIE_SECURE=true` and
+   `MAIL_BACKEND=resend` are already set in `render.yaml`.
+4. Indexes need no manual step: the backend creates them when it starts
+   (`backend/app/db_indexes.py`), on Atlas as on a local container.
 5. Load the environmental history into Atlas by pointing the collector's
    `MONGO_URI` at it and running the backfill described above.
+6. If the database was used before accounts existed (September 2026), remove
+   the leftovers of the old anonymous-device model once. The script only counts
+   until you add `--apply`:
+   ```bash
+   cd backend
+   python scripts/cleanup_device_identity.py --mongo-uri "<your Atlas connection string>"
+   python scripts/cleanup_device_identity.py --mongo-uri "<your Atlas connection string>" --apply
+   ```
+
+**Email.** Sign-up and password reset email a 6-digit code. The deployed site
+sends it through [Resend](https://resend.com)'s HTTPS API, because Render's free
+tier blocks outbound SMTP (ports 25, 465 and 587). Resend only delivers to
+other people's inboxes from a domain you have verified with it, so:
+
+1. Buy or use a domain, add it in the Resend dashboard, and create the DNS
+   records Resend lists.
+2. Create an API key and set `RESEND_API_KEY` on Render.
+3. Set `MAIL_FROM`, for example `AllergyMap <no-reply@your-domain.gr>`.
+4. Optionally set `APP_BASE_URL` (the site's public address) so emails link back
+   to it.
+
+Until the key and sender are set, the map and dashboard work, and sign-up and
+password reset answer "email sending is not set up". The free Resend plan
+allows 100 emails a day.
 
 **What the free tier costs you.** A free Render service sleeps after roughly
 15 minutes of inactivity, so the first visit after a quiet period waits half a
@@ -355,19 +396,23 @@ Once the backend is running, you can test these in your browser or with a tool l
 | Method | URL                              | What it does                                  |
 |--------|----------------------------------|-----------------------------------------------|
 | GET    | `/health`                        | Check if the server is running                |
-| POST   | `/api/auth/register`             | Create an account for this device (username + password) |
-| POST   | `/api/auth/login`                | Sign in; returns the device id to use from then on |
-| GET    | `/api/auth/status`               | Does this device have an account?             |
+| POST   | `/api/auth/register`             | Start sign-up: emails a 6-digit code          |
+| POST   | `/api/auth/verify-email`         | Finish sign-up with the code and the password; signs in |
+| POST   | `/api/auth/login`                | Sign in with email and password               |
+| POST   | `/api/auth/logout`               | Sign out on this browser                      |
+| GET    | `/api/auth/me`                   | The signed-in account, or `null`              |
+| POST   | `/api/auth/forgot-password`      | Email a password-reset code                   |
+| POST   | `/api/auth/reset-password`       | Set a new password with the code; signs in    |
+| POST   | `/api/auth/change-password`      | Change the password (signed in)               |
 | GET    | `/api/profiles/allergens`        | The allergens a participant can declare + the severity scale |
-| GET    | `/api/profiles/me`               | This participant's allergy profile            |
+| GET    | `/api/profiles/me`               | Your allergy profile (signed in)              |
 | PUT    | `/api/profiles/me`               | Create or replace it                          |
-| DELETE | `/api/profiles/me`               | Delete it, keeping the participant            |
-| POST   | `/api/users/me`                  | Register this device (anonymous), or refresh its last-seen time |
-| GET    | `/api/users/me`                  | Read this device's record                     |
-| DELETE | `/api/users/me`                  | Erase this participant (`?delete_reports=true` to drop the reports too) |
-| POST   | `/api/reports/`                  | Submit a symptom report                       |
-| GET    | `/api/reports/`                  | List all reports (add `?city=Athens&limit=50`)|
-| GET    | `/api/reports/heatmap`           | GeoJSON of report locations/severity (not currently used by the frontend map -- see below) |
+| DELETE | `/api/profiles/me`               | Delete it, keeping the account                |
+| DELETE | `/api/users/me`                  | Delete your account (password required; `?delete_reports=true` to drop the reports too) |
+| POST   | `/api/reports/`                  | Submit a symptom report (signed in)           |
+| GET    | `/api/reports`                   | Recent reports without personal fields (`?city=Athens&limit=50`) |
+| GET    | `/api/reports/heatmap`           | GeoJSON of report positions (rounded to ~1 km) and severity |
+| GET    | `/api/env/map`                   | One value per city and allergen for the landing map (`?offset_hours=0`, `24`, `48`) |
 | GET    | `/api/env/latest`                | Latest environmental data for each city       |
 | GET    | `/api/env/city/Athens`           | Time series for Athens (`?days=7`, or `?start_date=&end_date=YYYY-MM-DD`) |
 | GET    | `/api/env/capabilities`          | Provider date-range limits (for UI date pickers) |
@@ -377,46 +422,50 @@ Once the backend is running, you can test these in your browser or with a tool l
 | GET    | `/api/correlations/combinations` | Mean severity per allergen band × temperature or humidity band |
 | GET    | `/api/correlations/me`           | Restricted to the allergens this participant declared |
 
-The three `/api/users/me` routes and `POST /api/reports/` identify the caller
-from an `X-Device-Id` header holding a UUID v4 — there is no login, and the
-header is the only credential. See **Participant identity** below.
+Routes marked "signed in" need the session cookie that sign-in sets. See
+**Accounts and sign-in** below.
 
-**Example — submit a test report:**
-```powershell
-curl -X POST http://localhost:5000/api/reports/ `
-  -H "Content-Type: application/json" `
-  -H "X-Device-Id: 3f2a9c1e-7b4d-4a6f-9e21-0c8d5b1a2f30" `
-  -d '{"lat":37.98,"lon":23.73,"symptoms":{"sneezing":7,"cough":3},"city":"Athens"}'
+**Example — sign in and submit a test report** (the cookie jar keeps the session):
+```bash
+curl -c cookies.txt -H "Content-Type: application/json" \
+  -d '{"email":"you@example.com","password":"your password"}' \
+  http://localhost:5000/api/auth/login
+curl -b cookies.txt -H "Content-Type: application/json" \
+  -d '{"lat":37.98,"lon":23.73,"symptoms":{"sneezing":7,"cough":3},"city":"Athens"}' \
+  http://localhost:5000/api/reports/
 ```
 
 ---
 
-## Participant identity
+## Accounts and sign-in
 
-The platform stores **no accounts and no personal data**. A participant is a
-device, identified by a random UUID v4 the browser generates on first visit
-and keeps in `localStorage`; it is sent in the `X-Device-Id` header on the
-requests that concern that participant's own data, and nowhere else.
+The map and the dashboard are public. Reporting symptoms and keeping an allergy
+profile need an **account: an email address and a password.**
 
-This is a deliberate design decision, not a shortcut. Crowdsensing needs
-*"the same participant over time"* — which an opaque identifier provides —
-and not *who* the participant is; holding no personal data keeps the dataset
-pseudonymous, makes erasure a single API call, and removes the registration
-step that suppresses participation. The cost is that the identifier is a
-bearer credential with no password behind it, which is also what makes the
-profile portable: the UI shows it as a **transfer code**, and typing it on a
-second device adopts the same profile.
+- **Sign-up** checks the address and the password, then emails a 6-digit code.
+  The account is created only when the code comes back, together with the
+  password, so nobody can open an account on someone else's address.
+- **Sign-in** creates a session. The browser holds a random token in an
+  HttpOnly cookie that scripts cannot read, and the database stores only a
+  hash of it. Signing out, resetting the password or deleting the account ends
+  the session immediately.
+- **Forgot password** emails a code that sets a new password and signs out
+  every other device.
+- **Privacy.** Sign-up and password reset answer the same way whether or not
+  an address is registered, and public report listings never contain who
+  reported, their notes or their exact position. Deleting the account keeps
+  the reports in the dataset without any link to the person, unless they ask
+  for the reports to be deleted as well.
+- **Limits.** Sign-in pauses after 5 wrong passwords for an address, and codes
+  are limited to one a minute and five an hour per address.
 
-**Accounts are optional and sit on top of this.** Creating one (username and
-password — no e-mail address) attaches it to the identity the browser already
-has, so nothing contributed anonymously is lost, and signing in on another
-device hands that device the same identifier. It is a way to *recover* an
-identity, not a second notion of who someone is: the device id still authorises
-every request. There is no mail server behind the platform, so a forgotten
-password cannot be reset — which is exactly why the transfer code still exists.
+Until September 2026 a participant was an anonymous browser identified by a
+random device id (with an optional username account and a "transfer code" to
+move between devices). That model was replaced by email accounts;
+`backend/scripts/cleanup_device_identity.py` removes what it left behind.
 
-`backend/README.md` documents the endpoints, the validation rules and the
-erasure semantics; `frontend/README.md` documents the browser side.
+`backend/README.md` documents the endpoints, the rules and the erasure
+semantics; `frontend/README.md` documents the browser side.
 
 ---
 

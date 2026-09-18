@@ -1,107 +1,142 @@
 # frontend
 
 Plain HTML/CSS/JS frontend for AllergyMap. No build step -- served as static
-files (nginx in Docker, or `python -m http.server` locally).
+files, from the **same origin as the API**: nginx proxies `/api` in Docker
+(http://localhost:8080), and Flask serves the pages itself when run directly
+(http://localhost:5000) and when deployed. Same origin is required: sign-in is a
+session cookie, which the browser only sends to the address that set it.
 
 ## Pages
 
 | Page             | Purpose                                             |
 |-------------------|------------------------------------------------------|
-| `index.html`       | Leaflet map (symptom report locations / allergen heatmap) |
-| `report.html`       | Symptom report form (VAS 0-10 sliders, geolocation)    |
+| `index.html`       | The allergen map: colour by allergen, click for values, city ranking, now / +24 h / +48 h |
+| `report.html`       | Symptom report form (VAS 0-10 sliders, geolocation). Needs sign-in |
 | `dashboard.html`     | Environmental charts (Chart.js) + AI pollen forecast, with a relative "Days" window or a custom date-range picker |
-| `profile.html`       | Allergy profile: which allergens affect you and how badly, the transfer code, and data deletion |
-| `login.html`         | Optional account: sign in, create an account, sign out |
+| `profile.html`       | Allergy profile, account (password change, sign out) and data deletion. Needs sign-in |
+| `login.html`         | Sign in, create an account (emailed code), reset a forgotten password |
 
 ## JS (`js/`)
 
 | File            | Purpose                                                    |
 |------------------|--------------------------------------------------------------|
-| `identity.js`      | Anonymous device identity (UUID v4 in `localStorage`) -- load before `api.js` |
 | `api.js`          | Thin `fetch` wrapper around the backend API (single source of truth for all endpoint URLs) |
-| `map.js`           | Leaflet allergen-concentration heatmap (Leaflet.heat)          |
-| `navbar.js`         | Shared mobile nav toggle (identical include on all 3 pages)    |
-| `report.js`         | Form sliders, geolocation, submission                          |
+| `session.js`       | Who is signed in: one `GET /api/auth/me` per page, shared; safe `next` redirects |
+| `navbar.js`         | Shared mobile nav toggle, and the account area ("Sign in", or the email + "Sign out") |
+| `map.js`           | The allergen map (Leaflet + Leaflet.heat)                     |
+| `auth.js`           | The sign-in page's views and flows                            |
+| `profile.js`        | Allergy profile form (built from the API's allergen catalogue), password change, erasure |
+| `report.js`         | Form sliders, geolocation, submission, sign-in gate          |
 | `dashboard.js`      | Chart.js charts, date-range picker wiring, AI forecast section |
-| `profile.js`        | Allergy profile form (built from the API's allergen catalogue), transfer code, erasure |
-| `auth.js`           | Sign in / create account / sign out (login.html) |
 
-`window.ALLERGYMAP_API_BASE` (unset by default, falls back to
-`http://localhost:5000`) lets you point the frontend at a different backend
-without editing `api.js` -- set it via a `<script>` tag before `api.js` loads.
-Each page includes `env.local.js` for this (gitignored, optional -- a missing
-file is a harmless 404, nothing breaks). Useful if your local Docker ports
-are remapped, e.g. because something else on the machine already holds 5000
-or 8080 (macOS's AirPlay Receiver commonly squats on 5000) -- see
-`docker/README.md` and `docker/docker-compose.override.yml`.
+Load order on every page: `navbar.js`, `api.js`, `session.js`, then the page
+script. `vendor/` holds Leaflet and Leaflet.heat (see `vendor/README.md`).
 
-## Participant identity (`js/identity.js`)
+## Accounts (`js/session.js`, `js/auth.js`)
 
-There are no accounts. On first visit `identity.js` generates a UUID v4 and
-stores it under `allergymap_device_id`; that value *is* the participant. See
-`backend/README.md` for why the platform is built this way and what the
-trade-off is.
+The server is the only authority on who is signed in. The session token lives
+in an HttpOnly cookie that no script can read, so nothing about the account is
+kept in `localStorage`; `Session.current()` asks `GET /api/auth/me` once per
+page and every script shares the answer. See `backend/README.md` for the
+server side.
 
-Three details that are easy to get wrong:
+**Sign-in page views.** `login.html` holds six views and shows one at a time:
+the *Sign in* and *Create account* tabs (a WAI-ARIA tab list, arrow keys
+included), *enter the code*, *forgot password*, *choose a new password*, and
+*already signed in*. `#register` and `#forgot` in the URL open those views
+directly.
 
-- **`crypto.randomUUID()` needs a secure context.** A deployment reached over
-  plain HTTP at an IP address does not have it, but `crypto.getRandomValues()`
-  works there, so that is the fallback -- unpredictability is the requirement,
-  since the identifier doubles as a bearer credential. A `Math.random()` path
-  exists only so an ancient browser still renders the page, and it warns.
-- **The old key is migrated, not ignored.** Before the identity layer,
-  `report.js` minted its own UUID under `allergymap_uid`. Reports already in
-  the database are attributed to that value, so `getDeviceId()` adopts it when
-  it is a valid UUID v4 -- otherwise every existing participant would look
-  like a new one after deploying this build. The old `Math.random()` fallback
-  values are not valid UUIDs and are replaced.
-- **`localStorage` can throw.** Safari private browsing denies access outright,
-  so reads and writes are wrapped and fall back to a tab-scoped identity
-  rather than breaking every request.
+- **Creating an account is two steps.** The password typed on *Create account*
+  stays in the page's memory only and is sent again with the emailed code: the
+  server creates the account from the password that arrives with the code. If
+  the page is reloaded in between, the person enters their details again.
+- **The code step does not say whether the address is new.** The server answers
+  the same either way, so the text covers both cases ("if this email can be used
+  for a new account, we have sent it a code").
+- **Resend** has a visible 60-second countdown, matching the server's cooldown.
+- **`next`.** Pages that need an account link to `login.html?next=<page>`.
+  `Session.safeNext` accepts only this app's own pages (with an optional
+  `#fragment`), so the parameter cannot send anyone to another site.
+- **Forms**: `autocomplete` hints (`email`, `current-password`, `new-password`,
+  `one-time-code`) for password managers and phones, show/hide password
+  toggles, errors next to the field they concern (`aria-invalid`,
+  `aria-describedby`), buttons disabled while a request runs, and one
+  `aria-live` message area.
 
-`api.js` attaches the identifier as the `X-Device-Id` header **only** for
-calls that pass `identified: true` -- reports and `/api/users/me`. Public
-reads (environment data, forecasts, the map) go without it, so the backend
-never learns which participant is reading open data, and those requests stay
-"simple" in CORS terms instead of paying for a preflight round trip on every
-per-city fetch.
+**Pages that need an account** (`report.html`, `profile.html`) show a
+sign-in prompt to visitors instead of the form, and handle a 401 later on (an
+expired session) the same way. `report.html` asks for the browser's location
+only once someone is signed in.
 
-`Identity.adopt(code)` switches this browser to an identifier typed by the
-participant (the profile *transfer code*); `Identity.reset()` abandons the
-current identity locally. Neither touches the server -- erasing server-side
-data is `API.eraseMe()`.
+**Profile page.** `profile.js` builds the allergen form from
+`GET /api/profiles/allergens` instead of hard-coding the list, which the
+backend already owns. Severity is a segmented control of real radio inputs --
+visually replaced by chips, but still in the DOM, so keyboard and screen-reader
+behaviour is the browser's own. Deleting the profile or the account arms the
+button on a first click and runs on a second, instead of calling `confirm()` (a
+native modal blocks the page and reads as a browser warning). Deleting the
+account also asks for the password.
 
-### Accounts
+Until September 2026 the frontend kept an anonymous device id in
+`localStorage` and offered it as a "transfer code" to copy to another device.
+That model, `identity.js`, and the `env.local.js` API-address override are gone.
 
-An account is optional and sits on top of that identity. `Identity.signIn(id,
-username)` adopts the identifier the backend returned for the account and
-caches the username locally; `Identity.signOut()` forgets both and generates a
-fresh anonymous identity. Nothing is deleted server-side by signing out.
+## The map (`index.html`, `js/map.js`)
 
-The navbar reads the **cached** username rather than calling
-`GET /api/auth/status` on every page: the status call is identified, and
-issuing one on each page load would tell the backend which participant is
-reading the public map. `login.html` and `profile.html` do call it, and correct
-the cache when it disagrees -- an account erased from another device leaves a
-stale username behind otherwise.
+One request, `GET /api/env/map?offset_hours=0|24|48`, returns every allergen
+for every city at that hour (`backend/app/services/map_snapshot.py`). Switching
+allergen redraws from that response; switching time fetches the other hour
+once and keeps it. The URL records the view (`?allergen=ragweed_pollen&t=24`),
+so a view can be shared.
 
-### Allergy profile page
+**Reading a value.** Click a coloured area: the nearest city's values open in a
+popup (anchored on the city, with a thin line back to where you clicked) and in
+the side panel, which lists every allergen, the European AQI band,
+temperature and humidity. A click counts only within the area a city's colour
+covers at the current zoom (at most 80 km); further away the map says there is
+no data point there. City markers are keyboard-focusable (Enter or Space opens
+them, Escape closes), and the ranking list in the panel reaches every value
+without the map at all -- it is the table view of the map.
 
-`profile.js` builds the form from `GET /api/profiles/allergens` instead of
-hard-coding the allergen list, which the backend already owns (it validates
-against it, and the correlation engine scores against it). Severity is a
-segmented control of real radio inputs -- visually replaced by chips, but still
-in the DOM, so keyboard and screen-reader behaviour is the browser's rather
-than something re-implemented in JavaScript.
+**What the page will not do.**
 
-Two secure-context traps are handled here, both of which would bite a
-plain-HTTP deployment: `navigator.clipboard` is undefined outside a secure
-context, so copying the transfer code falls back to a hidden textarea and
-`document.execCommand("copy")`; and destructive actions arm themselves on a
-first click and run on a second, instead of calling `confirm()` -- a native
-modal blocks the page and reads as a browser warning rather than as part of the
-app.
+- Present a city's value as a measurement at the clicked point. The popup says
+  "nearest data point · 12 km away", and the panel notes that values are model
+  estimates for the city coordinates.
+- Scale colour to the day's highest value. The colour reaches full strength at
+  the allergen's `reference` (the 95th percentile of its stored non-zero
+  values), so a trivial amount never looks severe. The legend states the
+  number.
+- Invent levels. A category badge appears only when the Google Pollen API
+  supplied one (pollen) or for the European AQI band; otherwise the number and
+  its unit stand alone.
+- Blur "no data" into "zero". Zero is a value; missing is "no data", and the
+  legend says which one it is when nothing is coloured.
 
+**Default view.** A signed-in participant with a profile starts on the allergen
+that affects them most (and sees their allergens marked). Otherwise the map
+opens on the pollen that is most pronounced right now relative to its scale,
+or, out of pollen season, whichever allergen is. The map never waits more than
+1.5 s for the account before drawing.
+
+**Leaflet.heat details.** `maxZoom: 0` keeps intensity the same at every zoom
+(the plugin otherwise dims points below its `maxZoom`). Cities with a zero or
+missing value are left out of the layer, because the plugin paints every point
+at least at `minOpacity`. The blob radius shrinks on narrow maps so neighbouring
+cities do not merge into one misleading area.
+
+**Basemap.** OpenStreetMap's standard tiles, shown in greyscale (CSS filter on
+the tile layer only) so the blue scale is the only colour on the map. CARTO's
+lighter basemaps were considered, but since late August 2026 they show an
+"API key required" watermark without a key. OSM's tile policy requires a
+Referer header, which is why the backend sets
+`Referrer-Policy: strict-origin-when-cross-origin` and nothing stricter.
+
+**Colour scale.** One hue, light to dark, ending in the brand blue
+(`#8fb9e1 → #5a93cc → #2f73b5 → #145796 → #004380`), validated as an ordered
+ramp: monotone lightness, visible steps, light end at 2.06:1 on white. The
+legend repeats the same stops. The ranking bars use one colour (`#2f73b5`, 4.2:1
+against its track) with the value in text ink beside it.
 
 ## Design system (`css/style.css`)
 
@@ -124,18 +159,20 @@ profession, not to that company.
 Typeface is **Montserrat** -- the closest freely licensed geometric sans to the
 reference site's Gotham, and one of the few that ships a Greek subset, which
 this project needs. **IBM Plex Mono** stays for anything that is a reading
-rather than prose (symptom scores, the transfer code, map legend values).
+rather than prose (symptom scores, codes, map values).
 
 **Contrast:** every pairing used in the stylesheet was checked against WCAG 2.1
 AA with the relative-luminance formula. Brand blue on white is 9.9:1, body text
-7.6:1, muted text 5.6:1. One inherited value was deliberately *not* copied: the
+7.6:1, muted text 5.5:1. One inherited value was deliberately *not* copied: the
 reference site's own muted grey (`#777`) reaches 4.48:1 on white and would fail
-AA for body text, so ours is darkened to `#5f6b76`.
+AA for body text, so ours is darkened to `#5f6b76`. Pairs added with the
+account pages and the map: muted text on `--bg-elevated` 4.7:1, on
+`--accent-tint` 4.7:1; brand blue on `--accent-tint` 8.5:1.
 
 **Status surfaces are pale washes with dark ink** (`--success-tint` behind
-`--success`, and so on). This is the inverse of how the previous dark theme had
-to do it -- there, a filled badge needed a dark background with light text -- and
-it is why those tokens are named `-tint`/ink rather than `-dark`.
+`--success`, and so on): success 4.8:1, warning 5.8:1, danger 5.6:1. The map's
+category badges use the same pairs and always carry a text label, so a level is
+never shown by colour alone.
 
 **Chart.js:** `dashboard.js` reads `--text-secondary` and `--border` from the
 custom properties at load time and applies them as `Chart.defaults.color` /
@@ -146,47 +183,15 @@ repaint the others. The six categorical hues were validated for a light surface:
 lightness band, chroma floor, colour-vision separation (worst adjacent pair
 ΔE 8.2 for deuteranopia) and at least 3:1 against white.
 
-**Leaflet map tiles** are left in their natural OpenStreetMap colors (real-world
-map imagery needs color fidelity); only the surrounding chrome follows the
-theme. The heat ramp is a **single hue, light to dark** -- concentration is a
-magnitude, and the earlier blue-cyan-yellow-red rainbow implied categories that
-do not exist while leaving the middle of the scale unorderable for a colourblind
-reader.
-
 **Known issue:** the weather charts still plot temperature and humidity on two
 y-axes in one chart. Dual-axis charts let the apparent crossing point be set by
 the axis ranges rather than the data; they should become two charts.
 
-## Allergen heatmap (`index.html`)
-
-`map.js` renders a real heatmap (the [Leaflet.heat](https://github.com/Leaflet/Leaflet.heat)
-plugin), keyed by allergen concentration -- **not** the earlier per-report
-severity `circleMarker`s (that function was misleadingly named
-`renderHeatmap`; it's gone now, along with the now-unused
-`api.js:getHeatmap()`/`GET /api/reports/heatmap` frontend call). Data comes
-from `GET /api/env/city/<city>?days=7` per city (fetched once via
-`GET /api/env/latest` for the city list, then in parallel) -- **not** the
-single latest row per city. That row is frequently the very edge of the
-fetched forecast window, where the pollen/dust models have no data yet, so
-`map.js` instead walks each city's last 7 days backwards and uses the most
-recent *non-null* reading per allergen. When every city is truly zero for an
-allergen (e.g. olive well outside its April-June season), the heat layer
-isn't rendered at all and the legend says so explicitly -- a heat layer with
-`minOpacity` would otherwise paint a visible blob even for confirmed-zero
-data, which is misleading.
-
-The legend panel's `<select>` toggles which allergen the heat layer is keyed
-by: olive, grass, or ragweed pollen (grains/m3), or Saharan dust (ug/m3, see
-the CAMS provenance note in `data_collection/README.md`); the gradient bar
-and max value/unit update to match.
-
-The ten predefined Greek cities (`data_collection/open_meteo_fetcher.py:GREEK_LOCATIONS`)
-are the only real data points -- Leaflet.heat's blur turns them into a
-smooth-looking field, which reads well but isn't a true continuous
-measurement; the legend says so ("blurred into a heatmap for display").
-
 ## Navbar
 
-Single shared markup block (`<nav class="navbar">`, copy-pasted identically
-across the three pages -- there's no templating layer) and a single style
-block in `css/style.css`. `.navbar a.active` marks the current page.
+Single shared markup block (`<nav class="navbar">`, copied identically across
+the pages -- there is no templating layer) and a single style block in
+`css/style.css`. `.navbar a.active` marks the current page. `navbar.js`
+replaces "Sign in" with the account's email (linking to the account section of
+the profile page) and adds a "Sign out" button once the server confirms a
+session.

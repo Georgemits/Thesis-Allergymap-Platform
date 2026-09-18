@@ -1,10 +1,13 @@
 """Allergy profile routes.
 
 Routes:
-  GET    /api/profiles/allergens  -- the allergen catalogue (public, no identity)
+  GET    /api/profiles/allergens  -- the allergen catalogue (public)
   GET    /api/profiles/me         -- read this participant's allergy profile
   PUT    /api/profiles/me         -- create or replace it
-  DELETE /api/profiles/me         -- delete it, keeping the participant
+  DELETE /api/profiles/me         -- delete it, keeping the account
+
+The three `/me` routes need a signed-in participant (`@login_required`) and
+store the profile under the account's `user_id`.
 
 The catalogue endpoint exists so the profile page never hard-codes the
 allergen list. Adding an allergen to `app.models.allergy_profile.ALLERGENS`
@@ -26,8 +29,7 @@ from ..models.allergy_profile import (
     catalogue,
     validate_allergens,
 )
-from ..models.user import build_upsert
-from ..utils.identity import require_device_id
+from ..utils.auth import login_required
 from ..utils.serialization import serialize_doc
 
 bp = Blueprint("profiles", __name__)
@@ -46,8 +48,7 @@ def list_allergens():
     """Return the allergens a participant can declare, and the severity scale.
 
     Public: it describes what the platform measures, not anything about a
-    participant, so it needs no identity and sending one would only leak which
-    device is looking at the page.
+    participant, so the map and the sign-up flow can use it too.
 
     Returns:
         200 with ``{"allergens": [...], "severity_levels": {...}}``.
@@ -59,23 +60,22 @@ def list_allergens():
 
 
 @bp.get("/me")
-@require_device_id
+@login_required
 def read_profile():
     """Return this participant's allergy profile.
 
     Returns:
-        200 with ``{"profile": {...}}``, or 404 when none has been saved yet --
-        the normal state for a first visit, which the page renders as an empty
-        form rather than an error.
+        200 with ``{"profile": {...}}``, or ``{"profile": null}`` when none has
+        been saved yet. That is the normal state for a new account, so it is
+        not answered with an error status (which browsers would log on every
+        visit to the map).
     """
-    doc = mongo.db[COLLECTION_NAME].find_one({"device_id": g.device_id})
-    if doc is None:
-        return jsonify({"error": "No allergy profile for this device."}), 404
-    return jsonify({"profile": _serialize(doc)}), 200
+    doc = mongo.db[COLLECTION_NAME].find_one({"user_id": g.user_id})
+    return jsonify({"profile": _serialize(doc) if doc else None}), 200
 
 
 @bp.put("/me")
-@require_device_id
+@login_required
 def save_profile():
     """Create or replace this participant's allergy profile.
 
@@ -94,20 +94,12 @@ def save_profile():
         return jsonify({"error": str(exc)}), 400
 
     result = mongo.db[COLLECTION_NAME].update_one(
-        {"device_id": g.device_id},
-        build_profile_upsert(g.device_id, allergens),
+        {"user_id": g.user_id},
+        build_profile_upsert(g.user_id, allergens),
         upsert=True,
     )
 
-    # Saving a profile is the clearest signal of an active participant there
-    # is, so register the device if this is its first contact.
-    mongo.db.users.update_one(
-        {"device_id": g.device_id},
-        build_upsert(g.device_id),
-        upsert=True,
-    )
-
-    doc = mongo.db[COLLECTION_NAME].find_one({"device_id": g.device_id})
+    doc = mongo.db[COLLECTION_NAME].find_one({"user_id": g.user_id})
     return jsonify({
         "profile": _serialize(doc),
         "created": result.upserted_id is not None,
@@ -115,16 +107,16 @@ def save_profile():
 
 
 @bp.delete("/me")
-@require_device_id
+@login_required
 def delete_profile():
-    """Delete this participant's allergy profile, keeping the participant.
+    """Delete this participant's allergy profile, keeping the account.
 
-    Narrower than ``DELETE /api/users/me``: the identity record and the
-    symptom reports are left alone, so someone can clear a profile they filled
-    in wrongly without erasing their contribution to the dataset.
+    Narrower than ``DELETE /api/users/me``: the account and the symptom
+    reports are left alone, so someone can clear a profile they filled in
+    wrongly without erasing their contribution to the dataset.
 
     Returns:
         200 with ``{"deleted": n}``.
     """
-    result = mongo.db[COLLECTION_NAME].delete_one({"device_id": g.device_id})
+    result = mongo.db[COLLECTION_NAME].delete_one({"user_id": g.user_id})
     return jsonify({"deleted": result.deleted_count}), 200

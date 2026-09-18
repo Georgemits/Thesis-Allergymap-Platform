@@ -6,33 +6,44 @@ Flask REST API for AllergyMap (symptom reports, environmental data, ML predictio
 
 ```
 backend/
-├── run.py                 ← python run.py  (dev server, port 5000)
+├── run.py                 ← python run.py  (dev server, port 5000; also serves the pages)
 ├── requirements.txt
+├── requirements-dev.txt   ← + mongomock, for the route-level tests
 ├── .env.example            ← copy to .env before running
+├── scripts/
+│   └── cleanup_device_identity.py ← removes leftovers of the pre-account model (dry run by default)
 └── app/
-    ├── __init__.py         ← app factory, registers all blueprints
-    ├── config.py            ← env-var driven config (loads backend/.env via python-dotenv)
+    ├── __init__.py         ← app factory: config check, ProxyFix, cross-site check, security headers, blueprints
+    ├── config.py            ← env-var driven config (loads backend/.env via python-dotenv) + check_config()
     ├── extensions.py        ← MongoDB (flask-pymongo) connection
+    ├── db_indexes.py        ← every MongoDB index, created on startup (drops the obsolete device-model ones)
     ├── models/               ← document schema docstrings (not ORM models)
     │   ├── report.py         ← symptom report + build_report()
-    │   ├── user.py           ← participant (device, optional account) + build_upsert()
+    │   ├── user.py           ← account (email + password hash) + validation + public_user()
     │   ├── allergy_profile.py ← allergen catalogue + severity validation
     │   └── env_snapshot.py    ← weather/pollen/air_quality snapshot schema
     ├── routes/
     │   ├── health.py         ← GET /health
-    │   ├── users.py          ← POST/GET/DELETE /api/users/me (anonymous identity)
-    │   ├── auth.py           ← POST /api/auth/register|login, GET /api/auth/status
+    │   ├── auth.py           ← /api/auth/register, verify-email, login, logout, me, forgot-password, reset-password, change-password
+    │   ├── users.py          ← DELETE /api/users/me (erase the account)
     │   ├── profiles.py       ← GET/PUT/DELETE /api/profiles/me, GET /api/profiles/allergens
     │   ├── correlations.py   ← GET /api/correlations[/lags|/combinations|/me]
     │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/heatmap
-    │   ├── env_data.py       ← GET /api/env/latest, /city/<city> (?days= or ?start_date=&end_date=), /capabilities
-    │   └── predictions.py    ← GET/POST /api/predictions/* (?start_date=&end_date= supported too; lazily imports data_collection/predictor.py)
-    ├── services/             ← analysis: no Flask, no MongoDB, directly testable
+    │   ├── env_data.py       ← GET /api/env/latest, /city/<city>, /capabilities, /map
+    │   ├── predictions.py    ← GET/POST /api/predictions/* (?start_date=&end_date= supported too; lazily imports data_collection/predictor.py)
+    │   └── site.py           ← serves frontend/ from the same origin
+    ├── services/             ← no Flask, no MongoDB, directly testable
     │   ├── statistics.py      ← Pearson, Spearman, p-values (no SciPy at runtime)
-    │   └── correlation.py     ← report↔snapshot pairing, lags, combination tables
+    │   ├── correlation.py     ← report↔snapshot pairing, lags, combination tables
+    │   ├── map_snapshot.py    ← what the landing map shows for a given hour
+    │   ├── otp.py             ← 6-digit email codes: generation, keyed hashing, expiry rules
+    │   ├── sessions.py        ← session tokens and their stored form
+    │   └── mailer.py          ← email texts + console / Resend / memory backends
     └── utils/
-        ├── geo.py             ← haversine distance, nearest_city()
-        ├── identity.py         ← X-Device-Id validation + @require_device_id
+        ├── auth.py            ← sessions on requests, @login_required
+        ├── throttle.py        ← MongoDB-backed attempt counters
+        ├── geo.py             ← haversine distance, nearest_city(), the 10 cities
+        ├── serialization.py   ← explicit-UTC timestamps in responses
         └── validation.py       ← parse_date_range() -- shared start_date/end_date validation for env_data.py and predictions.py
 ```
 
@@ -43,10 +54,19 @@ All config comes from environment variables (never hard-coded), loaded from
 
 | Variable                | Default                                    | Notes |
 |--------------------------|---------------------------------------------|-------|
-| `FLASK_ENV`               | `development`                               | selects `DevelopmentConfig` / `ProductionConfig` |
-| `SECRET_KEY`               | `dev-secret-key`                            | change in production |
+| `FLASK_ENV`               | `development`                               | selects `DevelopmentConfig` / `ProductionConfig` (`testing` is for the test suite) |
+| `SECRET_KEY`               | `dev-secret-key`                            | keys the stored email-code hashes. **Must** be a long random value on an HTTPS deployment: the app refuses to start with a placeholder when `SESSION_COOKIE_SECURE` is on |
 | `MONGO_URI`                | `mongodb://localhost:27017/allergymap`      | |
 | `GOOGLE_POLLEN_API_KEY`    | `""` (empty)                                | primary pollen source; empty = Open-Meteo-only fallback everywhere. See `data_collection/README.md` for the full hybrid-source explanation. |
+| `SESSION_COOKIE_SECURE`    | `false`                                     | `true` on the deployed (HTTPS) site; `false` for plain `http://localhost` |
+| `SESSION_LIFETIME_DAYS`    | `14`                                        | how long a sign-in lasts |
+| `TRUSTED_PROXY_COUNT`      | `0`                                         | reverse proxies in front of Flask (1 behind nginx or Render). Used for the client address the limits count |
+| `MAIL_BACKEND`             | `console`                                   | `console` prints emails to the log; `resend` sends them (deployment) |
+| `RESEND_API_KEY`           | `""`                                        | required for `resend` |
+| `MAIL_FROM`                | `""`                                        | required for `resend`, e.g. `AllergyMap <no-reply@your-domain.gr>` (domain verified in Resend) |
+| `MAIL_ASYNC`               | `true`                                      | send on a background thread (see "Not revealing who has an account") |
+| `APP_BASE_URL`             | `""`                                        | public site address, for links in emails |
+| `ENSURE_INDEXES`           | `true`                                      | create MongoDB indexes on startup |
 
 ```bash
 cp .env.example .env   # then fill in real values; .env is gitignored
@@ -56,90 +76,169 @@ cp .env.example .env   # then fill in real values; .env is gitignored
 
 ```bash
 pip install -r requirements.txt
-python run.py                 # http://localhost:5000
+python run.py                 # http://localhost:5000 -- pages and API
 ```
 
-## Participant identity
+Open the pages from the same address as the API (http://localhost:5000 here,
+http://localhost:8080 through the Docker nginx). The session cookie is only sent
+to the origin that set it, so a frontend served from a different port cannot
+sign in.
 
-AllergyMap has **no accounts**: no e-mail address, no password, no personal
-data of any kind. A participant is a *device*, identified by a random UUID v4
-that the browser generates on first use and keeps in `localStorage`
-(`frontend/js/identity.js`). It travels in the `X-Device-Id` request header
-and is validated by `app/utils/identity.py` before any identity-bearing route
-runs.
+## Accounts and sessions
 
-Why this rather than login:
+Until September 2026 a participant was an anonymous *device*: a random UUID in
+the browser's `localStorage`, sent in an `X-Device-Id` header, with optional
+username accounts on top and a "transfer code" (the UUID itself) to move to
+another device. That model had a structural weakness: the device id was the
+only credential, and `GET /api/reports` returned it in every report, so anyone
+could read another participant's credential and act as them. It was replaced by
+ordinary accounts.
 
-- The platform's purpose is crowdsensing. What the correlation engine and the
-  alerting engine need is *"the same participant over time"*, which an opaque
-  identifier gives; **who** that participant is adds nothing to the analysis.
-- With no personal data stored, the GDPR surface shrinks to almost nothing --
-  the data is pseudonymous, and erasure is a single call
-  (`DELETE /api/users/me`) rather than an account-deletion workflow.
-- Participation costs one page load. A registration form measurably suppresses
-  contribution in crowdsensing systems, and the dataset is the thesis result.
+**An account is an email address and a password** (`app/models/user.py`).
+Reporting symptoms, keeping an allergy profile and the personal correlation
+view require one; the map, the dashboard and every public data route do not.
 
-### Optional accounts
+### Signing up
 
-An account (username + password) sits **on top of** that identity rather than
-replacing it. `POST /api/auth/register` attaches a username and a scrypt
-password hash to the user document of the device that is calling, so
-everything contributed anonymously up to that moment stays with the person.
-`POST /api/auth/login` looks the account up and returns its `device_id`, which
-the browser then uses as its own identity -- that is what makes a profile
-follow someone to a second device or survive clearing their browser. Signing
-out is client-side only: the browser forgets the identifier and generates a
-fresh anonymous one. There is no server-side session to expire.
+1. `POST /api/auth/register {email, password}` validates both and emails a
+   6-digit code. **No account is created yet.**
+2. `POST /api/auth/verify-email {email, code, password}` creates the account
+   from the password that arrives *with the code*, and signs the person in.
 
-No e-mail address is collected, deliberately: it is personal data the platform
-has no use for, and a "reset your password" flow would be a promise this
-system cannot keep -- there is no mail server behind it. That, plus the absence
-of login rate-limiting, is documented in the thesis as a known limitation
-rather than hidden. Accounts are optional throughout; the transfer code below
-remains the recovery path for participants who do not want one.
+Storing the password at step 1 would let someone register another person's
+address with a password of their choosing and wait for the owner to type in
+the code they receive -- the owner would be confirming an account the attacker
+can sign in to. Because a `users` document exists only for a confirmed address,
+there is also no "unverified account" state to manage.
 
-`password_hash` never leaves the API: every response that touches the `users`
-collection goes through `app.models.user.public_user`, which is a whitelist of
-publishable fields rather than a blacklist of secret ones.
+### Sessions
 
-The trade-off, stated plainly: **the identifier is a bearer credential**.
-Anyone holding it can read and write that profile, and there is no password to
-prove otherwise. That is acceptable for pseudonymous symptom data and it is
-what makes the profile portable -- the UI shows the identifier as a *transfer
-code*, and typing it on a second device adopts the same profile. It would not
-be acceptable for anything clinically identifying, and the paper says so.
+Signing in creates a session (`app/services/sessions.py`,
+`app/utils/auth.py`): a 256-bit random token goes to the browser in the
+`allergymap_session` cookie (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS);
+the `sessions` collection stores only its SHA-256 and expires it through a TTL
+index. Chosen over a signed token (JWT) because a stored session can be
+revoked: signing out deletes it, a password reset deletes all of the account's
+sessions, a password change deletes all the others, and deleting the account
+deletes every one. Each sign-in issues a fresh token, so a value planted in the
+browser beforehand never becomes a session.
 
-Validation is not cosmetic: only canonical UUID v4 is accepted. Rejecting
-client-chosen strings keeps identifiers unguessable (122 bits of entropy) and
-stops personal data from leaking into the database through the identity field
-itself. UUID v1 is rejected too -- it embeds a MAC address and a timestamp.
+Every per-participant route uses `@login_required`, which puts the account on
+`g.user` and its id (the string form of `users._id`) on `g.user_id`. **Any new
+per-participant route (risk score, alerts) must do the same, identify the
+participant only by `g.user_id`, and add its collection to the erasure handler
+in `routes/users.py`.**
 
-| Endpoint                 | Purpose |
-|---------------------------|---------|
-| `POST /api/auth/register`  | Attach a username + password to the calling device. 400 malformed, 409 taken or already signed in. |
-| `POST /api/auth/login`     | Username + password → that account's `device_id`. 401 on any failure, with one message for both cases. |
-| `GET /api/auth/status`     | Whether the calling device carries an account. |
-| `POST /api/users/me`       | Register this device, or refresh `last_seen_at`. Idempotent; optional `{"alias": "phone"}` body. |
-| `GET /api/users/me`        | Read this device's record. 404 means "never registered", which is the normal answer after storage is cleared. |
-| `DELETE /api/users/me`     | Erase the participant: identity record and allergy profile are deleted; symptom reports are **anonymised** (`user_id` unset) so the observations stay in the dataset. `?delete_reports=true` deletes them instead. |
+### Email codes
 
-`POST /api/reports` requires the same header and attributes the report to the
-calling device. A `user_id` in the request body is ignored -- otherwise any
-client could submit reports as another participant.
+`app/services/otp.py`: six digits from `secrets`, valid for 10 minutes, dead
+after 5 wrong tries, one active code per address and purpose (a new code
+replaces the old). The database keeps an HMAC of the code keyed with
+`SECRET_KEY` and bound to the address and the purpose, so a leaked database
+does not reveal codes and a sign-up code cannot reset a password. Codes go out
+through `app/services/mailer.py`: printed to the log with
+`MAIL_BACKEND=console`, sent through Resend's HTTPS API with `resend` (Render's
+free tier blocks SMTP).
 
-There is deliberately no route that takes a device id in the path or query
-string: a bearer credential does not belong in access logs, browser history or
-`Referer` headers. The API can only speak about "me".
+### Not revealing who has an account
 
-The `users` collection has a **unique** index on `device_id`
-(`docker/mongo-init/init.js`), which is what makes the register-or-touch
-upsert idempotent under concurrent requests. `mongo-init` only runs on a first
-container start, so on an existing volume create it by hand:
+- `register` and `forgot-password` answer identically for any valid address.
+  A registered address receives a "you already have an account" email instead
+  of a code, which only its owner can read.
+- Emails are sent on a background thread (`MAIL_ASYNC`), so a request that sends
+  one takes as long as a request that does not.
+- `login` gives one message for "no such account" and "wrong password", and
+  spends the same scrypt work on both (a dummy hash for unknown addresses).
+
+### Limits (`app/utils/throttle.py`)
+
+Counters live in MongoDB (`rate_limits`, TTL-expired) because gunicorn runs two
+worker processes; in-memory counters would give an attacker two budgets.
+Addresses and IPs are stored hashed.
+
+| What | Limit | Answer |
+|---|---|---|
+| Wrong passwords per address | 5 per 15 min | 429 + `Retry-After` |
+| Wrong passwords per client | 30 per 15 min | 429 |
+| Codes per address | 1 per minute (silently), 5 per hour | 202 / 429 |
+| Codes per client | 30 per hour | 429 |
+| Wrong codes per client | 30 per 15 min (plus 5 per code) | 429 |
+| Wrong current password (change password, delete account) | 5 per 15 min per account | 429 |
+
+### Request checks
+
+- **Cross-site requests.** Besides `SameSite=Lax`, every `POST`/`PUT`/`PATCH`/
+  `DELETE` to `/api/` must come from this site: its `Origin` (or `Referer`) host
+  must match the request's host. Requests with neither header are not from a
+  web page and are allowed (curl, tests). There is no CORS configuration at all:
+  the pages and the API share one origin.
+- **Security headers** on every response: `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`
+  (stricter would stop OpenStreetMap serving the map tiles, which requires a
+  Referer). Account and `/me` responses are `Cache-Control: no-store`.
+- `password_hash` never leaves the API: responses go through
+  `app.models.user.public_user`, a whitelist.
+
+### Endpoints
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/auth/register` | Check email + password, email a code. 202 for any valid address; 400 invalid; 429 limit; 503 when email sending is not configured. |
+| `POST /api/auth/verify-email` | Email + code + password → account created, signed in (201). 400 wrong/expired code; 409 address already registered. |
+| `POST /api/auth/login` | Email + password → signed in (200). 401 on any failure; 429 limit. |
+| `POST /api/auth/logout` | End this browser's session. |
+| `GET /api/auth/me` | `{"user": {...}}`, or `{"user": null}` when signed out (not a 401: every public page asks). |
+| `POST /api/auth/forgot-password` | Email a reset code if the address has an account. 202 either way. |
+| `POST /api/auth/reset-password` | Email + code + new password → password changed, all sessions ended, signed in. |
+| `POST /api/auth/change-password` | Current + new password (signed in). Other sessions ended. |
+| `DELETE /api/users/me` | Erase the account (password in the body): account, allergy profile, sessions and pending codes are deleted; symptom reports are **anonymised** (`user_id` unset) so the observations stay in the dataset. `?delete_reports=true` deletes them instead. |
+
+`POST /api/reports` attributes the report to the signed-in account. A
+`user_id` in the request body is ignored -- otherwise any client could submit
+reports as another participant. `GET /api/reports` returns only `timestamp`,
+`city`, `overall_severity` and `symptoms`; `/api/reports/heatmap` rounds
+positions to two decimals (about a kilometre).
+
+### Indexes and the old data
+
+`app/db_indexes.py` creates every index when the app starts, so a fresh
+volume, an existing one and MongoDB Atlas all end up alike (`mongo-init/init.js`
+only runs for a brand-new Docker volume). It also **drops** the device-model
+indexes: a unique, non-sparse index on `users.device_id` would let only one
+document lack that field, so the second new account would fail. The unique
+indexes on `users.email` and `allergy_profiles.user_id` are *partial* (only
+documents that have the field), so leftover device-era documents cannot block
+them either.
+
+Those leftovers (device `users` documents, device-keyed profiles, device ids in
+`reports.user_id`) are unreachable and harmless. To remove them:
 
 ```bash
-docker compose exec mongo mongosh allergymap --quiet --eval \
-  'db.users.createIndex({device_id:1},{unique:true}); db.allergy_profiles.createIndex({device_id:1},{unique:true})'
+python scripts/cleanup_device_identity.py            # counts only
+python scripts/cleanup_device_identity.py --apply    # deletes / unlinks
+# with Docker, from docker/:
+docker compose run --rm backend python scripts/cleanup_device_identity.py --apply
 ```
+
+Reports are never deleted by the script; their device id is unset, as when a
+participant erases their account.
+
+### Known limitations
+
+- The per-client limits trust the address the proxy reports. On Render the
+  number of proxy hops is not documented reliably; if the address seen is a
+  proxy's, all clients share one budget. The per-address limits do not depend
+  on it.
+- Resend's free plan sends 100 emails a day. Someone requesting codes for many
+  addresses can use that up (the per-client limit slows this down); sign-up
+  would then wait for the next day.
+- Anyone who knows an address can lock it out of password sign-in for 15
+  minutes by typing five wrong passwords. That is the price of the per-address
+  limit; sessions already open are not affected, and resetting the password
+  with an emailed code clears the lock at once.
+- Sessions last `SESSION_LIFETIME_DAYS` from sign-in and are not extended by
+  activity.
+- `POST /api/predictions/run` (model training) is public and expensive.
 
 
 ## Allergy profile
@@ -163,13 +262,13 @@ engine can iterate the map directly.
 | Endpoint                     | Purpose |
 |-------------------------------|---------|
 | `GET /api/profiles/allergens` | The catalogue + severity scale. Public — it describes what the platform measures, not a participant. |
-| `GET /api/profiles/me`        | This participant's profile; 404 before one is saved, which the page renders as an empty form. |
+| `GET /api/profiles/me`        | This participant's profile, or `{"profile": null}` before one is saved (signed in). |
 | `PUT /api/profiles/me`        | Create or replace it. The allergen map is replaced wholesale, because that is the only way un-ticking an allergen can work. |
-| `DELETE /api/profiles/me`     | Delete the profile, keeping the participant and their reports. |
+| `DELETE /api/profiles/me`     | Delete the profile, keeping the account and its reports. |
 
 Profiles live in their own collection (`allergy_profiles`, unique index on
-`device_id`) rather than embedded in the user document, so one can be replaced
-or erased without touching the identity record. The collection name is defined
+`user_id`) rather than embedded in the user document, so one can be replaced
+or erased without touching the account. The collection name is defined
 once, in `app/models/allergy_profile.py`, and imported by both the routes that
 write profiles and the erasure handler that deletes them.
 
@@ -225,6 +324,27 @@ decide the result in advance.
 | `GET /api/correlations/me` | Restricted to this participant's declared allergens, returning both their **personal** result and the **population** one — the personal view is empty until they have reported enough, and the population view is what a risk score falls back on |
 
 
+## Landing map
+
+`GET /api/env/map?offset_hours=N` (N = 0..96) returns, for each of the ten
+cities, the value of every allergen at one hour, plus what the page needs to
+draw and explain it. The logic is `app/services/map_snapshot.py`:
+
+- **The hour is the one asked for.** The reading comes from the latest hour at
+  or before *now + N* (within 3 hours). `env_snapshots` also stores the coming
+  days' forecast, and the previous map took each city's latest document, which
+  was days ahead, and called it "most recent".
+- **A fixed colour scale per allergen**: the 95th percentile of all non-zero
+  stored values (`reference`, cached for an hour). The same colour means the
+  same amount every day, instead of the day's highest value always looking
+  "severe".
+- **Units and categories are the providers'.** Pollen in grains/m³, dust and
+  particulates in µg/m³. Qualitative words come only from published scales: the
+  Google Pollen API's index categories and the European AQI bands as documented
+  by Open-Meteo. No clinical thresholds are invented.
+- Values are model estimates at each city's coordinates, and the response says
+  so (`note`, `sources`).
+
 ## Custom date ranges
 
 `GET /api/env/city/<city>` and `GET /api/predictions/<city>[/<variable>]` accept
@@ -242,14 +362,21 @@ clamp itself instead of hard-coding those numbers.
 python -m unittest discover -s tests -v
 ```
 
-Tests cover `parse_date_range()`, the predictions date-range filter, the
-timestamp serialisation helpers, the device-identity validation, the `users`
-document builders, username/password validation, the `public_user` whitelist
-the allergy-profile validation, the correlation statistics (against
-reference values from SciPy) and the correlation engine's joining, lagging and
-banding (pure functions plus the `@require_device_id` decorator against a
-throwaway Flask app -- no MongoDB required). Route-level integration testing needs a running MongoDB and is not
-currently automated.
+Pure-function tests cover `parse_date_range()`, the predictions date-range
+filter, the timestamp serialisation helpers, email/password validation, the
+`public_user` whitelist, email codes, session tokens, the mailer (texts and the
+Resend request, no network), the map readings, the allergy-profile validation,
+the correlation statistics (against reference values from SciPy) and the
+correlation engine's joining, lagging and banding.
+
+Route-level tests (`test_auth_routes.py`, `test_app_routes.py`,
+`test_throttle.py`) run the real app against **mongomock**, an in-memory
+MongoDB stand-in: the whole sign-up / sign-in / reset / erase cycle, the
+enumeration and limit rules, the cross-site check, the public report fields,
+the map endpoint and the cleanup script. Install it with
+`pip install -r requirements-dev.txt`; without it those tests are skipped.
+mongomock does not apply `partialFilterExpression` while building an index, so
+that one MongoDB behaviour is documented rather than tested.
 
 ## Note on the `predictions` blueprint
 

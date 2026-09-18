@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AllergyMap — Account</title>
+  <title>AllergyMap — Sign in</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body>
+<body class="auth-body">
   <nav class="navbar">
     <span class="brand">AllergyMap</span>
     <button class="navbar-toggle" aria-label="Toggle navigation" aria-expanded="false">
@@ -24,95 +24,150 @@
     </div>
   </nav>
 
-  <main class="container">
-    <h1>Account</h1>
-    <p class="hint">
-      You do not need an account to use AllergyMap — reporting symptoms and
-      keeping an allergy profile both work anonymously. An account exists for
-      one reason: so your profile follows you to another device, and survives
-      clearing your browser.
-    </p>
+  <main class="auth-page">
+    <section class="auth-card card" aria-labelledby="authTitle">
+      <header class="auth-head">
+        <h1 id="authTitle">Sign in</h1>
+        <p id="authSubtitle" class="auth-sub">Welcome back. Sign in to report symptoms and keep your allergy profile.</p>
+      </header>
 
-    <!-- ── Signed in ───────────────────────────────────────────────────── -->
-    <section id="signedInPanel" class="card hidden">
-      <h2>Signed in</h2>
-      <p class="account-line">
-        You are signed in as <strong id="currentUsername" class="mono"></strong>.
-      </p>
-      <p class="hint">
-        Your symptom reports and allergy profile are attached to this account.
-        Signing out on this browser does not delete anything — sign back in and
-        it is all still there.
-      </p>
-      <div class="button-row">
-        <a class="btn-primary" href="profile.html">Go to my allergy profile</a>
-        <button type="button" id="signOutBtn" class="btn-secondary">Sign out</button>
+      <div class="auth-tabs" id="authTabs" role="tablist" aria-label="Account">
+        <button type="button" role="tab" id="tabSignin" data-view="signin"
+                aria-controls="viewSignin" aria-selected="true">Sign in</button>
+        <button type="button" role="tab" id="tabRegister" data-view="register"
+                aria-controls="viewRegister" aria-selected="false" tabindex="-1">Create account</button>
       </div>
-      <div id="signedInMsg" class="form-msg hidden"></div>
+
+      <div id="authMessage" class="form-msg hidden" role="status" aria-live="polite"></div>
+
+      <!-- ── Sign in ───────────────────────────────────────────────────── -->
+      <form id="viewSignin" class="auth-view" role="tabpanel" aria-labelledby="tabSignin" novalidate>
+        <div class="form-group">
+          <label for="signinEmail">Email</label>
+          <input id="signinEmail" name="email" type="email" autocomplete="email"
+                 autocapitalize="none" spellcheck="false" required />
+        </div>
+        <div class="form-group">
+          <div class="label-row">
+            <label for="signinPassword">Password</label>
+            <a href="#forgot" class="text-link" data-go="forgot">Forgot password?</a>
+          </div>
+          <div class="password-field">
+            <input id="signinPassword" name="password" type="password"
+                   autocomplete="current-password" required />
+            <button type="button" class="password-toggle" aria-controls="signinPassword"
+                    aria-pressed="false">Show</button>
+          </div>
+        </div>
+        <button type="submit" class="btn-primary btn-block">Sign in</button>
+        <p class="auth-switch">New to AllergyMap?
+          <a href="#register" class="text-link" data-go="register">Create an account</a></p>
+      </form>
+
+      <!-- ── Create account ────────────────────────────────────────────── -->
+      <form id="viewRegister" class="auth-view" role="tabpanel" aria-labelledby="tabRegister" hidden novalidate>
+        <div class="form-group">
+          <label for="registerEmail">Email</label>
+          <input id="registerEmail" name="email" type="email" autocomplete="email"
+                 autocapitalize="none" spellcheck="false" required />
+        </div>
+        <div class="form-group">
+          <label for="registerPassword">Password</label>
+          <div class="password-field">
+            <input id="registerPassword" name="password" type="password" autocomplete="new-password"
+                   minlength="8" maxlength="128" required aria-describedby="registerPasswordHint" />
+            <button type="button" class="password-toggle" aria-controls="registerPassword"
+                    aria-pressed="false">Show</button>
+          </div>
+          <small id="registerPasswordHint" class="field-hint">At least 8 characters. A short phrase is easier to remember than a complicated word.</small>
+        </div>
+        <div class="form-group">
+          <label for="registerPassword2">Repeat password</label>
+          <input id="registerPassword2" name="password2" type="password" autocomplete="new-password"
+                 minlength="8" maxlength="128" required />
+        </div>
+        <button type="submit" class="btn-primary btn-block">Create account</button>
+        <p class="fine-print">We email you a 6-digit code to confirm the address. Your email is used only
+          to sign you in and to reset your password. It is never shown with your symptom reports.</p>
+      </form>
+
+      <!-- ── Enter the sign-up code ────────────────────────────────────── -->
+      <form id="viewVerify" class="auth-view" hidden novalidate>
+        <p class="auth-lead">If <strong id="verifyEmailShown"></strong> can be used for a new account,
+          we have sent it a 6-digit code. It expires in 10 minutes.</p>
+        <p class="fine-print">Already have an account with this email? Then we sent a reminder instead:
+          <a href="#signin" class="text-link" data-go="signin">sign in</a>.</p>
+        <div class="form-group">
+          <label for="verifyCode">Verification code</label>
+          <input id="verifyCode" name="code" class="code-input" type="text" inputmode="numeric"
+                 autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required />
+        </div>
+        <button type="submit" class="btn-primary btn-block">Verify and create account</button>
+        <div class="auth-secondary">
+          <button type="button" class="link-button" id="verifyResend">Resend code</button>
+          <button type="button" class="link-button" data-go="register">Use a different email</button>
+        </div>
+      </form>
+
+      <!-- ── Forgot password ───────────────────────────────────────────── -->
+      <form id="viewForgot" class="auth-view" hidden novalidate>
+        <div class="form-group">
+          <label for="forgotEmail">Email</label>
+          <input id="forgotEmail" name="email" type="email" autocomplete="email"
+                 autocapitalize="none" spellcheck="false" required />
+        </div>
+        <button type="submit" class="btn-primary btn-block">Send reset code</button>
+        <p class="auth-switch"><a href="#signin" class="text-link" data-go="signin">Back to sign in</a></p>
+      </form>
+
+      <!-- ── Choose a new password ─────────────────────────────────────── -->
+      <form id="viewReset" class="auth-view" hidden novalidate>
+        <p class="auth-lead">If <strong id="resetEmailShown"></strong> has an AllergyMap account,
+          we have sent it a 6-digit code. It expires in 10 minutes.</p>
+        <div class="form-group">
+          <label for="resetCode">Reset code</label>
+          <input id="resetCode" name="code" class="code-input" type="text" inputmode="numeric"
+                 autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required />
+        </div>
+        <div class="form-group">
+          <label for="resetPassword">New password</label>
+          <div class="password-field">
+            <input id="resetPassword" name="password" type="password" autocomplete="new-password"
+                   minlength="8" maxlength="128" required aria-describedby="resetPasswordHint" />
+            <button type="button" class="password-toggle" aria-controls="resetPassword"
+                    aria-pressed="false">Show</button>
+          </div>
+          <small id="resetPasswordHint" class="field-hint">At least 8 characters. You will be signed out everywhere else.</small>
+        </div>
+        <div class="form-group">
+          <label for="resetPassword2">Repeat new password</label>
+          <input id="resetPassword2" name="password2" type="password" autocomplete="new-password"
+                 minlength="8" maxlength="128" required />
+        </div>
+        <button type="submit" class="btn-primary btn-block">Set new password</button>
+        <div class="auth-secondary">
+          <button type="button" class="link-button" id="resetResend">Resend code</button>
+          <button type="button" class="link-button" data-go="signin">Back to sign in</button>
+        </div>
+      </form>
+
+      <!-- ── Already signed in ─────────────────────────────────────────── -->
+      <section id="viewSignedIn" class="auth-view" hidden>
+        <p class="auth-lead">You are signed in as <strong id="signedInEmail" class="mono"></strong>.</p>
+        <div class="button-row">
+          <a id="continueLink" class="btn-primary" href="profile.html">Continue</a>
+          <button type="button" id="signOutBtn" class="btn-secondary">Sign out</button>
+        </div>
+      </section>
     </section>
 
-    <!-- ── Signed out ──────────────────────────────────────────────────── -->
-    <div id="signedOutPanel" class="auth-grid hidden">
-      <section class="card">
-        <h2>Sign in</h2>
-        <form id="loginForm" autocomplete="on">
-          <div class="form-group">
-            <label for="loginUsername">Username</label>
-            <input type="text" id="loginUsername" name="username"
-                   autocomplete="username" autocapitalize="none"
-                   spellcheck="false" required />
-          </div>
-          <div class="form-group">
-            <label for="loginPassword">Password</label>
-            <input type="password" id="loginPassword" name="password"
-                   autocomplete="current-password" required />
-          </div>
-          <button type="submit" class="btn-primary">Sign in</button>
-          <div id="loginMsg" class="form-msg hidden"></div>
-        </form>
-      </section>
-
-      <section class="card">
-        <h2>Create an account</h2>
-        <p class="hint">
-          Anything you have already reported from this browser stays yours — the
-          account is attached to the identity this device is already using.
-        </p>
-        <form id="registerForm" autocomplete="on">
-          <div class="form-group">
-            <label for="registerUsername">Username</label>
-            <input type="text" id="registerUsername" name="username"
-                   autocomplete="username" autocapitalize="none"
-                   spellcheck="false" minlength="3" maxlength="30" required />
-            <small class="hint">3–30 characters: letters, digits, dot, underscore, hyphen.</small>
-          </div>
-          <div class="form-group">
-            <label for="registerPassword">Password</label>
-            <input type="password" id="registerPassword" name="password"
-                   autocomplete="new-password" minlength="8" required />
-            <small class="hint">At least 8 characters.</small>
-          </div>
-          <div class="form-group">
-            <label for="registerPassword2">Repeat password</label>
-            <input type="password" id="registerPassword2" name="password2"
-                   autocomplete="new-password" minlength="8" required />
-          </div>
-          <div class="info-box warn-box">
-            <strong>Keep your password.</strong> AllergyMap has no e-mail
-            address for you and no way to send you a reset link, so a forgotten
-            password cannot be recovered.
-          </div>
-          <button type="submit" class="btn-primary">Create account</button>
-          <div id="registerMsg" class="form-msg hidden"></div>
-        </form>
-      </section>
-    </div>
+    <p class="auth-footnote">AllergyMap is a research platform of the University of Patras. Your reports help
+      relate allergy symptoms to pollen, dust and weather across Greece.</p>
   </main>
 
   <script src="js/navbar.js"></script>
-  <script src="env.local.js"></script><!-- optional, gitignored: local API base override -->
-  <script src="js/identity.js"></script>
   <script src="js/api.js"></script>
+  <script src="js/session.js"></script>
   <script src="js/auth.js"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@ Routes:
   GET /api/correlations/lags          -- the same analysis at several exposure lags
   GET /api/correlations/combinations  -- allergen band × temperature/humidity band
   GET /api/correlations/me            -- restricted to this participant's allergens
+                                         (signed in)
 
 The analysis itself lives in `app.services.correlation`, which knows nothing
 about Flask or MongoDB. These routes only fetch documents, pass them in, and
@@ -34,7 +35,7 @@ from ..services.correlation import (
     scan_lags,
     variables_for_profile,
 )
-from ..utils.identity import require_device_id
+from ..utils.auth import login_required
 from ..utils.validation import parse_positive_int
 
 bp = Blueprint("correlations", __name__)
@@ -236,7 +237,7 @@ def combinations():
 
 
 @bp.get("/me")
-@require_device_id
+@login_required
 def my_correlations():
     """The analysis restricted to the allergens this participant declared.
 
@@ -263,11 +264,11 @@ def my_correlations():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    profile = mongo.db[PROFILE_COLLECTION].find_one({"device_id": g.device_id})
+    profile = mongo.db[PROFILE_COLLECTION].find_one({"user_id": g.user_id})
     variables = variables_for_profile(profile)
 
     reports, snapshots = _load(days, lag_hours)
-    mine = [r for r in reports if r.get("user_id") == g.device_id]
+    mine = [r for r in reports if r.get("user_id") == g.user_id]
 
     personal = correlate_all(
         pair_observations(mine, snapshots, lag_hours=lag_hours), symptom, variables

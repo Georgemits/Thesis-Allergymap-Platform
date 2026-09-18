@@ -1,216 +1,116 @@
-"""Participant document schema (stored in MongoDB collection: users).
+"""Participant account schema (stored in MongoDB collection: users).
 
-One document per *device*, not per person: the platform deliberately holds no
-account, no e-mail address and no password (see `app.utils.identity` for the
-reasoning). The document exists so that symptom reports, an allergy profile
-and personalised alerts can be tied to the same anonymous participant over
-time, and so the alerting engine has a list of participants to evaluate.
+A participant is a person with an account: an email address and a password.
+Symptom reports, the allergy profile and (later) personalised alerts are tied
+to the account through its `_id`, so they follow the person to any device they
+sign in on.
 
 Document shape::
 
     {
-        "_id": ObjectId,
-        "device_id": str,            # UUID v4, unique -- the identity itself
-        "created_at": datetime,      # UTC, first time this device was seen
-        "last_seen_at": datetime,    # UTC, most recent request from this device
-        "alias": str,                # optional, participant-chosen label
-        "username": str,             # optional account, unique, lower-case
-        "password_hash": str,        # optional account, scrypt (werkzeug)
-        "account_created_at": datetime,   # UTC, when the account was attached
-        "schema_version": int,
+        "_id": ObjectId,             # its string form is the `user_id` used
+                                     # by reports and allergy_profiles
+        "email": str,                # trimmed, lower-case, unique
+        "password_hash": str,        # scrypt (werkzeug), never leaves the API
+        "email_verified_at": datetime,   # UTC
+        "created_at": datetime,          # UTC
+        "last_login_at": datetime | None,
+        "password_changed_at": datetime, # UTC
+        "schema_version": int,           # 2
     }
 
-Accounts sit **on top of** the device identity rather than replacing it. A
-participant can use the platform with no account at all; creating one attaches
-a username and password hash to the device document they already have, so
-everything they contributed anonymously stays theirs. Signing in on another
-device hands that device the same `device_id`, which is what makes the profile
-follow the person. The identity that authorises every request is therefore
-always the `device_id` -- the account is the way to *recover* it, not a second
-parallel notion of "who".
+A document exists **only for a verified address**. Signing up does not create
+one: it emails a code, and the account is written when that code comes back
+together with the password (see routes/auth.py). That ordering is what stops
+someone registering another person's address and choosing the password for
+them.
 
-`password_hash` must never leave the API: use `public_user` for anything that
-is serialised into a response.
+`password_hash` must never leave the API: anything serialised into a response
+goes through `public_user`.
 
-The allergy profile itself (allergens and per-allergen severity) is **not**
-embedded here; it lives in its own collection keyed by the same `device_id`,
-so that a profile can be replaced or erased without touching the identity
-record, and so the two can be indexed and queried independently.
-
-MongoDB indexes to create at startup (see docker/mongo-init/init.js):
-  - device_id (1), unique
-  - last_seen_at (-1)
-  - username (1), unique *and sparse* -- accounts are optional, and a plain
-    unique index would treat every account-less document as sharing the value
-    `null`, so the second anonymous participant would be rejected.
+Indexes (created at startup by app/db_indexes.py):
+  - email (1), unique, partial on documents that have an email -- so leftover
+    documents from the earlier anonymous-device model cannot block the build.
 """
 
 import re
 from datetime import datetime, timezone
 
-#: Current shape of a users document. Bump when the shape changes in a way
-#: that existing documents do not satisfy, so a migration can find them.
-USER_SCHEMA_VERSION = 1
+#: MongoDB collection holding these documents.
+COLLECTION_NAME = "users"
 
-#: Upper bound on the participant-chosen label. The field is a convenience
-#: for someone running the app on two devices ("phone", "laptop"); it is not
-#: a name field, and the limit keeps it from becoming a free-text store of
-#: personal data.
-ALIAS_MAX_LENGTH = 40
+#: Current shape of a users document. Version 1 was the anonymous-device
+#: record (device_id, alias, optional username); see
+#: backend/scripts/cleanup_device_identity.py for removing those.
+USER_SCHEMA_VERSION = 2
 
+#: RFC 5321 limits: 254 characters in total, 64 before the @.
+EMAIL_MAX_LENGTH = 254
+EMAIL_LOCAL_MAX_LENGTH = 64
 
-def sanitize_alias(alias) -> str:
-    """Reduce a client-supplied alias to a safe, bounded string.
+#: Deliberately pragmatic: one @, no spaces, and a dot somewhere in the
+#: domain. Full RFC 5322 validation rejects nothing a person would type and
+#: accepts things no mail server delivers; the emailed code is the real test.
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
-    Args:
-        alias: The raw value from the request body; any type, possibly None.
-
-    Returns:
-        The alias stripped of surrounding whitespace and truncated to
-        `ALIAS_MAX_LENGTH` characters, or an empty string when absent.
-
-    Examples:
-        >>> sanitize_alias('  phone  ')
-        'phone'
-        >>> sanitize_alias(None)
-        ''
-    """
-    if alias is None:
-        return ""
-    return str(alias).strip()[:ALIAS_MAX_LENGTH]
-
-
-def build_user(device_id: str, alias=None, now: datetime = None) -> dict:
-    """Return a complete users document ready for insertion.
-
-    Args:
-        device_id: Canonical device identifier (validate it with
-            `app.utils.identity.normalize_device_id` before calling this).
-        alias: Optional participant-chosen label.
-        now: Creation instant; defaults to the current UTC time. Injectable so
-            tests do not depend on the clock.
-
-    Returns:
-        The document to insert.
-    """
-    moment = now or datetime.now(timezone.utc)
-    return {
-        "device_id": str(device_id),
-        "created_at": moment,
-        "last_seen_at": moment,
-        "alias": sanitize_alias(alias),
-        "schema_version": USER_SCHEMA_VERSION,
-    }
-
-
-def build_upsert(device_id: str, alias=None, now: datetime = None) -> dict:
-    """Return the update document for a register-or-touch upsert.
-
-    Registration and "this participant is active again" are the same
-    operation from the client's point of view, so both go through a single
-    idempotent upsert. Two details matter:
-
-    * `created_at` and `schema_version` go under ``$setOnInsert``, so a repeat
-      call never rewrites the date a participant first joined -- which the
-      evaluation chapter needs in order to describe the cohort.
-    * `alias` is written only when the caller actually supplied one. Putting
-      ``None`` in ``$set`` would silently blank an alias the participant had
-      already chosen on every subsequent request that omitted the field.
-
-    Args:
-        device_id: Canonical device identifier.
-        alias: New alias, or None to leave any existing alias untouched.
-        now: Update instant; defaults to the current UTC time.
-
-    Returns:
-        A MongoDB update document to pass to
-        ``users.update_one({'device_id': ...}, update, upsert=True)``.
-
-    Examples:
-        >>> update = build_upsert('3f2a9c1e-7b4d-4a6f-9e21-0c8d5b1a2f30')
-        >>> 'alias' in update['$set']
-        False
-    """
-    moment = now or datetime.now(timezone.utc)
-    update = {
-        "$set": {"last_seen_at": moment},
-        "$setOnInsert": {
-            "device_id": str(device_id),
-            "created_at": moment,
-            "schema_version": USER_SCHEMA_VERSION,
-        },
-    }
-
-    if alias is None:
-        # Never seen before? Then it starts empty; otherwise leave it alone.
-        update["$setOnInsert"]["alias"] = ""
-    else:
-        update["$set"]["alias"] = sanitize_alias(alias)
-
-    return update
-
-
-# ── Accounts ──────────────────────────────────────────────────────────────
-
-#: Usernames are stored lower-case and matched case-insensitively, so that
-#: "George" and "george" cannot be two accounts -- a difference nobody would
-#: notice while typing but that would silently split one person's data in two.
-USERNAME_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{1,28}[a-z0-9])$")
-USERNAME_MIN_LENGTH = 3
-USERNAME_MAX_LENGTH = 30
-
-#: A floor, not a policy. There is no mail server behind this platform, so a
-#: forgotten password cannot be reset -- documented as a known limitation
-#: rather than papered over with a reset flow that could never send anything.
+#: A floor, not a policy. Long passphrases are welcome; the upper bound only
+#: keeps a request from making the server hash megabytes.
 PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 128
 
 #: Fields that may be serialised into an API response. A whitelist rather than
-#: a blacklist: a field added to the document later is invisible until someone
-#: deliberately publishes it, which is the safe direction for a collection that
-#: holds a password hash.
+#: a blacklist: a field added to the document later stays private until
+#: someone deliberately publishes it, which is the safe direction for a
+#: collection that holds a password hash.
 PUBLIC_USER_FIELDS = (
-    "device_id",
+    "email",
+    "email_verified_at",
     "created_at",
-    "last_seen_at",
-    "alias",
-    "username",
-    "account_created_at",
-    "schema_version",
+    "last_login_at",
+)
+
+#: Datetime fields of a users document, for JSON rendering with an explicit
+#: UTC offset (see app.utils.serialization).
+USER_DATETIME_FIELDS = (
+    "email_verified_at",
+    "created_at",
+    "last_login_at",
+    "password_changed_at",
 )
 
 
-def normalize_username(raw) -> str:
-    """Validate a username and return its canonical (lower-case) form.
+def normalize_email(raw) -> str:
+    """Validate an email address and return its canonical form.
+
+    Addresses are compared lower-cased. Strictly the part before the @ is
+    case-sensitive, but no mainstream provider treats it that way, and
+    "George@..." and "george@..." becoming two accounts would split one
+    person's data in two.
 
     Args:
         raw: The value from the request body.
 
     Returns:
-        The lower-cased username.
+        The trimmed, lower-cased address.
 
     Raises:
-        ValueError: If it is missing, the wrong length, or contains anything
-            other than letters, digits, dot, underscore or hyphen (and does not
-            start or end with punctuation). Callers should return HTTP 400.
+        ValueError: If it is missing, too long, or not shaped like an
+            address. Callers should return HTTP 400.
 
     Examples:
-        >>> normalize_username('  George.M  ')
-        'george.m'
+        >>> normalize_email('  George.M@Example.COM ')
+        'george.m@example.com'
     """
-    if raw is None:
-        raise ValueError("Username is required.")
+    if raw is None or not isinstance(raw, str) or raw.strip() == "":
+        raise ValueError("Email is required.")
 
-    candidate = str(raw).strip().lower()
-    if not (USERNAME_MIN_LENGTH <= len(candidate) <= USERNAME_MAX_LENGTH):
-        raise ValueError(
-            f"Username must be {USERNAME_MIN_LENGTH}-{USERNAME_MAX_LENGTH} characters."
-        )
-    if not USERNAME_PATTERN.match(candidate):
-        raise ValueError(
-            "Username may contain letters, digits, dots, underscores and hyphens, "
-            "and must start and end with a letter or digit."
-        )
+    candidate = raw.strip().lower()
+    if len(candidate) > EMAIL_MAX_LENGTH:
+        raise ValueError(f"Email must be at most {EMAIL_MAX_LENGTH} characters.")
+    if not EMAIL_PATTERN.match(candidate):
+        raise ValueError("Enter a valid email address, like name@example.com.")
+    if len(candidate.split("@", 1)[0]) > EMAIL_LOCAL_MAX_LENGTH:
+        raise ValueError("The part before the @ is too long.")
     return candidate
 
 
@@ -240,6 +140,30 @@ def validate_password(raw) -> str:
     return raw
 
 
+def build_user(email: str, password_hash: str, now: datetime = None) -> dict:
+    """Return a complete users document for a freshly verified address.
+
+    Args:
+        email: Canonical address (see `normalize_email`).
+        password_hash: Hash produced by `werkzeug.security.generate_password_hash`.
+        now: Creation instant; defaults to the current UTC time. Injectable so
+            tests do not depend on the clock.
+
+    Returns:
+        The document to insert.
+    """
+    moment = now or datetime.now(timezone.utc)
+    return {
+        "email": str(email),
+        "password_hash": str(password_hash),
+        "email_verified_at": moment,
+        "created_at": moment,
+        "last_login_at": None,
+        "password_changed_at": moment,
+        "schema_version": USER_SCHEMA_VERSION,
+    }
+
+
 def public_user(doc: dict) -> dict:
     """Return the publishable subset of a users document.
 
@@ -247,14 +171,10 @@ def public_user(doc: dict) -> dict:
         doc: A users document straight from MongoDB.
 
     Returns:
-        A new dict containing only `PUBLIC_USER_FIELDS` that are present, plus
-        a `has_account` flag so a client can branch without inspecting whether
-        `username` happens to be there.
+        A new dict containing only the `PUBLIC_USER_FIELDS` that are present.
 
     Examples:
-        >>> 'password_hash' in public_user({'device_id': 'x', 'password_hash': 'secret'})
-        False
+        >>> public_user({'email': 'a@b.gr', 'password_hash': 'secret'})
+        {'email': 'a@b.gr'}
     """
-    public = {field: doc[field] for field in PUBLIC_USER_FIELDS if field in doc}
-    public["has_account"] = bool(doc.get("username"))
-    return public
+    return {field: doc[field] for field in PUBLIC_USER_FIELDS if field in doc}

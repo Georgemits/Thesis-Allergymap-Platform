@@ -1,23 +1,100 @@
-from flask import Flask
-from flask_cors import CORS
-from .config import config_by_name
-from .extensions import mongo
-from .utils.identity import DEVICE_ID_HEADER
+"""AllergyMap backend: the Flask application factory."""
+
+import logging
 import os
+import sys
+from urllib.parse import urlsplit
+
+from flask import Flask, jsonify, request
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+from .config import check_config, config_by_name
+from .db_indexes import safe_ensure_indexes
+from .extensions import mongo
+
+#: Methods that change state. Only these need the cross-site request check.
+UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _configure_logging() -> None:
+    """Send the app's own log lines (logger "allergymap.*") to stderr.
+
+    Gunicorn configures only its own loggers, so without this the console
+    mail backend's output and the startup warnings would have no handler.
+    """
+    logger = logging.getLogger("allergymap")
+    if logger.handlers:
+        return
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+
+def _same_site_request() -> bool:
+    """Whether a state-changing request comes from this site's own pages.
+
+    The session cookie is SameSite=Lax, which already keeps it off cross-site
+    form posts; this check is the second layer (defence in depth against
+    cross-site request forgery). Browsers send `Origin` on every POST, PUT,
+    PATCH and DELETE they make; when it is missing, `Referer` is used, and
+    when both are missing the request did not come from a web page at all
+    (curl, the test client), so there is no forged browser request to stop.
+
+    Hostnames are compared without the port: SameSite cookies do not tell
+    ports apart either, and a proxy may drop the port from the Host header.
+    """
+    source = request.headers.get("Origin")
+    if source is None:
+        source = request.headers.get("Referer")
+        if source is None:
+            return True
+    if source == "null":
+        return False
+    source_host = (urlsplit(source).hostname or "").lower()
+    own_host = (urlsplit("//" + request.host).hostname or "").lower()
+    return bool(source_host) and source_host == own_host
 
 
 def create_app(config_name: str = None) -> Flask:
     if config_name is None:
         config_name = os.getenv("FLASK_ENV", "development")
 
+    _configure_logging()
     app = Flask(__name__)
     app.config.from_object(config_by_name[config_name])
+    check_config(app.config)
 
-    # The anonymous device identity travels in a custom request header, so
-    # it has to be allowlisted explicitly: a browser will not send a custom
-    # header cross-origin unless the CORS preflight response names it.
-    CORS(app, allow_headers=["Content-Type", DEVICE_ID_HEADER])
+    # Behind nginx (docker) or Render's proxy, the client address and scheme
+    # arrive in X-Forwarded-* headers. Trust exactly as many proxies as there
+    # are -- see TRUSTED_PROXY_COUNT in config.py.
+    proxies = app.config["TRUSTED_PROXY_COUNT"]
+    if proxies:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxies, x_proto=proxies)
+
     mongo.init_app(app)
+    if app.config["ENSURE_INDEXES"]:
+        safe_ensure_indexes(mongo.db)
+
+    @app.before_request
+    def reject_cross_site_writes():
+        if (request.method in UNSAFE_METHODS
+                and request.path.startswith("/api/")
+                and not _same_site_request()):
+            return jsonify({"error": "Cross-site request refused."}), 403
+        return None
+
+    @app.after_request
+    def security_headers(response):
+        # strict-origin-when-cross-origin, not something stricter: the map's
+        # OpenStreetMap tiles are refused without a Referer header.
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        if request.path.startswith("/api/") and request.path.rstrip("/").endswith("/me"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     from .routes.health import bp as health_bp
     from .routes.reports import bp as reports_bp

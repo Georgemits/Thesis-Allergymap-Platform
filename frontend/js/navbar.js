@@ -1,9 +1,8 @@
 /**
- * navbar.js — shared mobile nav toggle + account label.
- * Included identically on index.html, report.html, and dashboard.html,
- * alongside the identical <nav class="navbar"> markup block those pages
- * share (see frontend/README.md) and the single .navbar style block in
- * css/style.css.
+ * navbar.js — shared mobile nav toggle + account area.
+ * Included on every page, alongside the identical <nav class="navbar"> markup
+ * block (see frontend/README.md) and the single .navbar style block in
+ * css/style.css. Uses session.js when the page loads it.
  */
 document.addEventListener("DOMContentLoaded", () => {
   const toggle = document.querySelector(".navbar-toggle");
@@ -24,14 +23,31 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 });
 
-// Show the signed-in username in place of "Sign in". Read from the local
-// cache rather than the API: this runs on every page, and an identified
-// request per page load would tell the backend which participant is reading
-// the public map. login.html asks the server for the authoritative answer.
-document.addEventListener("DOMContentLoaded", () => {
+// Account area: "Sign in" for visitors; the account's email and a
+// "Sign out" button once the server confirms a session.
+document.addEventListener("DOMContentLoaded", async () => {
   const account = document.getElementById("navAccount");
-  if (!account || typeof Identity === "undefined") return;
+  if (!account || typeof Session === "undefined") return;
 
-  const username = Identity.getUsername();
-  if (username) account.textContent = username;
+  const onLoginPage = /login\.html$/.test(window.location.pathname);
+  if (!onLoginPage) account.href = Session.signInUrl();
+
+  const user = await Session.current();
+  if (!user) return;
+
+  account.textContent = user.email;
+  account.title = `Signed in as ${user.email}`;
+  account.href = "profile.html#account";
+  account.classList.add("nav-account");
+
+  const signOut = document.createElement("button");
+  signOut.type = "button";
+  signOut.className = "nav-signout";
+  signOut.textContent = "Sign out";
+  signOut.addEventListener("click", async () => {
+    signOut.disabled = true;
+    await Session.signOut();
+    window.location.href = "index.html";
+  });
+  account.insertAdjacentElement("afterend", signOut);
 });

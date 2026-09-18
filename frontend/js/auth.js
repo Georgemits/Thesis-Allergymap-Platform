@@ -1,117 +1,445 @@
 /**
- * auth.js — sign in, create an account, sign out. Loads on login.html.
+ * auth.js — the sign-in page (login.html): sign in, create an account with an
+ * emailed code, reset a forgotten password.
  *
- * The account is a way to recover an identity, not a session: signing in
- * replaces this browser's device id with the one belonging to the account
- * (`Identity.signIn`), and signing out throws it away for a fresh anonymous
- * one (`Identity.signOut`). There is no token to refresh and nothing to expire.
+ * Views, one visible at a time:
+ *   signin, register  -- the two tabs
+ *   verify            -- enter the code emailed after "Create account"
+ *   forgot, reset     -- ask for a reset code, then choose a new password
+ *   signedin          -- shown when the visitor is already signed in
+ *
+ * The password typed on "Create account" is kept only in this page's memory
+ * and sent again together with the code: the server creates the account from
+ * the password that arrives *with* the code (see backend/app/routes/auth.py).
+ * It is never written to storage.
  */
 (() => {
-  const signedInPanel = document.getElementById("signedInPanel");
-  const signedOutPanel = document.getElementById("signedOutPanel");
-  const currentUsername = document.getElementById("currentUsername");
+  const params = new URLSearchParams(window.location.search);
+  const next = Session.safeNext(params.get("next"));
 
-  const loginForm = document.getElementById("loginForm");
-  const registerForm = document.getElementById("registerForm");
-  const signOutBtn = document.getElementById("signOutBtn");
+  const $ = (id) => document.getElementById(id);
+  const titleEl = $("authTitle");
+  const subtitleEl = $("authSubtitle");
+  const tabsEl = $("authTabs");
+  const messageEl = $("authMessage");
 
-  const loginMsg = document.getElementById("loginMsg");
-  const registerMsg = document.getElementById("registerMsg");
-  const signedInMsg = document.getElementById("signedInMsg");
+  const VIEWS = {
+    signin: {
+      el: $("viewSignin"), tab: $("tabSignin"),
+      title: "Sign in",
+      subtitle: "Welcome back. Sign in to report symptoms and keep your allergy profile.",
+      focus: "signinEmail",
+    },
+    register: {
+      el: $("viewRegister"), tab: $("tabRegister"),
+      title: "Create your account",
+      subtitle: "It takes a minute: your email, a password, and a code we send you.",
+      focus: "registerEmail",
+    },
+    verify: {
+      el: $("viewVerify"),
+      title: "Check your email",
+      subtitle: "Enter the code to finish creating your account.",
+      focus: "verifyCode",
+    },
+    forgot: {
+      el: $("viewForgot"),
+      title: "Reset your password",
+      subtitle: "Enter the email you signed up with and we will send you a code.",
+      focus: "forgotEmail",
+    },
+    reset: {
+      el: $("viewReset"),
+      title: "Choose a new password",
+      subtitle: "Enter the code from the email and your new password.",
+      focus: "resetCode",
+    },
+    signedin: {
+      el: $("viewSignedIn"),
+      title: "You are signed in",
+      subtitle: "Carry on where you were, or sign out on this device.",
+      focus: "continueLink",
+    },
+  };
 
-  /** Show a message in one of the form message boxes. */
-  function say(el, text, kind) {
-    el.textContent = text;
-    el.className = `form-msg ${kind}`;
+  const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+  const PASSWORD_MIN = 8;
+  const PASSWORD_MAX = 128;
+
+  /** What the current multi-step flow needs to remember (memory only). */
+  const pending = { email: "", password: "" };
+  const resendTimers = {};
+  let currentView = "signin";
+
+  // ── Messages ─────────────────────────────────────────────────────────────
+  function say(text, kind = "error") {
+    messageEl.textContent = text;
+    messageEl.className = `form-msg ${kind}`;
   }
 
-  /** Hide a message box. */
-  function clear(el) {
-    el.className = "form-msg hidden";
+  function clearMessage() {
+    messageEl.textContent = "";
+    messageEl.className = "form-msg hidden";
   }
 
-  /** Render whichever panel matches the current account state. */
-  function render(username) {
-    const signedIn = Boolean(username);
-    signedInPanel.classList.toggle("hidden", !signedIn);
-    signedOutPanel.classList.toggle("hidden", signedIn);
-    if (signedIn) currentUsername.textContent = username;
-
-    const navAccount = document.getElementById("navAccount");
-    if (navAccount) navAccount.textContent = signedIn ? username : "Sign in";
+  function fieldError(input, text) {
+    const group = input.closest(".form-group");
+    let note = group.querySelector(".field-error");
+    if (!note) {
+      note = document.createElement("p");
+      note.className = "field-error";
+      note.id = `${input.id}Error`;
+      group.appendChild(note);
+    }
+    note.textContent = text;
+    input.setAttribute("aria-invalid", "true");
+    const described = (input.getAttribute("aria-describedby") || "").split(" ").filter(Boolean);
+    if (!described.includes(note.id)) {
+      input.setAttribute("aria-describedby", [...described, note.id].join(" "));
+    }
   }
 
-  /**
-   * Decide what to show. The locally cached username paints the page
-   * immediately; the server is then asked for the truth, because the cache can
-   * be stale in ways that matter — the account may have been erased from
-   * another device, or this browser may hold an identity that never had one.
-   */
-  async function init() {
-    render(Identity.getUsername());
-    try {
-      const status = await API.authStatus();
-      render(status.signed_in ? status.username : null);
-      if (!status.signed_in && Identity.getUsername()) {
-        // The cache claimed an account the server does not recognise. Drop the
-        // label only -- the identity itself is still this participant's.
-        Identity.forgetUsername();
-        render(null);
+  function clearFieldErrors(form) {
+    form.querySelectorAll(".field-error").forEach((note) => note.remove());
+    form.querySelectorAll("[aria-invalid]").forEach((input) => {
+      input.removeAttribute("aria-invalid");
+      const described = (input.getAttribute("aria-describedby") || "")
+        .split(" ").filter((id) => id && id !== `${input.id}Error`);
+      if (described.length) input.setAttribute("aria-describedby", described.join(" "));
+      else input.removeAttribute("aria-describedby");
+    });
+  }
+
+  /** Check the fields named in `checks`; mark the first problems and focus the first. */
+  function validate(form, checks) {
+    clearFieldErrors(form);
+    let first = null;
+    checks.forEach(([input, problem]) => {
+      if (problem) {
+        fieldError(input, problem);
+        first = first || input;
       }
-    } catch (err) {
-      // Backend unreachable: leave the cached view in place rather than
-      // pretending the participant has been signed out.
+    });
+    if (first) first.focus();
+    return !first;
+  }
+
+  const emailProblem = (value) =>
+    !value ? "Enter your email address." :
+      !EMAIL_PATTERN.test(value) ? "Enter a valid email address, like name@example.com." : "";
+
+  const passwordProblem = (value) =>
+    !value ? "Enter a password." :
+      value.length < PASSWORD_MIN ? `Use at least ${PASSWORD_MIN} characters.` :
+        value.length > PASSWORD_MAX ? `Use at most ${PASSWORD_MAX} characters.` : "";
+
+  const codeOf = (value) => value.replace(/[\s-]/g, "");
+  const codeProblem = (value) =>
+    /^\d{6}$/.test(codeOf(value)) ? "" : "Enter the 6-digit code from the email.";
+
+  // ── Views ────────────────────────────────────────────────────────────────
+  function show(name, { keepMessage = false, focus = true } = {}) {
+    const view = VIEWS[name];
+    if (!view) return;
+    currentView = name;
+    Object.values(VIEWS).forEach((v) => { v.el.hidden = v !== view; });
+
+    const isTab = Boolean(view.tab);
+    tabsEl.hidden = !isTab;
+    [VIEWS.signin, VIEWS.register].forEach((v) => {
+      const selected = v === view;
+      v.tab.setAttribute("aria-selected", String(selected));
+      v.tab.tabIndex = selected ? 0 : -1;
+    });
+
+    titleEl.textContent = view.title;
+    subtitleEl.textContent = view.subtitle;
+    document.title = `AllergyMap — ${view.title}`;
+    if (!keepMessage) clearMessage();
+    if (focus) $(view.focus)?.focus();
+
+    const hash = name === "signin" ? "" : `#${name}`;
+    if (["signin", "register", "forgot"].includes(name) && window.location.hash !== hash) {
+      history.replaceState(null, "", window.location.pathname + window.location.search + hash);
     }
   }
 
-  loginForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    clear(loginMsg);
-    const username = document.getElementById("loginUsername").value.trim();
-    const password = document.getElementById("loginPassword").value;
-
-    try {
-      const result = await API.login(username, password);
-      Identity.signIn(result.device_id, result.user.username);
-      say(loginMsg, "Signed in. Your profile is on this device now.", "success");
-      loginForm.reset();
-      render(result.user.username);
-    } catch (err) {
-      say(loginMsg, err.message, "error");
-    }
+  document.querySelectorAll("[data-go]").forEach((link) => {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      const target = link.dataset.go;
+      if (target === "register" && pending.email) $("registerEmail").value = pending.email;
+      if (target === "forgot") $("forgotEmail").value = $("signinEmail").value.trim() || pending.email;
+      show(target);
+    });
   });
 
-  registerForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    clear(registerMsg);
-    const username = document.getElementById("registerUsername").value.trim();
-    const password = document.getElementById("registerPassword").value;
-    const repeat = document.getElementById("registerPassword2").value;
+  // Tabs: click and arrow keys (WAI-ARIA tabs pattern).
+  [VIEWS.signin.tab, VIEWS.register.tab].forEach((tab) => {
+    tab.addEventListener("click", () => show(tab.dataset.view));
+    tab.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const other = tab === VIEWS.signin.tab ? VIEWS.register.tab : VIEWS.signin.tab;
+      other.focus();
+      show(other.dataset.view, { focus: false });
+    });
+  });
 
-    if (password !== repeat) {
-      say(registerMsg, "The two passwords do not match.", "error");
+  // Show / hide password.
+  document.querySelectorAll(".password-toggle").forEach((button) => {
+    button.addEventListener("click", () => {
+      const input = $(button.getAttribute("aria-controls"));
+      const reveal = input.type === "password";
+      input.type = reveal ? "text" : "password";
+      button.textContent = reveal ? "Hide" : "Show";
+      button.setAttribute("aria-pressed", String(reveal));
+      button.setAttribute("aria-label", reveal ? "Hide password" : "Show password");
+    });
+  });
+
+  // ── Busy state and resend countdown ──────────────────────────────────────
+  async function busy(form, work) {
+    const buttons = form.querySelectorAll("button");
+    buttons.forEach((b) => { b.disabled = true; });
+    form.setAttribute("aria-busy", "true");
+    try {
+      return await work();
+    } finally {
+      form.removeAttribute("aria-busy");
+      buttons.forEach((b) => { b.disabled = false; });
+      Object.keys(resendTimers).forEach((id) => refreshResend(id));
+    }
+  }
+
+  function startResendCountdown(buttonId, seconds) {
+    const until = Date.now() + seconds * 1000;
+    clearInterval(resendTimers[buttonId]?.interval);
+    resendTimers[buttonId] = { until };
+    refreshResend(buttonId);
+    resendTimers[buttonId].interval = setInterval(() => refreshResend(buttonId), 1000);
+  }
+
+  function refreshResend(buttonId) {
+    const button = $(buttonId);
+    const timer = resendTimers[buttonId];
+    if (!button || !timer) return;
+    const left = Math.ceil((timer.until - Date.now()) / 1000);
+    if (left > 0) {
+      button.disabled = true;
+      button.textContent = `Resend code in ${left} s`;
+    } else {
+      clearInterval(timer.interval);
+      delete resendTimers[buttonId];
+      button.disabled = false;
+      button.textContent = "Resend code";
+    }
+  }
+
+  function describeError(err) {
+    if (err.status === 429) {
+      return err.message || "Too many attempts. Please wait a little and try again.";
+    }
+    return err.message;
+  }
+
+  function finishSignIn(message) {
+    say(message, "success");
+    setTimeout(() => { window.location.href = next; }, 700);
+  }
+
+  // ── Sign in ──────────────────────────────────────────────────────────────
+  VIEWS.signin.el.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const emailInput = $("signinEmail");
+    const passwordInput = $("signinPassword");
+    const email = emailInput.value.trim();
+    const password = passwordInput.value;
+    if (!validate(form, [
+      [emailInput, emailProblem(email)],
+      [passwordInput, password ? "" : "Enter your password."],
+    ])) return;
+
+    clearMessage();
+    await busy(form, async () => {
+      try {
+        await API.login(email, password);
+        await Session.current({ refresh: true });
+        finishSignIn("Signed in. Taking you back…");
+      } catch (err) {
+        say(describeError(err));
+        if (err.status === 401) {
+          passwordInput.value = "";
+          passwordInput.focus();
+        }
+      }
+    });
+  });
+
+  // ── Create account ───────────────────────────────────────────────────────
+  async function requestSignUpCode() {
+    const response = await API.register(pending.email, pending.password);
+    startResendCountdown("verifyResend", response.resend_after_seconds || 60);
+    return response;
+  }
+
+  VIEWS.register.el.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const emailInput = $("registerEmail");
+    const passwordInput = $("registerPassword");
+    const repeatInput = $("registerPassword2");
+    const email = emailInput.value.trim();
+    const password = passwordInput.value;
+    const repeat = repeatInput.value;
+    if (!validate(form, [
+      [emailInput, emailProblem(email)],
+      [passwordInput, passwordProblem(password)],
+      [repeatInput, !passwordProblem(password) && repeat !== password
+        ? "The two passwords do not match." : ""],
+    ])) return;
+
+    clearMessage();
+    await busy(form, async () => {
+      pending.email = email;
+      pending.password = password;
+      try {
+        await requestSignUpCode();
+        $("verifyEmailShown").textContent = email;
+        $("verifyCode").value = "";
+        show("verify");
+      } catch (err) {
+        say(describeError(err));
+      }
+    });
+  });
+
+  $("verifyResend").addEventListener("click", async () => {
+    const form = VIEWS.verify.el;
+    await busy(form, async () => {
+      try {
+        await requestSignUpCode();
+        say("If the address can be used, a new code is on its way. Only the newest code works.", "success");
+      } catch (err) {
+        say(describeError(err));
+      }
+    });
+  });
+
+  VIEWS.verify.el.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const codeInput = $("verifyCode");
+    if (!pending.password) {
+      // The page was reloaded between the two steps: start again.
+      show("register");
+      say("Please enter your details again, then use the code from your email.");
       return;
     }
+    if (!validate(form, [[codeInput, codeProblem(codeInput.value)]])) return;
 
-    try {
-      const result = await API.register(username, password);
-      // No login round trip: registration attaches the account to the identity
-      // this browser already has, so it is already signed in.
-      Identity.signIn(Identity.getDeviceId(), result.user.username);
-      say(registerMsg, "Account created. You are signed in.", "success");
-      registerForm.reset();
-      render(result.user.username);
-    } catch (err) {
-      say(registerMsg, err.message, "error");
+    clearMessage();
+    await busy(form, async () => {
+      try {
+        await API.verifyEmail(pending.email, codeOf(codeInput.value), pending.password);
+        pending.password = "";
+        await Session.current({ refresh: true });
+        finishSignIn("Your account is ready and you are signed in.");
+      } catch (err) {
+        say(describeError(err));
+        if (err.status === 409) {
+          $("signinEmail").value = pending.email;
+          show("signin", { keepMessage: true });
+        } else {
+          codeInput.select();
+        }
+      }
+    });
+  });
+
+  // ── Forgot / reset password ──────────────────────────────────────────────
+  async function requestResetCode() {
+    const response = await API.forgotPassword(pending.email);
+    startResendCountdown("resetResend", response.resend_after_seconds || 60);
+  }
+
+  VIEWS.forgot.el.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const emailInput = $("forgotEmail");
+    const email = emailInput.value.trim();
+    if (!validate(form, [[emailInput, emailProblem(email)]])) return;
+
+    clearMessage();
+    await busy(form, async () => {
+      pending.email = email;
+      try {
+        await requestResetCode();
+        $("resetEmailShown").textContent = email;
+        ["resetCode", "resetPassword", "resetPassword2"].forEach((id) => { $(id).value = ""; });
+        show("reset");
+      } catch (err) {
+        say(describeError(err));
+      }
+    });
+  });
+
+  $("resetResend").addEventListener("click", async () => {
+    await busy(VIEWS.reset.el, async () => {
+      try {
+        await requestResetCode();
+        say("If the address has an account, a new code is on its way. Only the newest code works.", "success");
+      } catch (err) {
+        say(describeError(err));
+      }
+    });
+  });
+
+  VIEWS.reset.el.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const codeInput = $("resetCode");
+    const passwordInput = $("resetPassword");
+    const repeatInput = $("resetPassword2");
+    const password = passwordInput.value;
+    if (!validate(form, [
+      [codeInput, codeProblem(codeInput.value)],
+      [passwordInput, passwordProblem(password)],
+      [repeatInput, !passwordProblem(password) && repeatInput.value !== password
+        ? "The two passwords do not match." : ""],
+    ])) return;
+
+    clearMessage();
+    await busy(form, async () => {
+      try {
+        await API.resetPassword(pending.email, codeOf(codeInput.value), password);
+        await Session.current({ refresh: true });
+        finishSignIn("Password changed. You are signed in.");
+      } catch (err) {
+        say(describeError(err));
+      }
+    });
+  });
+
+  // ── Signed-in view ───────────────────────────────────────────────────────
+  $("signOutBtn").addEventListener("click", async () => {
+    await Session.signOut();
+    window.location.href = "login.html";
+  });
+
+  async function init() {
+    $("continueLink").href = next;
+    const initial = window.location.hash.replace("#", "");
+    show(["register", "forgot"].includes(initial) ? initial : "signin", { focus: false });
+
+    const user = await Session.current();
+    if (user) {
+      $("signedInEmail").textContent = user.email;
+      show("signedin", { focus: false });
+    } else if (params.get("next")) {
+      say("Please sign in or create an account to continue.", "info");
     }
-  });
-
-  signOutBtn.addEventListener("click", () => {
-    Identity.signOut();
-    render(null);
-    say(signedInMsg, "Signed out. This browser is anonymous again.", "success");
-    setTimeout(() => clear(signedInMsg), 4000);
-  });
+  }
 
   init();
 })();

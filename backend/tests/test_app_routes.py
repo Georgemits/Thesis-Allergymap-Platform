@@ -1,0 +1,304 @@
+"""Route-level tests: signed-in data, erasure, request checks, the map (mongomock)."""
+
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from pymongo.errors import DuplicateKeyError  # noqa: E402
+
+from support import STRONG_PASSWORD, make_app, mongomock, requires_mongomock, sign_up  # noqa: E402
+
+EMAIL = "george@example.com"
+REPORT = {"lat": 38.2466, "lon": 21.7346, "city": "Patras",
+          "symptoms": {"sneezing": 7, "itchy_eyes": 4}, "notes": "near my home"}
+
+
+@requires_mongomock
+class SignedInTestCase(unittest.TestCase):
+    def setUp(self):
+        self.app, self.db = make_app()
+        self.client = self.app.test_client()
+        sign_up(self.client, EMAIL)
+        self.user_id = str(self.db.users.find_one({"email": EMAIL})["_id"])
+
+
+class TestProtectedRoutes(SignedInTestCase):
+    def test_signed_out_requests_are_401(self):
+        anonymous = self.app.test_client()
+        for method, url, body in (
+            ("post", "/api/reports/", REPORT),
+            ("get", "/api/profiles/me", None),
+            ("put", "/api/profiles/me", {"allergens": {}}),
+            ("delete", "/api/profiles/me", None),
+            ("get", "/api/correlations/me", None),
+            ("delete", "/api/users/me", {"password": STRONG_PASSWORD}),
+        ):
+            with self.subTest(url=url, method=method):
+                response = getattr(anonymous, method)(url, json=body)
+                self.assertEqual(response.status_code, 401)
+
+    def test_old_device_header_is_not_a_credential(self):
+        anonymous = self.app.test_client()
+        response = anonymous.get("/api/profiles/me",
+                                 headers={"X-Device-Id": "3f2a9c1e-7b4d-4a6f-9e21-0c8d5b1a2f30"})
+        self.assertEqual(response.status_code, 401)
+
+    def test_report_is_attributed_to_the_account_not_the_body(self):
+        body = dict(REPORT, user_id="someone-else")
+        response = self.client.post("/api/reports/", json=body)
+        self.assertEqual(response.status_code, 201)
+        stored = self.db.reports.find_one()
+        self.assertEqual(stored["user_id"], self.user_id)
+
+    def test_bad_report_values_are_400_not_500(self):
+        for body in (dict(REPORT, lat="north"), dict(REPORT, symptoms={"cough": "a lot"}),
+                     dict(REPORT, symptoms=[1, 2])):
+            with self.subTest(body=body):
+                self.assertEqual(self.client.post("/api/reports/", json=body).status_code, 400)
+
+    def test_profile_round_trip_is_keyed_by_account(self):
+        empty = self.client.get("/api/profiles/me")
+        self.assertEqual((empty.status_code, empty.get_json()), (200, {"profile": None}))
+        saved = self.client.put("/api/profiles/me", json={"allergens": {"olive_pollen": 3}})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.db.allergy_profiles.find_one()["user_id"], self.user_id)
+        self.assertEqual(self.client.get("/api/profiles/me").get_json()["profile"]["allergens"],
+                         {"olive_pollen": 3})
+        # The profile follows the account to another browser.
+        other = self.app.test_client()
+        other.post("/api/auth/login", json={"email": EMAIL, "password": STRONG_PASSWORD})
+        self.assertEqual(other.get("/api/profiles/me").status_code, 200)
+        self.assertEqual(self.client.delete("/api/profiles/me").get_json(), {"deleted": 1})
+
+    def test_personal_correlations_use_the_account(self):
+        self.client.put("/api/profiles/me", json={"allergens": {"olive_pollen": 2}})
+        self.client.post("/api/reports/", json=REPORT)
+        body = self.client.get("/api/correlations/me").get_json()
+        self.assertEqual(body["allergens"], ["olive_pollen"])
+        self.assertEqual(body["my_reports"], 1)
+
+    def test_personal_responses_are_not_cached(self):
+        response = self.client.get("/api/profiles/me")
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+
+class TestPublicReports(SignedInTestCase):
+    def test_public_listing_hides_who_where_and_notes(self):
+        self.client.post("/api/reports/", json=REPORT)
+        listing = self.app.test_client().get("/api/reports?city=Patras").get_json()
+        self.assertEqual(len(listing), 1)
+        self.assertEqual(set(listing[0]), {"timestamp", "city", "overall_severity", "symptoms"})
+        self.assertTrue(listing[0]["timestamp"].endswith("+00:00"))
+
+    def test_heatmap_rounds_positions(self):
+        self.client.post("/api/reports/", json=REPORT)
+        feature = self.app.test_client().get("/api/reports/heatmap").get_json()["features"][0]
+        self.assertEqual(feature["geometry"]["coordinates"], [21.73, 38.25])
+        self.assertEqual(set(feature["properties"]), {"severity"})
+
+
+class TestErasure(SignedInTestCase):
+    def setUp(self):
+        super().setUp()
+        self.client.put("/api/profiles/me", json={"allergens": {"olive_pollen": 3}})
+        self.client.post("/api/reports/", json=REPORT)
+        self.client.post("/api/reports/", json=REPORT)
+        self.elsewhere = self.app.test_client()
+        self.elsewhere.post("/api/auth/login", json={"email": EMAIL, "password": STRONG_PASSWORD})
+
+    def test_erase_anonymises_reports_and_ends_every_session(self):
+        response = self.client.delete("/api/users/me", json={"password": STRONG_PASSWORD})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["deleted"], {
+            "user": 1, "profile": 1, "sessions": 2, "reports_deleted": 0, "reports_anonymized": 2,
+        })
+        self.assertEqual(self.db.users.count_documents({}), 0)
+        self.assertEqual(self.db.reports.count_documents({}), 2)
+        self.assertEqual(self.db.reports.count_documents({"user_id": {"$exists": True}}), 0)
+        self.assertIsNone(self.client.get("/api/auth/me").get_json()["user"])
+        self.assertIsNone(self.elsewhere.get("/api/auth/me").get_json()["user"])
+
+    def test_erase_can_delete_reports(self):
+        response = self.client.delete("/api/users/me?delete_reports=true",
+                                      json={"password": STRONG_PASSWORD})
+        self.assertEqual(response.get_json()["deleted"]["reports_deleted"], 2)
+        self.assertEqual(self.db.reports.count_documents({}), 0)
+
+    def test_erase_needs_the_password(self):
+        for body in ({"password": "wrong password"}, {}, None):
+            with self.subTest(body=body):
+                response = self.client.delete("/api/users/me", json=body)
+                self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.db.users.count_documents({}), 1)
+
+
+@requires_mongomock
+class TestRequestChecks(unittest.TestCase):
+    def setUp(self):
+        self.app, self.db = make_app()
+        self.client = self.app.test_client()
+
+    def test_cross_site_writes_are_refused(self):
+        body = {"email": EMAIL, "password": STRONG_PASSWORD}
+        for headers in ({"Origin": "https://evil.example"},
+                        {"Origin": "null"},
+                        {"Referer": "https://evil.example/page"}):
+            with self.subTest(headers=headers):
+                response = self.client.post("/api/auth/login", json=body, headers=headers)
+                self.assertEqual(response.status_code, 403)
+
+    def test_same_site_writes_pass_with_or_without_a_port(self):
+        body = {"email": EMAIL, "password": STRONG_PASSWORD}
+        for origin in ("http://localhost", "http://localhost:8090"):
+            with self.subTest(origin=origin):
+                response = self.client.post("/api/auth/login", json=body,
+                                            headers={"Origin": origin, "Host": "localhost:8090"})
+                self.assertEqual(response.status_code, 401)  # reached the view
+
+    def test_reads_are_not_origin_checked(self):
+        response = self.client.get("/api/auth/me", headers={"Origin": "https://evil.example"})
+        self.assertEqual(response.status_code, 200)
+
+    def test_security_headers(self):
+        response = self.client.get("/health")
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response.headers["X-Frame-Options"], "DENY")
+        self.assertEqual(response.headers["Referrer-Policy"], "strict-origin-when-cross-origin")
+
+    def test_no_wildcard_cors(self):
+        response = self.client.get("/api/profiles/allergens", headers={"Origin": "https://evil.example"})
+        self.assertNotIn("Access-Control-Allow-Origin", response.headers)
+
+    def test_placeholder_secret_is_refused_on_https(self):
+        from app.config import check_config
+
+        with self.assertRaises(RuntimeError):
+            check_config({"SECRET_KEY": "change-me", "SESSION_COOKIE_SECURE": True,
+                          "MAIL_BACKEND": "console"})
+        check_config({"SECRET_KEY": "change-me", "SESSION_COOKIE_SECURE": False,
+                      "MAIL_BACKEND": "console", "TESTING": True})
+        with self.assertRaises(RuntimeError):
+            check_config({"SECRET_KEY": "x" * 40, "MAIL_BACKEND": "smtp"})
+
+
+@requires_mongomock
+class TestIndexesAndCleanup(unittest.TestCase):
+    def setUp(self):
+        self.db = mongomock.MongoClient()["legacy"]
+        # A database as the device-identity model left it.
+        self.db.users.create_index("device_id", unique=True)
+        self.db.users.create_index("username", unique=True, sparse=True)
+        self.db.allergy_profiles.create_index("device_id", unique=True)
+        self.db.users.insert_many([{"device_id": "3f2a9c1e-7b4d-4a6f-9e21-0c8d5b1a2f30"},
+                                   {"device_id": "0b6f1c2e-1111-4a6f-9e21-0c8d5b1a2f31"}])
+        self.db.allergy_profiles.insert_one({"device_id": "3f2a9c1e-7b4d-4a6f-9e21-0c8d5b1a2f30"})
+        self.db.reports.insert_many([
+            {"user_id": "3f2a9c1e-7b4d-4a6f-9e21-0c8d5b1a2f30", "overall_severity": 3},
+            {"user_id": "66e9c1d2a4b5c6d7e8f90123", "overall_severity": 5},
+        ])
+
+    def test_old_unique_index_would_block_the_second_account(self):
+        # The trap the startup code removes: documents without a device_id all
+        # count as device_id = null under a plain unique index.
+        self.db.users.insert_one({"email": "a@example.com"})
+        with self.assertRaises(DuplicateKeyError):
+            self.db.users.insert_one({"email": "b@example.com"})
+
+    def test_startup_drops_the_indexes_that_would_block_accounts(self):
+        from app.db_indexes import drop_obsolete_indexes
+
+        dropped = drop_obsolete_indexes(self.db)
+        self.assertEqual(sorted(dropped), [
+            "allergy_profiles.device_id_1", "users.device_id_1", "users.username_1",
+        ])
+        # Two new accounts (no device_id) now coexist with the old documents.
+        self.db.users.insert_many([{"email": "a@example.com"}, {"email": "b@example.com"}])
+        self.db.allergy_profiles.insert_many([{"user_id": "1"}, {"user_id": "2"}])
+        self.assertEqual(drop_obsolete_indexes(self.db), [])
+
+    def test_current_indexes_are_idempotent_and_keep_emails_unique(self):
+        # On a clean database: mongomock does not apply partialFilterExpression
+        # while *building* an index (real MongoDB does, see db_indexes.py), so
+        # the partial behaviour over leftover documents is not tested here.
+        from app.db_indexes import ensure_indexes
+
+        fresh = mongomock.MongoClient()["fresh"]
+        ensure_indexes(fresh)
+        ensure_indexes(fresh)
+        fresh.users.insert_one({"email": "a@example.com"})
+        with self.assertRaises(DuplicateKeyError):
+            fresh.users.insert_one({"email": "a@example.com"})
+        fresh.users.insert_one({"note": "a document without an email is not indexed"})
+        fresh.users.insert_one({"note": "neither is this one"})
+        self.assertIn("expireAfterSeconds", fresh.sessions.index_information()["expires_at_1"])
+
+    def test_cleanup_counts_then_applies(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        import cleanup_device_identity as cleanup
+
+        self.assertEqual(cleanup.count_leftovers(self.db),
+                         {"users": 2, "allergy_profiles": 1, "reports_with_device_id": 1})
+        self.assertEqual(cleanup.apply_cleanup(self.db),
+                         {"users": 2, "allergy_profiles": 1, "reports_with_device_id": 1})
+        self.assertEqual(self.db.reports.count_documents({}), 2, "reports are kept")
+        self.assertEqual(self.db.reports.count_documents({"user_id": {"$exists": True}}), 1)
+        self.assertEqual(cleanup.count_leftovers(self.db),
+                         {"users": 0, "allergy_profiles": 0, "reports_with_device_id": 0})
+
+
+@requires_mongomock
+class TestMapEndpoint(unittest.TestCase):
+    def setUp(self):
+        self.app, self.db = make_app()
+        self.client = self.app.test_client()
+        now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        docs = []
+        for hours in range(-6, 49):
+            docs.append({
+                "city": "Athens",
+                "timestamp": now + timedelta(hours=hours),
+                "location": {"type": "Point", "coordinates": [23.7275, 37.9838]},
+                "pollen": {"olive_pollen": 100.0 + hours, "grass_pollen": 0.0},
+                "air_quality": {"pm10": 30.0, "pm2_5": 12.0, "dust": 5.0, "european_aqi": 45},
+                "weather": {"temperature_2m": 25.0, "relative_humidity_2m": 60.0},
+                "pollen_source": "open_meteo",
+            })
+        self.db.env_snapshots.insert_many(docs)
+
+    def test_now_uses_the_current_hour_not_the_forecast_tail(self):
+        body = self.client.get("/api/env/map").get_json()
+        athens = next(c for c in body["cities"] if c["city"] == "Athens")
+        olive = athens["readings"]["olive_pollen"]
+        self.assertEqual(olive["value"], 100.0, "the reading for now, not +48 h")
+        self.assertFalse(olive["is_forecast"])
+        self.assertEqual(athens["air_quality"]["band"], "Moderate")
+        self.assertEqual(len(body["cities"]), 10, "every known city is listed")
+        patras = next(c for c in body["cities"] if c["city"] == "Patras")
+        self.assertFalse(patras["has_data"])
+
+    def test_offset_selects_a_forecast_hour(self):
+        body = self.client.get("/api/env/map?offset_hours=24").get_json()
+        athens = next(c for c in body["cities"] if c["city"] == "Athens")
+        self.assertEqual(athens["readings"]["olive_pollen"]["value"], 124.0)
+        self.assertTrue(athens["readings"]["olive_pollen"]["is_forecast"])
+
+    def test_scale_and_horizon_are_reported(self):
+        body = self.client.get("/api/env/map").get_json()
+        olive = next(a for a in body["allergens"] if a["key"] == "olive_pollen")
+        self.assertGreater(olive["reference"], 100)
+        self.assertTrue(olive["available_until"].endswith("+00:00"))
+        grass = next(a for a in body["allergens"] if a["key"] == "grass_pollen")
+        self.assertIsNone(grass["reference"], "all zeros: no scale")
+
+    def test_invalid_offsets(self):
+        for value in ("-1", "97", "abc", "1.5"):
+            with self.subTest(value=value):
+                self.assertEqual(self.client.get(f"/api/env/map?offset_hours={value}").status_code, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

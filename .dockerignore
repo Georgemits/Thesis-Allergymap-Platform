@@ -29,5 +29,3 @@ mongo_data/
 **/.DS_Store
 Thumbs.db
 
-# Local-only frontend override
-frontend/env.local.js

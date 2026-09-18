@@ -3,14 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AllergyMap — Live Map</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <title>AllergyMap — Allergen Map</title>
+  <meta name="description" content="Pollen and Saharan dust across Greece: estimated levels for ten cities, now and for the next two days." />
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body>
+<body class="map-body">
   <nav class="navbar">
     <span class="brand">AllergyMap</span>
     <button class="navbar-toggle" aria-label="Toggle navigation" aria-expanded="false">
@@ -25,34 +26,94 @@
     </div>
   </nav>
 
-  <div id="map"></div>
+  <main class="map-layout">
+    <aside class="map-panel" id="mapPanel" aria-label="Map controls and readings">
+      <header class="panel-head">
+        <p class="panel-kicker">Allergen map</p>
+        <h1 class="panel-title">Pollen and dust across Greece</h1>
+        <p class="panel-sub" id="dataAsOf">Loading estimates…</p>
+      </header>
 
-  <div class="legend card" id="allergenLegend">
-    <label class="legend-select-label">Allergen:
-      <select id="allergenSelect">
-        <option value="olive" selected>Olive pollen</option>
-        <option value="grass">Grass pollen</option>
-        <option value="ragweed">Ragweed pollen</option>
-        <option value="dust">Saharan dust</option>
-      </select>
-    </label>
-    <div id="legendGradientWrap">
-      <div class="legend-gradient"></div>
-      <div class="legend-scale">
-        <span>0</span>
-        <span id="legendMax">–</span>
+      <div class="panel-controls">
+        <div class="control">
+          <label class="control-label" for="allergenSelect">Allergen</label>
+          <select id="allergenSelect" class="control-select" disabled>
+            <option>Loading…</option>
+          </select>
+        </div>
+        <div class="control">
+          <span class="control-label" id="timeLabel">Time</span>
+          <div class="segmented" role="group" aria-labelledby="timeLabel" id="timeControl">
+            <button type="button" data-offset="0" aria-pressed="true">Now</button>
+            <button type="button" data-offset="24" aria-pressed="false">+24 h</button>
+            <button type="button" data-offset="48" aria-pressed="false">+48 h</button>
+          </div>
+        </div>
       </div>
-    </div>
-    <p id="legendStatus" class="legend-note hidden"></p>
-    <p class="legend-note">City-level readings (10 Greek cities), most recent available value per city, blurred into a heatmap for display.</p>
-  </div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+      <div id="mapError" class="info-box error panel-error" role="alert" hidden>
+        <span id="mapErrorText">Could not load the map data.</span>
+        <button type="button" id="retryBtn" class="btn-secondary btn-small">Retry</button>
+      </div>
+
+      <section class="panel-section legend-block" aria-labelledby="legendTitle">
+        <h2 id="legendTitle" class="section-title">Colour scale</h2>
+        <div class="legend-ramp" aria-hidden="true"></div>
+        <div class="legend-ticks" aria-hidden="true">
+          <span>0</span><span id="legendMid"></span><span id="legendMax"></span>
+        </div>
+        <p id="legendNote" class="panel-note"></p>
+        <p id="mapStatus" class="panel-status" role="status" hidden></p>
+      </section>
+
+      <section id="cityDetails" class="panel-section city-details" aria-labelledby="detailsTitle" hidden>
+        <div class="details-head">
+          <div>
+            <p class="panel-kicker" id="detailsKicker">Data point</p>
+            <h2 id="detailsTitle" class="details-title"></h2>
+          </div>
+          <button type="button" id="detailsClose" class="icon-button" aria-label="Close details">×</button>
+        </div>
+        <p id="detailsTime" class="panel-note"></p>
+        <div class="table-scroll">
+          <table class="readings-table">
+            <caption class="visually-hidden">Estimated allergen levels</caption>
+            <thead>
+              <tr><th scope="col">Allergen</th><th scope="col" class="num">Value</th><th scope="col">Level</th></tr>
+            </thead>
+            <tbody id="detailsRows"></tbody>
+          </table>
+        </div>
+        <dl id="detailsContext" class="context-list"></dl>
+      </section>
+
+      <section class="panel-section" aria-labelledby="rankingTitle">
+        <h2 id="rankingTitle" class="section-title">Cities, highest first</h2>
+        <ol id="cityList" class="city-list" aria-busy="true">
+          <li class="skeleton-row"></li><li class="skeleton-row"></li>
+          <li class="skeleton-row"></li><li class="skeleton-row"></li>
+          <li class="skeleton-row"></li>
+        </ol>
+      </section>
+
+      <footer class="panel-foot">
+        <p id="estimateNote"></p>
+        <ul id="sourceList" class="source-list"></ul>
+      </footer>
+    </aside>
+
+    <div class="map-stage">
+      <div id="map" role="region"
+           aria-label="Map of Greece, coloured by the selected allergen. Select a city marker or a coloured area for its values."></div>
+      <p class="map-hint" id="mapHint">Click a coloured area or a city to see its values.</p>
+    </div>
+  </main>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="vendor/leaflet-heat/leaflet-heat.js"></script>
   <script src="js/navbar.js"></script>
-  <script src="env.local.js"></script><!-- optional, gitignored: local API base override -->
-  <script src="js/identity.js"></script>
   <script src="js/api.js"></script>
+  <script src="js/session.js"></script>
   <script src="js/map.js"></script>
 </body>
 </html>

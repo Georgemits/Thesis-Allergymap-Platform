@@ -1,127 +1,118 @@
 /**
  * api.js — thin fetch wrapper for the AllergyMap backend.
- * Exposes a global `API` object used by map.js, report.js, dashboard.js.
+ * Exposes a global `API` object used by every page script.
  *
- * Requests that concern the participant's own data pass `identified: true`,
- * which attaches the anonymous device identity from identity.js as the
- * `X-Device-Id` header. Everything else — environmental readings, forecasts,
- * the public map — is sent without it, so the backend never sees which
- * participant is *reading* the open data. That also avoids a CORS preflight
- * on the map's per-city fetches, since a request with no custom header is a
- * simple one. Load identity.js before this file.
+ * Signed-in state travels in an HttpOnly session cookie that the browser
+ * attaches by itself; no script ever sees or stores it. That only works when
+ * the pages and the API share one origin, which they do in both environments:
+ * locally nginx proxies /api to the backend, and the deployed service answers
+ * both from one host. So every URL here is relative.
+ *
+ * Errors are thrown as `Error` objects carrying `status` (the HTTP status) and,
+ * for 429 responses, `retryAfter` (seconds), so pages can react to "not signed
+ * in" (401) or "slow down" (429) specifically.
  */
 const API = (() => {
-  // Same origin by default: nginx proxies /api to the backend locally, and
-  // the deployed service answers both from one host, so a relative URL is
-  // correct in both. `window.ALLERGYMAP_API_BASE` (set by an optional,
-  // gitignored env.local.js) overrides it for anyone running the frontend
-  // from a different port than the API.
-  const BASE = window.ALLERGYMAP_API_BASE || "";
-
   async function request(path, options = {}) {
-    const { identified = false, headers: extraHeaders, ...rest } = options;
+    const { headers: extraHeaders, ...rest } = options;
+    const headers = { Accept: "application/json", ...extraHeaders };
+    if (rest.body !== undefined) headers["Content-Type"] = "application/json";
 
-    const headers = { "Content-Type": "application/json", ...extraHeaders };
-    if (identified && typeof Identity !== "undefined") {
-      headers["X-Device-Id"] = Identity.getDeviceId();
-    }
-
-    const res = await fetch(BASE + path, { headers, ...rest });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      const error = new Error(body.error || `HTTP ${res.status}`);
-      error.status = res.status;
+    let res;
+    try {
+      res = await fetch(path, { credentials: "same-origin", headers, ...rest });
+    } catch (err) {
+      const error = new Error("Could not reach the server. Check your connection and try again.");
+      error.status = 0;
       throw error;
     }
-    return res.json();
+
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const error = new Error(body.error || `Request failed (HTTP ${res.status}).`);
+      error.status = res.status;
+      error.body = body;
+      if (res.status === 429) {
+        error.retryAfter = Number(res.headers.get("Retry-After")) || body.retry_after || 60;
+      }
+      throw error;
+    }
+    return body;
   }
 
+  const post = (path, payload) =>
+    request(path, { method: "POST", body: JSON.stringify(payload || {}) });
+
   return {
-    /** Submit a symptom report, attributed to this device. */
-    submitReport: (payload) =>
-      request("/api/reports/", {
-        method: "POST",
-        identified: true,
-        body: JSON.stringify(payload),
+    // ── Account ────────────────────────────────────────────────────────────
+    /** The signed-in account, or null. @returns {Promise<{user: ?Object}>} */
+    me: () => request("/api/auth/me"),
+
+    /** Step 1 of sign-up: checks the details and emails a 6-digit code. */
+    register: (email, password) => post("/api/auth/register", { email, password }),
+
+    /** Step 2 of sign-up: the code plus the password create the account and sign in. */
+    verifyEmail: (email, code, password) =>
+      post("/api/auth/verify-email", { email, code, password }),
+
+    login: (email, password) => post("/api/auth/login", { email, password }),
+
+    logout: () => post("/api/auth/logout"),
+
+    /** Emails a reset code if the address has an account (the answer is the same either way). */
+    forgotPassword: (email) => post("/api/auth/forgot-password", { email }),
+
+    resetPassword: (email, code, password) =>
+      post("/api/auth/reset-password", { email, code, password }),
+
+    changePassword: (currentPassword, newPassword) =>
+      post("/api/auth/change-password", {
+        current_password: currentPassword,
+        new_password: newPassword,
       }),
 
     /**
-     * Register this device with the backend, or refresh its last-seen time.
-     * Idempotent — safe to call on every page load.
-     * @param {string} [alias] optional short label, e.g. "phone"
+     * Erase the account (needs the password).
+     * @param {string} password
+     * @param {boolean} [deleteReports=false] delete the symptom reports too,
+     *   instead of keeping them without a link to the account.
      */
-    registerDevice: (alias) =>
-      request("/api/users/me", {
-        method: "POST",
-        identified: true,
-        body: JSON.stringify(alias === undefined ? {} : { alias }),
-      }),
-
-    /** Read this device's identity record. Rejects with status 404 when unknown. */
-    getMe: () => request("/api/users/me", { identified: true }),
-
-    /**
-     * Erase this participant server-side (identity + allergy profile).
-     * @param {boolean} [deleteReports=false] also delete the symptom reports
-     *   instead of unlinking them from the participant.
-     */
-    eraseMe: (deleteReports = false) =>
+    eraseMe: (password, deleteReports = false) =>
       request(`/api/users/me${deleteReports ? "?delete_reports=true" : ""}`, {
         method: "DELETE",
-        identified: true,
+        body: JSON.stringify({ password }),
       }),
 
-    /**
-     * Create an account for THIS device, keeping everything it has contributed
-     * anonymously so far.
-     * @returns {Promise<{user: Object}>}
-     */
-    register: (username, password) =>
-      request("/api/auth/register", {
-        method: "POST",
-        identified: true,
-        body: JSON.stringify({ username, password }),
-      }),
+    // ── Signed-in data ─────────────────────────────────────────────────────
+    /** Submit a symptom report for the signed-in account. */
+    submitReport: (payload) => post("/api/reports/", payload),
+
+    /** Read the allergy profile: `{profile: {...}}`, or `{profile: null}` when none is saved yet. */
+    getProfile: () => request("/api/profiles/me"),
 
     /**
-     * Sign in. Deliberately unidentified — the point is to work from a browser
-     * whose own identity is useless. The returned `device_id` becomes this
-     * browser's identity (pass it to `Identity.signIn`).
-     * @returns {Promise<{device_id: string, user: Object}>}
-     */
-    login: (username, password) =>
-      request("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ username, password }),
-      }),
-
-    /** Whether this device carries an account. @returns {Promise<{signed_in: boolean, username: ?string}>} */
-    authStatus: () => request("/api/auth/status", { identified: true }),
-
-    /** The allergen catalogue + severity scale. Public — no identity sent. */
-    getAllergens: () => request("/api/profiles/allergens"),
-
-    /** Read this device's allergy profile. Rejects with `status` 404 when none saved yet. */
-    getProfile: () => request("/api/profiles/me", { identified: true }),
-
-    /**
-     * Create or replace this device's allergy profile.
+     * Create or replace the allergy profile.
      * @param {Object<string, number>} allergens allergen key -> severity 0-3
      */
     saveProfile: (allergens) =>
-      request("/api/profiles/me", {
-        method: "PUT",
-        identified: true,
-        body: JSON.stringify({ allergens }),
-      }),
+      request("/api/profiles/me", { method: "PUT", body: JSON.stringify({ allergens }) }),
 
-    /** Delete the allergy profile, keeping the participant and their reports. */
-    deleteProfile: () =>
-      request("/api/profiles/me", { method: "DELETE", identified: true }),
+    /** Delete the allergy profile, keeping the account and its reports. */
+    deleteProfile: () => request("/api/profiles/me", { method: "DELETE" }),
+
+    // ── Public data ────────────────────────────────────────────────────────
+    /** The allergen catalogue + severity scale. */
+    getAllergens: () => request("/api/profiles/allergens"),
+
+    /**
+     * One reading per city and allergen for the landing map.
+     * @param {number} [offsetHours=0] 0 for now, 24 / 48 for the forecast.
+     */
+    getMapReadings: (offsetHours = 0) =>
+      request(`/api/env/map?offset_hours=${encodeURIComponent(offsetHours)}`),
 
     /** Fetch latest env snapshot per city. */
-    getLatestEnv: () =>
-      request("/api/env/latest"),
+    getLatestEnv: () => request("/api/env/latest"),
 
     /** Fetch time series for a city over a relative window (last `days` days). */
     getCityTimeseries: (city, days = 7) =>
@@ -140,7 +131,7 @@ const API = (() => {
     /** Provider date-range limits (Google Pollen ~5-day forecast, Open-Meteo forecast/past/archive), for clamping the date picker. */
     getCapabilities: () => request("/api/env/capabilities"),
 
-    /** Fetch recent reports for a city. */
+    /** Fetch recent reports for a city (no personal fields). */
     getCityReports: (city, limit = 200) =>
       request(`/api/reports?city=${encodeURIComponent(city)}&limit=${limit}`),
 
@@ -160,9 +151,6 @@ const API = (() => {
      * source: "csv" | "mongo"  (default "csv")
      */
     runPrediction: (city, source = "csv") =>
-      request("/api/predictions/run", {
-        method: "POST",
-        body: JSON.stringify({ city, source }),
-      }),
+      post("/api/predictions/run", { city, source }),
   };
 })();

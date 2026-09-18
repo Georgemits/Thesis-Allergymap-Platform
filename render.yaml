@@ -9,10 +9,18 @@
 # disk, so a database inside the container would be wiped on every deploy --
 # taking the collected environmental series with it.
 #
-# The two `sync: false` variables are filled in by hand in the Render
-# dashboard and never committed:
+# The `sync: false` variables are filled in by hand in the Render dashboard
+# and never committed:
 #   MONGO_URI              the Atlas connection string (contains a password)
 #   GOOGLE_POLLEN_API_KEY  Google Maps Platform Pollen API key
+#   RESEND_API_KEY         Resend API key (sign-up and password-reset emails)
+#   MAIL_FROM              sender on a domain verified in Resend,
+#                          e.g. "AllergyMap <no-reply@your-domain.gr>"
+#   APP_BASE_URL           the site's public address, for links in emails
+#
+# Email goes through Resend's HTTPS API because Render's free tier blocks
+# outbound SMTP. Until RESEND_API_KEY and MAIL_FROM are set, the site works but
+# sign-up and password reset answer "email sending is not set up".
 #
 # Atlas also needs this service allowed through its network access list. A free
 # Render service has no fixed outbound IP, so that means 0.0.0.0/0 -- which is
@@ -35,4 +43,17 @@ services:
       - key: MONGO_URI
         sync: false
       - key: GOOGLE_POLLEN_API_KEY
+        sync: false
+      # Accounts: HTTPS-only session cookie; one proxy (Render's) in front.
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: TRUSTED_PROXY_COUNT
+        value: "1"
+      - key: MAIL_BACKEND
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: APP_BASE_URL
         sync: false

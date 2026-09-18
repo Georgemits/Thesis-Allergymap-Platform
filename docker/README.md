@@ -8,26 +8,26 @@ an nginx-served frontend.
 
 | Service    | Image / build              | Port         | Purpose |
 |------------|------------------------------|--------------|---------|
-| `mongo`     | `mongo:7`                    | 27017        | Database; runs `mongo-init/init.js` on first start (creates collections + indexes). **Only on first start** — see the note below if your volume already exists. |
-| `backend`    | `Dockerfile.backend`         | 5000         | Flask API (gunicorn). |
+| `mongo`     | `mongo:7`                    | 27017        | Database; runs `mongo-init/init.js` on first start (creates collections + indexes). |
+| `backend`    | `Dockerfile.backend`         | 5000         | Flask API (gunicorn). Creates or updates the MongoDB indexes every time it starts. |
 | `seeder`     | `Dockerfile.seeder`          | —            | One-shot: `open_meteo_fetcher.py --mode past --days 30 --push-to-mongo` (`restart: "no"`). |
 | `collector`  | `Dockerfile.collector`       | —            | Long-running: `scheduler.py` on the schedule in `data_collection/collector_config.json` (`restart: unless-stopped`). Writes to the `collector_output` volume. |
 | `frontend`    | `nginx:alpine`               | 8080         | Serves `../frontend` as static files **and proxies `/api` to the backend** (`nginx.conf`), so the browser sees a single origin — the same shape as the deployed service. |
 
 ### Indexes on an existing volume
 
-`mongo-init/init.js` runs once, when the `mongo_data` volume is created. If
-you already had the stack running before the `users` and `allergy_profiles`
-collections were added, their indexes do not exist yet and must be created by
-hand — the unique `device_id` index is what keeps the anonymous-identity
-upsert idempotent:
+`mongo-init/init.js` runs once, when the `mongo_data` volume is created. The
+backend does not rely on it: `backend/app/db_indexes.py` creates the indexes
+(and drops the ones of the old anonymous-device model) each time the backend
+starts, so an existing volume is brought up to date with no manual step.
+
+A volume used before email accounts (September 2026) still holds unreachable
+device-era documents. They are harmless; to remove them (dry run first):
 
 ```bash
-docker compose exec mongo mongosh allergymap --quiet --eval \
-  'db.users.createIndex({device_id:1},{unique:true}); db.users.createIndex({username:1},{unique:true,sparse:true}); db.allergy_profiles.createIndex({device_id:1},{unique:true})'
+docker compose run --rm backend python scripts/cleanup_device_identity.py
+docker compose run --rm backend python scripts/cleanup_device_identity.py --apply
 ```
-
-A fresh clone needs none of this.
 
 
 ### One origin, locally too
@@ -35,9 +35,15 @@ A fresh clone needs none of this.
 `nginx.conf` proxies `/api/` and `/health` to `backend:5000`. The frontend
 therefore calls relative URLs and never makes a cross-origin request, which is
 exactly what happens in the deployed single-service setup (see the deployment
-section of the root README). If you previously had a `frontend/env.local.js`
-pointing at a remapped backend port, you can delete it — it is no longer needed,
-though it still works as an override.
+section of the root README). This is required, not just tidy: sign-in is a
+session cookie, which the browser only sends to the origin that set it. Open
+the app at http://localhost:8080 (or your remapped frontend port), never at the
+backend's own port from a page served elsewhere.
+
+nginx forwards the browser's `Host` header unchanged (`$http_host`, port
+included) and the backend runs with `TRUSTED_PROXY_COUNT=1`, so it sees the
+real client address for its sign-in limits. `nginx.conf` is mounted, not built
+in: after changing it, run `docker compose restart frontend`.
 
 ## Environment
 
@@ -48,12 +54,26 @@ Copy the committed template — Docker Compose automatically loads `.env` for
 cp .env.example .env
 ```
 
-The defaults work as-is; no API key is required to bring the stack up.
+The defaults work as-is; no API key is required to bring the stack up. Set
+`SECRET_KEY` to a long random value (the template shows how); the backend logs a
+warning while it is a placeholder.
 
 `GOOGLE_POLLEN_API_KEY` is passed through to the `backend`, `seeder`, and
 `collector` containers (`${GOOGLE_POLLEN_API_KEY:-}` — empty by default, which
 makes them fall back to Open-Meteo-only pollen automatically; see
 `data_collection/README.md`).
+
+**Email.** Locally `MAIL_BACKEND` is `console`: sign-up and password-reset codes
+are printed in the backend log instead of being sent.
+
+```bash
+docker compose logs -f backend      # the 6-digit code appears here
+```
+
+To send real email from this stack, set `MAIL_BACKEND=resend`,
+`RESEND_API_KEY` and `MAIL_FROM` in `.env` (see the root README's deployment
+section). `SESSION_COOKIE_SECURE` stays `false` here because the stack is
+served over plain `http://localhost`.
 
 ## Usage
 

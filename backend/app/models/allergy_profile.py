@@ -1,7 +1,7 @@
 """Allergy profile schema (stored in MongoDB collection: allergy_profiles).
 
-One profile per anonymous device: which allergens affect this participant, and
-how badly. It is the input the correlation engine and the risk score are
+One profile per account: which allergens affect this participant, and how
+badly. It is the input the correlation engine and the risk score are
 personalised on -- without it the platform can only say "olive pollen is high
 in Patras today", and not "this is a bad day *for you*".
 
@@ -9,7 +9,7 @@ Document shape::
 
     {
         "_id": ObjectId,
-        "device_id": str,          # UUID v4, unique -- see app.utils.identity
+        "user_id": str,            # string form of users._id, unique
         "allergens": {             # only allergens the participant reacts to
             "olive_pollen": 3,     # severity 1-3; absent means "not affected"
             "saharan_dust": 1,
@@ -20,11 +20,11 @@ Document shape::
     }
 
 Kept in its own collection rather than embedded in the users document so that
-a profile can be replaced or erased without touching the identity record, and
-so both can be indexed and queried independently.
+a profile can be replaced or erased without touching the account, and so both
+can be indexed and queried independently.
 
-MongoDB indexes to create at startup (see docker/mongo-init/init.js):
-  - device_id (1), unique
+Indexes (created at startup by app/db_indexes.py):
+  - user_id (1), unique, partial on documents that have a user_id
 
 Why this particular list of allergens
 -------------------------------------
@@ -45,8 +45,9 @@ from datetime import datetime, timezone
 #: drift between the module that writes profiles and the one that deletes them.
 COLLECTION_NAME = "allergy_profiles"
 
-#: Current shape of an allergy_profiles document.
-PROFILE_SCHEMA_VERSION = 1
+#: Current shape of an allergy_profiles document. Version 1 was keyed by the
+#: anonymous `device_id`; version 2 is keyed by the account's `user_id`.
+PROFILE_SCHEMA_VERSION = 2
 
 #: Severity is a stable property of the participant ("how badly does olive
 #: pollen affect you"), not a measurement of a moment, so it is a small ordinal
@@ -215,7 +216,7 @@ def validate_allergens(raw) -> dict:
     return cleaned
 
 
-def build_profile_upsert(device_id: str, allergens: dict, now: datetime = None) -> dict:
+def build_profile_upsert(user_id: str, allergens: dict, now: datetime = None) -> dict:
     """Return the update document for saving a profile.
 
     The allergen map is **replaced**, not merged: the page always submits the
@@ -223,13 +224,13 @@ def build_profile_upsert(device_id: str, allergens: dict, now: datetime = None) 
     allergen impossible.
 
     Args:
-        device_id: Canonical device identifier.
+        user_id: String form of the account's `_id`.
         allergens: Already validated by `validate_allergens`.
         now: Update instant; defaults to the current UTC time.
 
     Returns:
         A MongoDB update document for
-        ``allergy_profiles.update_one({'device_id': ...}, update, upsert=True)``.
+        ``allergy_profiles.update_one({'user_id': ...}, update, upsert=True)``.
     """
     moment = now or datetime.now(timezone.utc)
     return {
@@ -238,7 +239,7 @@ def build_profile_upsert(device_id: str, allergens: dict, now: datetime = None) 
             "updated_at": moment,
         },
         "$setOnInsert": {
-            "device_id": str(device_id),
+            "user_id": str(user_id),
             "created_at": moment,
             "schema_version": PROFILE_SCHEMA_VERSION,
         },

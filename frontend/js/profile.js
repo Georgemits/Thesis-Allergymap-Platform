@@ -1,5 +1,8 @@
 /**
- * profile.js — the allergy profile page.
+ * profile.js — the profile page: allergy profile, account settings, erasure.
+ *
+ * Everything here belongs to the signed-in account. A visitor who is not
+ * signed in sees a prompt to sign in instead of the forms.
  *
  * The allergen list is fetched from `GET /api/profiles/allergens` rather than
  * written into the HTML: the backend already has to know the list (it validates
@@ -8,20 +11,17 @@
  */
 (() => {
   const GROUP_LABELS = { pollen: "Pollen", particles: "Dust and particles" };
+  const PASSWORD_MIN = 8;
 
-  const loadingEl = document.getElementById("profileLoading");
-  const errorEl = document.getElementById("profileError");
-  const formEl = document.getElementById("profileForm");
-  const groupsEl = document.getElementById("allergenGroups");
-  const updatedEl = document.getElementById("profileUpdated");
-  const profileMsg = document.getElementById("profileMsg");
-
-  const accountStateEl = document.getElementById("accountState");
-  const transferCodeEl = document.getElementById("transferCode");
-  const copyMsg = document.getElementById("copyMsg");
-  const adoptForm = document.getElementById("adoptForm");
-  const adoptMsg = document.getElementById("adoptMsg");
-  const eraseMsg = document.getElementById("eraseMsg");
+  const $ = (id) => document.getElementById(id);
+  const loadingEl = $("profileLoading");
+  const errorEl = $("profileError");
+  const formEl = $("profileForm");
+  const groupsEl = $("allergenGroups");
+  const updatedEl = $("profileUpdated");
+  const profileMsg = $("profileMsg");
+  const passwordMsg = $("passwordMsg");
+  const eraseMsg = $("eraseMsg");
 
   let severityLevels = { 0: "Not affected", 1: "Mild", 2: "Moderate", 3: "Severe" };
 
@@ -42,6 +42,22 @@
     }[c]));
   }
 
+  /** A signed-out answer from the server: show the sign-in prompt. */
+  function handleSignedOut(err) {
+    if (err && err.status === 401) {
+      showSignedOut();
+      return true;
+    }
+    return false;
+  }
+
+  function showSignedOut() {
+    $("pageLoading").hidden = true;
+    $("signedInContent").hidden = true;
+    $("signedOutCard").hidden = false;
+  }
+
+  // ── Allergy profile ──────────────────────────────────────────────────────
   /** One allergen row: label, typical season, and the severity chips. */
   function allergenRow(allergen, severity) {
     const options = Object.keys(severityLevels)
@@ -101,27 +117,27 @@
     return allergens;
   }
 
-  /** Human-readable "last saved" line. */
-  function showUpdated(iso) {
-    if (!iso) {
-      updatedEl.textContent = "";
-      return;
-    }
+  function formatDate(iso, withTime = true) {
     const when = new Date(iso);
-    updatedEl.textContent = isNaN(when) ? "" : `Last saved ${when.toLocaleString()}`;
+    if (isNaN(when)) return "";
+    return withTime
+      ? when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
+      : when.toLocaleDateString(undefined, { dateStyle: "long" });
   }
 
-  // ── Load ────────────────────────────────────────────────────────────────
-  async function load() {
-    transferCodeEl.textContent = Identity.getDeviceId();
+  /** Human-readable "last saved" line. */
+  function showUpdated(iso) {
+    updatedEl.textContent = iso ? `Last saved ${formatDate(iso)}` : "";
+  }
 
+  async function loadProfile() {
     let catalogue;
     try {
       catalogue = await API.getAllergens();
     } catch (err) {
       loadingEl.classList.add("hidden");
       errorEl.textContent =
-        `Could not load the allergen list: ${err.message}. ` +
+        `Could not load the allergen list: ${err.message} ` +
         "Check that the backend is running, then reload the page.";
       errorEl.classList.remove("hidden");
       return;
@@ -129,48 +145,22 @@
 
     if (catalogue.severity_levels) severityLevels = catalogue.severity_levels;
 
-    // A missing profile is the normal first-visit state, not an error.
+    // No saved profile (`profile: null`) is the normal first-visit state.
     let saved = {};
     try {
       const existing = await API.getProfile();
-      saved = existing.profile.allergens || {};
-      showUpdated(existing.profile.updated_at);
-    } catch (err) {
-      if (err.status !== 404) {
-        say(profileMsg, `Could not load your saved profile: ${err.message}`, "error");
+      if (existing.profile) {
+        saved = existing.profile.allergens || {};
+        showUpdated(existing.profile.updated_at);
       }
+    } catch (err) {
+      if (handleSignedOut(err)) return;
+      say(profileMsg, `Could not load your saved profile: ${err.message}`, "error");
     }
 
     render(catalogue.allergens, saved);
-    refreshAccountState();
   }
 
-  /** Describe how this profile is currently anchored: account, or code only. */
-  async function refreshAccountState() {
-    const cached = Identity.getUsername();
-    try {
-      const status = await API.authStatus();
-      if (status.signed_in) {
-        accountStateEl.classList.remove("error");
-        accountStateEl.innerHTML =
-          `Signed in as <strong class="mono">${escapeHtml(status.username)}</strong>. ` +
-          `Your profile follows this account — sign in on any device to reach it.`;
-        return;
-      }
-      // Stale label only: dropping the identity here would strand the
-      // participant's reports and profile.
-      if (cached) Identity.forgetUsername();
-    } catch (err) {
-      // Backend unreachable: fall through to the anonymous wording rather than
-      // claiming an account state we could not verify.
-    }
-    accountStateEl.innerHTML =
-      'This browser is anonymous. <a href="login.html">Create an account</a> ' +
-      "so this profile is not lost if you clear your browser, or keep the " +
-      "transfer code below somewhere safe.";
-  }
-
-  // ── Save ────────────────────────────────────────────────────────────────
   formEl.addEventListener("submit", async (e) => {
     e.preventDefault();
     clear(profileMsg);
@@ -179,56 +169,53 @@
       showUpdated(result.profile.updated_at);
       say(profileMsg, "Profile saved.", "success");
     } catch (err) {
+      if (handleSignedOut(err)) return;
       say(profileMsg, `Could not save: ${err.message}`, "error");
     }
   });
 
-  // ── Transfer code ───────────────────────────────────────────────────────
-  document.getElementById("copyCodeBtn").addEventListener("click", async () => {
-    const code = Identity.getDeviceId();
-
-    // navigator.clipboard needs a secure context, which a plain-HTTP
-    // deployment is not, so fall back to the old selection-based copy.
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(code);
-      } else {
-        const scratch = document.createElement("textarea");
-        scratch.value = code;
-        scratch.setAttribute("readonly", "");
-        scratch.style.position = "fixed";
-        scratch.style.opacity = "0";
-        document.body.appendChild(scratch);
-        scratch.select();
-        const copied = document.execCommand("copy");
-        document.body.removeChild(scratch);
-        if (!copied) throw new Error("copy rejected");
-      }
-      say(copyMsg, "Transfer code copied.", "success");
-    } catch (err) {
-      say(copyMsg, "Could not copy automatically — select the code and copy it.", "error");
-    }
-    setTimeout(() => clear(copyMsg), 4000);
-  });
-
-  adoptForm.addEventListener("submit", async (e) => {
+  // ── Account: password and sign-out ───────────────────────────────────────
+  $("passwordForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    clear(adoptMsg);
-    const input = document.getElementById("adoptCode");
-    try {
-      Identity.adopt(input.value);
-    } catch (err) {
-      say(adoptMsg, err.message, "error");
+    const form = e.currentTarget;
+    clear(passwordMsg);
+    const current = $("currentPassword").value;
+    const fresh = $("newPassword").value;
+    const repeat = $("newPassword2").value;
+
+    let problem = "";
+    if (!current) problem = "Enter your current password.";
+    else if (fresh.length < PASSWORD_MIN) problem = `The new password needs at least ${PASSWORD_MIN} characters.`;
+    else if (fresh !== repeat) problem = "The two new passwords do not match.";
+    if (problem) {
+      say(passwordMsg, problem, "error");
       return;
     }
-    // The identity changed, so everything on the page belongs to someone else
-    // now. Reloading is both the simplest and the most honest way to show it.
-    input.value = "";
-    say(adoptMsg, "Code accepted. Loading that profile…", "success");
-    setTimeout(() => window.location.reload(), 600);
+
+    const button = form.querySelector("[type=submit]");
+    button.disabled = true;
+    try {
+      const result = await API.changePassword(current, fresh);
+      form.reset();
+      $("passwordFormUser").value = $("accountEmail").textContent;
+      const others = result.signed_out_elsewhere;
+      say(passwordMsg,
+        others ? `Password changed. ${others} other device(s) were signed out.` : "Password changed.",
+        "success");
+    } catch (err) {
+      if (handleSignedOut(err)) return;
+      say(passwordMsg, err.message, "error");
+    } finally {
+      button.disabled = false;
+    }
   });
 
-  // ── Erasure ─────────────────────────────────────────────────────────────
+  $("signOutBtn").addEventListener("click", async () => {
+    await Session.signOut();
+    window.location.href = "index.html";
+  });
+
+  // ── Erasure ──────────────────────────────────────────────────────────────
   /**
    * Turn a button into its own confirmation step.
    *
@@ -236,13 +223,15 @@
    * a native modal blocks the page and reads as a browser warning rather than
    * as part of the app.
    */
-  function armButton(button, confirmLabel, action) {
+  function armButton(button, confirmLabel, action, canArm = () => true) {
     const original = button.textContent;
     let armed = false;
     let timer = null;
 
-    button.addEventListener("click", async () => {
+    button.addEventListener("click", async (event) => {
+      event.preventDefault();
       if (!armed) {
+        if (!canArm()) return;
         armed = true;
         button.textContent = confirmLabel;
         timer = setTimeout(() => {
@@ -264,7 +253,7 @@
   }
 
   armButton(
-    document.getElementById("deleteProfileBtn"),
+    $("deleteProfileBtn"),
     "Click again to delete the profile",
     async () => {
       clear(eraseMsg);
@@ -274,34 +263,69 @@
           input.checked = true;
         });
         showUpdated(null);
-        say(eraseMsg, "Allergy profile deleted. Your reports are untouched.", "success");
+        say(eraseMsg, "Allergy profile deleted. Your account and reports are untouched.", "success");
       } catch (err) {
+        if (handleSignedOut(err)) return;
         say(eraseMsg, `Could not delete: ${err.message}`, "error");
       }
     }
   );
 
+  $("eraseForm").addEventListener("submit", (e) => e.preventDefault());
+
   armButton(
-    document.getElementById("eraseAllBtn"),
-    "Click again to erase everything",
+    $("eraseAllBtn"),
+    "Click again to delete your account",
     async () => {
       clear(eraseMsg);
+      const password = $("erasePassword").value;
+      const deleteReports = $("eraseReports").checked;
       try {
-        const result = await API.eraseMe();
-        Identity.signOut();
-        const unlinked = result.deleted.reports_anonymized;
-        say(
-          eraseMsg,
-          `Erased. ${unlinked} report(s) were unlinked from you and this ` +
-            "browser now has a fresh anonymous identity.",
-          "success"
-        );
-        setTimeout(() => window.location.reload(), 2500);
+        const result = await API.eraseMe(password, deleteReports);
+        const counts = result.deleted;
+        const reports = deleteReports
+          ? `${counts.reports_deleted} report(s) were deleted.`
+          : `${counts.reports_anonymized} report(s) were kept without any link to you.`;
+        say(eraseMsg, `Your account was deleted. ${reports}`, "success");
+        $("eraseAllBtn").disabled = true;
+        setTimeout(() => { window.location.href = "index.html"; }, 3000);
       } catch (err) {
-        say(eraseMsg, `Could not erase: ${err.message}`, "error");
+        if (handleSignedOut(err)) return;
+        say(eraseMsg, `Could not delete the account: ${err.message}`, "error");
       }
+    },
+    () => {
+      if ($("erasePassword").value) return true;
+      say(eraseMsg, "Enter your password to delete your account.", "error");
+      $("erasePassword").focus();
+      return false;
     }
   );
 
-  load();
+  // ── Start ────────────────────────────────────────────────────────────────
+  async function init() {
+    const here = "profile.html";
+    $("signInLink").href = Session.signInUrl(here);
+    $("registerLink").href = Session.signInUrl(here, "register");
+
+    const user = await Session.current();
+    if (!user) {
+      showSignedOut();
+      return;
+    }
+
+    $("pageLoading").hidden = true;
+    $("signedInContent").hidden = false;
+    $("accountEmail").textContent = user.email;
+    $("passwordFormUser").value = user.email;
+    if (user.created_at) {
+      $("accountSince").textContent = `Member since ${formatDate(user.created_at, false)}.`;
+    }
+    if (window.location.hash === "#account") {
+      $("account").scrollIntoView();
+    }
+    loadProfile();
+  }
+
+  init();
 })();

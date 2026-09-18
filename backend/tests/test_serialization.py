@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.utils.serialization import iso_utc, serialize_doc  # noqa: E402
+from app.utils.serialization import iso_utc, serialize_doc, serialize_nested  # noqa: E402
 
 ATHENS_SUMMER = timezone(timedelta(hours=3))
 
@@ -57,6 +57,23 @@ class SerializeDocTests(unittest.TestCase):
 
     def test_document_without_an_id_is_accepted(self):
         self.assertEqual(serialize_doc({"city": "Patras"}), {"city": "Patras"})
+
+
+class SerializeNestedTests(unittest.TestCase):
+    def test_datetimes_at_any_depth_are_rendered(self):
+        payload = {
+            "at": datetime(2026, 9, 17, 12, 0),
+            "cities": [{"readings": {"olive": {"measured_at": datetime(2026, 9, 17, 11, 0)}}}],
+        }
+        rendered = serialize_nested(payload)
+        self.assertEqual(rendered["at"], "2026-09-17T12:00:00+00:00")
+        self.assertEqual(
+            rendered["cities"][0]["readings"]["olive"]["measured_at"],
+            "2026-09-17T11:00:00+00:00",
+        )
+
+    def test_other_values_are_unchanged_and_tuples_become_lists(self):
+        self.assertEqual(serialize_nested({"a": (1, "x", None, 2.5)}), {"a": [1, "x", None, 2.5]})
 
 
 if __name__ == "__main__":

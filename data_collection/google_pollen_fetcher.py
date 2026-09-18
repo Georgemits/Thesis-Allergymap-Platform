@@ -156,7 +156,7 @@ def parse_daily_info(raw: dict) -> list[dict]:
         {
             "date": "YYYY-MM-DD",
             "types": {"grass": {...}, "tree": {...}, "weed": {...}},
-            "plants": {"olive": {...}, "graminales": {...}, "oak": {...}, ...},
+            "plants": {"olive": {...}, "grass": {...}, "oak": {...}, ...},
         }
 
     `types` comes from `pollenTypeInfo` (overall index per GRASS/TREE/WEED).

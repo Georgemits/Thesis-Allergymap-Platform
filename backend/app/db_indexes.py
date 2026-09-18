@@ -1,0 +1,124 @@
+"""MongoDB indexes, created when the app starts.
+
+`docker/mongo-init/init.js` only runs when a brand-new Docker volume is
+created, and never against MongoDB Atlas. Creating the indexes from the app
+instead means a fresh clone, an existing local volume and the hosted database
+all end up with the same set, with no command to remember. `create_index` is
+idempotent, so running this on every start (and in both gunicorn workers) is
+harmless.
+
+Some indexes from the earlier anonymous-device model are *dropped* here,
+because they would break the account model: a unique, non-sparse index on
+``users.device_id`` lets only one document lack that field, so the second new
+account would be rejected. Dropping an index removes no data. The leftover
+device-era documents themselves are removed only by
+backend/scripts/cleanup_device_identity.py, and only when someone runs it.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from pymongo import ASCENDING, DESCENDING
+from pymongo.errors import OperationFailure, PyMongoError
+
+from .models.allergy_profile import COLLECTION_NAME as PROFILES
+from .models.user import COLLECTION_NAME as USERS
+from .services.otp import COLLECTION_NAME as EMAIL_CODES
+from .services.sessions import COLLECTION_NAME as SESSIONS
+from .utils.throttle import COLLECTION_NAME as RATE_LIMITS
+
+log = logging.getLogger("allergymap.db")
+
+#: Indexes of the device-identity model (schema v1) that must not survive.
+OBSOLETE_INDEXES = (
+    (USERS, "device_id_1"),
+    (USERS, "username_1"),
+    (USERS, "last_seen_at_-1"),
+    (PROFILES, "device_id_1"),
+)
+
+#: (collection, keys, options). Names are left to MongoDB's defaults so they
+#: match what init.js creates on a fresh volume.
+INDEXES = (
+    # Environmental data and reports -- unchanged from before.
+    ("env_snapshots", [("location", "2dsphere")], {}),
+    ("env_snapshots", [("city", ASCENDING), ("timestamp", DESCENDING)], {}),
+    ("env_snapshots", [("timestamp", DESCENDING)], {}),
+    ("reports", [("location", "2dsphere")], {}),
+    ("reports", [("timestamp", DESCENDING)], {}),
+    ("reports", [("city", ASCENDING)], {}),
+    ("reports", [("user_id", ASCENDING)], {}),
+
+    # Accounts. Partial rather than plain unique: documents left over from the
+    # device model have no email/user_id, and a plain unique index would treat
+    # all of them as sharing the value null and refuse to build.
+    (USERS, [("email", ASCENDING)],
+     {"unique": True, "partialFilterExpression": {"email": {"$exists": True}}}),
+    (PROFILES, [("user_id", ASCENDING)],
+     {"unique": True, "partialFilterExpression": {"user_id": {"$exists": True}}}),
+
+    # Sessions, codes, counters: each expires on its own.
+    (SESSIONS, [("token_hash", ASCENDING)], {"unique": True}),
+    (SESSIONS, [("user_id", ASCENDING)], {}),
+    (SESSIONS, [("expires_at", ASCENDING)], {"expireAfterSeconds": 0}),
+    (EMAIL_CODES, [("email", ASCENDING), ("purpose", ASCENDING)], {"unique": True}),
+    (EMAIL_CODES, [("expires_at", ASCENDING)], {"expireAfterSeconds": 0}),
+    (RATE_LIMITS, [("expires_at", ASCENDING)], {"expireAfterSeconds": 0}),
+)
+
+
+def drop_obsolete_indexes(db) -> list:
+    """Remove indexes from the device-identity model, if present.
+
+    Args:
+        db: A pymongo (or mongomock) database.
+
+    Returns:
+        ``"collection.index"`` names that were dropped.
+    """
+    dropped = []
+    for collection, name in OBSOLETE_INDEXES:
+        try:
+            if name in db[collection].index_information():
+                db[collection].drop_index(name)
+                dropped.append(f"{collection}.{name}")
+        except OperationFailure as exc:
+            log.warning("Could not drop obsolete index %s.%s: %s", collection, name, exc)
+    return dropped
+
+
+def ensure_indexes(db) -> None:
+    """Drop obsolete indexes and create the current ones.
+
+    Args:
+        db: A pymongo (or mongomock) database.
+
+    Raises:
+        pymongo.errors.PyMongoError: When the database cannot be reached or an
+            index cannot be built. `safe_ensure_indexes` logs instead.
+    """
+    for name in drop_obsolete_indexes(db):
+        log.warning("Dropped obsolete index %s (anonymous-device model).", name)
+    for collection, keys, options in INDEXES:
+        db[collection].create_index(keys, **options)
+
+
+def safe_ensure_indexes(db) -> bool:
+    """`ensure_indexes`, but a database problem is logged, not raised.
+
+    The public map should still come up while the database is briefly
+    unreachable; the routes that need it will report their own errors.
+
+    Args:
+        db: A pymongo database.
+
+    Returns:
+        True when every index is in place.
+    """
+    try:
+        ensure_indexes(db)
+        return True
+    except PyMongoError as exc:
+        log.error("MongoDB indexes were not verified at startup: %s", exc)
+        return False

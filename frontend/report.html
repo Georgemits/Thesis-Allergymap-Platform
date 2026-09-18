@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AllergyMap — Report Symptoms</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -29,14 +28,25 @@
     <h1>Report Your Symptoms</h1>
     <p class="hint">Rate each symptom on a 0–10 scale (0 = none, 10 = severe).</p>
 
+    <section id="signInNotice" class="card notice-card" hidden>
+      <h2>Sign in to report symptoms</h2>
+      <p>Reports are linked to your account, so your own history and personal
+        risk estimates can be built from them. Nobody else can see who sent a report.</p>
+      <div class="button-row">
+        <a class="btn-primary" id="reportSignIn" href="login.html?next=report.html">Sign in</a>
+        <a class="btn-secondary" id="reportRegister" href="login.html?next=report.html#register">Create an account</a>
+      </div>
+    </section>
+
     <form id="reportForm" class="card">
+      <fieldset id="reportFields" class="plain-fieldset">
       <div id="locationStatus" class="info-box">Detecting your location…</div>
       <input type="hidden" id="lat" name="lat" />
       <input type="hidden" id="lon" name="lon" />
 
       <div class="form-group">
-        <label>City (auto-detected or type)</label>
-        <input type="text" id="city" name="city" placeholder="e.g. Athens" />
+        <label for="city">City (auto-detected or type)</label>
+        <input type="text" id="city" name="city" placeholder="e.g. Athens" autocomplete="address-level2" />
       </div>
 
       <fieldset>
@@ -106,21 +116,20 @@
       </fieldset>
 
       <div class="form-group">
-        <label>Notes (optional)</label>
+        <label for="notes">Notes (optional, private)</label>
         <textarea id="notes" name="notes" rows="3" maxlength="500"
                   placeholder="Any additional context…"></textarea>
       </div>
 
       <button type="submit" class="btn-primary">Submit Report</button>
-      <div id="formMsg" class="form-msg hidden"></div>
+      </fieldset>
+      <div id="formMsg" class="form-msg hidden" role="status" aria-live="polite"></div>
     </form>
   </main>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="js/navbar.js"></script>
-  <script src="env.local.js"></script><!-- optional, gitignored: local API base override -->
-  <script src="js/identity.js"></script>
   <script src="js/api.js"></script>
+  <script src="js/session.js"></script>
   <script src="js/report.js"></script>
 </body>
 </html>

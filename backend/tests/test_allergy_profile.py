@@ -17,7 +17,7 @@ from app.models.allergy_profile import (  # noqa: E402
     validate_allergens,
 )
 
-DEVICE_ID = "3f2a9c1e-7b4d-4a6f-9e21-0c8d5b1a2f30"
+USER_ID = "66e9c1d2a4b5c6d7e8f90123"
 T0 = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
 
 
@@ -86,14 +86,14 @@ class TestBuildProfileUpsert(unittest.TestCase):
     def test_allergens_are_replaced_wholesale(self):
         # Merging would make un-ticking an allergen impossible: the page always
         # submits the complete answer.
-        update = build_profile_upsert(DEVICE_ID, {"olive_pollen": 2}, now=T0)
+        update = build_profile_upsert(USER_ID, {"olive_pollen": 2}, now=T0)
         self.assertEqual(update["$set"]["allergens"], {"olive_pollen": 2})
         self.assertEqual(update["$set"]["updated_at"], T0)
 
     def test_creation_metadata_is_insert_only(self):
-        update = build_profile_upsert(DEVICE_ID, {}, now=T0)
+        update = build_profile_upsert(USER_ID, {}, now=T0)
         self.assertEqual(update["$setOnInsert"]["created_at"], T0)
-        self.assertEqual(update["$setOnInsert"]["device_id"], DEVICE_ID)
+        self.assertEqual(update["$setOnInsert"]["user_id"], USER_ID)
         self.assertEqual(update["$setOnInsert"]["schema_version"], PROFILE_SCHEMA_VERSION)
         self.assertNotIn("created_at", update["$set"])
 
@@ -101,7 +101,7 @@ class TestBuildProfileUpsert(unittest.TestCase):
         # A shared reference would let a later mutation of the caller's dict
         # silently change what was queued for the database.
         allergens = {"olive_pollen": 1}
-        update = build_profile_upsert(DEVICE_ID, allergens, now=T0)
+        update = build_profile_upsert(USER_ID, allergens, now=T0)
         allergens["grass_pollen"] = 3
         self.assertEqual(update["$set"]["allergens"], {"olive_pollen": 1})
 

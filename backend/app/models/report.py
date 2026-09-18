@@ -4,8 +4,9 @@ Symptom report document schema (stored in MongoDB collection: reports).
 Document shape:
 {
     "_id": ObjectId,
-    "user_id": str,          # anonymous device ID (UUID v4, see app.utils.identity);
-                             # unset on erasure, so the field may be absent
+    "user_id": str,          # string form of users._id of the reporter; unset
+                             # when the account is erased, so it may be absent.
+                             # Never returned by a public route.
     "timestamp": datetime,
     "location": {
         "type": "Point",
@@ -24,10 +25,11 @@ Document shape:
     "notes": str,            # optional free text
 }
 
-MongoDB indexes to create at startup (see mongo-init/init.js):
+Indexes (created at startup by app/db_indexes.py):
   - location (2dsphere)
   - timestamp (-1)
   - city (1)
+  - user_id (1)
 """
 
 from datetime import datetime, timezone

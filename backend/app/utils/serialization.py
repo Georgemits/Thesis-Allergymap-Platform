@@ -60,3 +60,28 @@ def serialize_doc(doc: dict, *, datetime_fields: tuple[str, ...] = ("timestamp",
         if isinstance(doc.get(field), datetime):
             doc[field] = iso_utc(doc[field])
     return doc
+
+
+def serialize_nested(value):
+    """Make a nested structure JSON-safe: datetimes anywhere become `iso_utc`.
+
+    For responses assembled in code (dicts and lists several levels deep), where
+    `serialize_doc`'s list of top-level datetime fields does not reach.
+
+    Args:
+        value: A dict, list, tuple, datetime or plain JSON value.
+
+    Returns:
+        A new structure of the same shape.
+
+    Examples:
+        >>> serialize_nested({'a': [datetime(2026, 9, 1)]})
+        {'a': ['2026-09-01T00:00:00+00:00']}
+    """
+    if isinstance(value, datetime):
+        return iso_utc(value)
+    if isinstance(value, dict):
+        return {key: serialize_nested(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [serialize_nested(item) for item in value]
+    return value

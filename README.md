@@ -14,8 +14,8 @@ dust, temperature) to produce live heatmaps and dashboards.
 Everything runs in Docker. On a machine with Docker Desktop installed:
 
 ```bash
-git clone https://github.com/Georgemits/Thesis-Allargymap-Platform.git
-cd Thesis-Allargymap-Platform/docker
+git clone https://github.com/AIoT-Group-UoP/thesis-allergymap.git
+cd thesis-allergymap/docker
 cp .env.example .env          # defaults are fine, no API key needed
 docker compose up --build
 ```
@@ -56,7 +56,7 @@ docker compose logs -f backend
 ## What's Inside
 
 ```
-Thesis-Allargymap-Platform/
+thesis-allergymap/
 │
 ├── backend/                   ← Flask REST API (Python)
 │   ├── run.py                 ← Start the server with: python run.py
@@ -153,12 +153,12 @@ whale icon in your taskbar). You don't need to create an account.
 Open PowerShell (or Windows Terminal) and navigate to the `docker` folder:
 
 ```powershell
-cd path\to\Thesis-Allargymap-Platform\docker
+cd path\to\thesis-allergymap\docker
 ```
 
 For example, if your project is on the Desktop:
 ```powershell
-cd C:\Users\YourName\Desktop\Thesis-Allargymap-Platform\docker
+cd C:\Users\YourName\Desktop\thesis-allergymap\docker
 ```
 
 **Step 3 — Start everything**
@@ -207,7 +207,7 @@ Open PowerShell and run these commands one by one:
 
 ```powershell
 # Go to the backend folder
-cd path\to\Thesis-Allargymap-Platform\backend
+cd path\to\thesis-allergymap\backend
 
 # Create a virtual environment (an isolated Python workspace)
 python -m venv .venv
@@ -335,7 +335,7 @@ are kept side by side instead of converted.
 **Run it:**
 
 ```powershell
-cd path\to\Thesis-Allargymap-Platform\data_collection
+cd path\to\thesis-allergymap\data_collection
 
 # Install dependencies (only needed once)
 pip install -r requirements.txt

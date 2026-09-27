@@ -200,6 +200,20 @@ class TestSignUp(AuthTestCase):
                                     json={"email": EMAIL, "code": code, "password": STRONG_PASSWORD})
         self.assertEqual(response.status_code, 409)
 
+    def test_answer_says_whether_the_code_was_emailed(self):
+        response = self.client.post("/api/auth/register",
+                                    json={"email": EMAIL, "password": STRONG_PASSWORD})
+        self.assertEqual(response.get_json()["delivery"], "email")
+
+        # A local copy with no email service writes the code to its log.
+        self.app.config.update(MAIL_BACKEND="console")
+        with self.assertLogs("allergymap.mail", level="WARNING") as logs:
+            response = self.client.post("/api/auth/register",
+                                        json={"email": "new@example.com", "password": STRONG_PASSWORD})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.get_json()["delivery"], "log")
+        self.assertRegex("\n".join(logs.output), r"\b\d{6}\b")
+
     def test_sign_up_is_unavailable_without_a_mail_provider(self):
         self.app.config.update(MAIL_BACKEND="resend", RESEND_API_KEY="", MAIL_FROM="")
         response = self.client.post("/api/auth/register",

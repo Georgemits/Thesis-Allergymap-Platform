@@ -34,8 +34,14 @@ services:
       # Accounts: plain http://localhost, behind the nginx `frontend` proxy.
       SESSION_COOKIE_SECURE: "false"
       TRUSTED_PROXY_COUNT: "1"
-      # Email: "console" prints sign-up / reset codes to this service's log.
+      # Email: "console" prints sign-up / reset codes to this service's log;
+      # "smtp" emails them, e.g. from a Gmail address with an app password.
       MAIL_BACKEND: ${MAIL_BACKEND:-console}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       MAIL_FROM: ${MAIL_FROM:-}
       APP_BASE_URL: ${APP_BASE_URL:-}

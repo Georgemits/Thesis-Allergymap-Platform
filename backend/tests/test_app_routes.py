@@ -182,7 +182,25 @@ class TestRequestChecks(unittest.TestCase):
         check_config({"SECRET_KEY": "change-me", "SESSION_COOKIE_SECURE": False,
                       "MAIL_BACKEND": "console", "TESTING": True})
         with self.assertRaises(RuntimeError):
-            check_config({"SECRET_KEY": "x" * 40, "MAIL_BACKEND": "smtp"})
+            check_config({"SECRET_KEY": "x" * 40, "MAIL_BACKEND": "carrier-pigeon"})
+
+    def test_mail_settings_are_checked_per_backend(self):
+        from app.config import check_config, mail_is_configured
+
+        smtp = {"SECRET_KEY": "x" * 40, "MAIL_BACKEND": "smtp", "SMTP_HOST": "smtp.gmail.com",
+                "SMTP_PORT": 587, "SMTP_SECURITY": "starttls",
+                "SMTP_USERNAME": "a@gmail.com", "SMTP_PASSWORD": "app-password"}
+        self.assertTrue(mail_is_configured(smtp))
+        self.assertFalse(mail_is_configured(dict(smtp, SMTP_PASSWORD="")))
+        self.assertFalse(mail_is_configured({"MAIL_BACKEND": "resend", "RESEND_API_KEY": "k"}))
+        with self.assertRaises(RuntimeError):
+            check_config(dict(smtp, SMTP_SECURITY="none"))
+        with self.assertLogs("allergymap.config", level="ERROR") as logs:
+            check_config(dict(smtp, SMTP_PASSWORD=""))
+        self.assertIn("SMTP_PASSWORD", "\n".join(logs.output))
+        with self.assertLogs("allergymap.config", level="WARNING") as logs:
+            check_config({"SECRET_KEY": "x" * 40, "MAIL_BACKEND": "console"})
+        self.assertIn("not emailed", "\n".join(logs.output))
 
 
 @requires_mongomock

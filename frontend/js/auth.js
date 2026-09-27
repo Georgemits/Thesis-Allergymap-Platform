@@ -82,6 +82,18 @@
     messageEl.className = "form-msg hidden";
   }
 
+  /**
+   * A server without an email service (MAIL_BACKEND=console, the default for
+   * a local copy) writes codes to its log and answers `delivery: "log"`. Say
+   * so, instead of promising an email that will never arrive.
+   */
+  function noteCodeDelivery(response) {
+    if (response && response.delivery === "log") {
+      say("This copy of AllergyMap has no email service set up, so codes are not emailed: " +
+          "they are written to the server log (with Docker: docker compose logs backend).", "info");
+    }
+  }
+
   function fieldError(input, text) {
     const group = input.closest(".form-group");
     let note = group.querySelector(".field-error");
@@ -304,10 +316,11 @@
       pending.email = email;
       pending.password = password;
       try {
-        await requestSignUpCode();
+        const response = await requestSignUpCode();
         $("verifyEmailShown").textContent = email;
         $("verifyCode").value = "";
         show("verify");
+        noteCodeDelivery(response);
       } catch (err) {
         say(describeError(err));
       }
@@ -318,8 +331,9 @@
     const form = VIEWS.verify.el;
     await busy(form, async () => {
       try {
-        await requestSignUpCode();
+        const response = await requestSignUpCode();
         say("If the address can be used, a new code is on its way. Only the newest code works.", "success");
+        noteCodeDelivery(response);
       } catch (err) {
         say(describeError(err));
       }
@@ -361,6 +375,7 @@
   async function requestResetCode() {
     const response = await API.forgotPassword(pending.email);
     startResendCountdown("resetResend", response.resend_after_seconds || 60);
+    return response;
   }
 
   VIEWS.forgot.el.addEventListener("submit", async (event) => {
@@ -374,10 +389,11 @@
     await busy(form, async () => {
       pending.email = email;
       try {
-        await requestResetCode();
+        const response = await requestResetCode();
         $("resetEmailShown").textContent = email;
         ["resetCode", "resetPassword", "resetPassword2"].forEach((id) => { $(id).value = ""; });
         show("reset");
+        noteCodeDelivery(response);
       } catch (err) {
         say(describeError(err));
       }
@@ -387,8 +403,9 @@
   $("resetResend").addEventListener("click", async () => {
     await busy(VIEWS.reset.el, async () => {
       try {
-        await requestResetCode();
+        const response = await requestResetCode();
         say("If the address has an account, a new code is on its way. Only the newest code works.", "success");
+        noteCodeDelivery(response);
       } catch (err) {
         say(describeError(err));
       }

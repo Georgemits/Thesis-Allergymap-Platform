@@ -1,18 +1,23 @@
 """Outgoing email: the verification and password-reset codes.
 
-Three backends, chosen with ``MAIL_BACKEND``:
+Four backends, chosen with ``MAIL_BACKEND``:
 
 * ``console`` (default) -- writes the message to the backend log. Used for
   development and by anyone reviewing the project: sign-up works with no
   email account, and the code is read from ``docker compose logs backend``.
-* ``resend`` -- sends through Resend's HTTPS API (the deployed site). HTTPS
-  and not SMTP because Render's free tier blocks outbound SMTP ports
-  (25, 465, 587). Resend delivers to other people's inboxes only from a domain
-  verified in its dashboard, so ``MAIL_FROM`` must use that domain.
+* ``smtp`` -- sends through an ordinary mail server; the defaults suit a
+  Gmail address with an app password. It needs no domain of one's own, which
+  makes it the way to get real email from the stack on one's own machine.
+  It cannot be used on Render's free tier, which blocks outbound SMTP ports
+  (25, 465, 587).
+* ``resend`` -- sends through Resend's HTTPS API (the deployed site): HTTPS
+  and not SMTP because of that Render block. Resend delivers to other
+  people's inboxes only from a domain verified in its dashboard, so
+  ``MAIL_FROM`` must use that domain.
 * ``memory`` -- appends to `OUTBOX`; for the automated tests.
 
 The module takes the Flask config as a plain mapping and never imports Flask,
-so the message texts and the request Resend receives can be unit-tested.
+so the message texts and what the providers receive can be unit-tested.
 """
 
 from __future__ import annotations
@@ -20,9 +25,13 @@ from __future__ import annotations
 import html
 import json
 import logging
+import smtplib
+import ssl
 import threading
 import urllib.error
 import urllib.request
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
 
 from .otp import CODE_TTL_MINUTES, PURPOSE_RESET_PASSWORD, PURPOSE_VERIFY_EMAIL
 
@@ -30,6 +39,19 @@ log = logging.getLogger("allergymap.mail")
 
 RESEND_ENDPOINT = "https://api.resend.com/emails"
 RESEND_TIMEOUT_SECONDS = 10
+
+SMTP_TIMEOUT_SECONDS = 15
+
+#: Gmail's SMTP servers. Google shows an app password as four groups of four
+#: letters; the spaces are only there for reading, so they are dropped.
+GMAIL_SMTP_HOSTS = frozenset({"smtp.gmail.com", "smtp.googlemail.com"})
+
+#: Every setting a backend reads. `dispatch` hands exactly these to the
+#: sending thread, so a new backend's settings must be listed here.
+MAIL_SETTINGS = (
+    "MAIL_BACKEND", "MAIL_FROM", "RESEND_API_KEY",
+    "SMTP_HOST", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USERNAME", "SMTP_PASSWORD",
+)
 
 #: Messages sent with the ``memory`` backend, newest last. Tests read it.
 OUTBOX: list = []
@@ -200,6 +222,93 @@ def _send_resend(config, to: str, subject: str, text: str, html_body: str) -> No
         raise MailError(f"Could not reach Resend: {exc}") from None
 
 
+def smtp_sender(config) -> str:
+    """The ``From`` header for the smtp backend.
+
+    `MAIL_FROM` when set, otherwise the login address: Gmail sends only as
+    the signed-in account (or an alias configured in it) anyway.
+
+    Args:
+        config: The Flask config mapping.
+
+    Returns:
+        A header value such as ``AllergyMap <name@gmail.com>``.
+    """
+    return config.get("MAIL_FROM") or f"AllergyMap <{config.get('SMTP_USERNAME') or ''}>"
+
+
+def build_smtp_message(sender: str, to: str, subject: str, text: str,
+                       html_body: str) -> EmailMessage:
+    """Build one message with a plain-text and an HTML version.
+
+    Args:
+        sender: The ``From`` header.
+        to: Recipient address.
+        subject: Subject line.
+        text: Plain-text body.
+        html_body: HTML body; left out when empty.
+
+    Returns:
+        An `EmailMessage`, multipart/alternative when there is HTML.
+    """
+    message = EmailMessage()
+    message["From"] = sender
+    message["To"] = to
+    message["Subject"] = subject
+    message["Date"] = formatdate(usegmt=True)
+    domain = parseaddr(sender)[1].rpartition("@")[2] or "allergymap.invalid"
+    message["Message-ID"] = make_msgid(domain=domain)
+    message.set_content(text)
+    if html_body:
+        message.add_alternative(html_body, subtype="html")
+    return message
+
+
+def _smtp_password(config) -> str:
+    password = config.get("SMTP_PASSWORD") or ""
+    if str(config.get("SMTP_HOST") or "").lower() in GMAIL_SMTP_HOSTS:
+        password = "".join(password.split())
+    return password
+
+
+def _smtp_reason(exc: smtplib.SMTPResponseException) -> str:
+    detail = exc.smtp_error
+    if isinstance(detail, bytes):
+        detail = detail.decode("utf-8", "replace")
+    return " ".join(f"{exc.smtp_code} {detail}".split())
+
+
+def _send_smtp(config, to: str, subject: str, text: str, html_body: str) -> None:
+    host = config.get("SMTP_HOST") or "smtp.gmail.com"
+    port = int(config.get("SMTP_PORT") or 587)
+    use_ssl = config.get("SMTP_SECURITY") == "ssl"
+    message = build_smtp_message(smtp_sender(config), to, subject, text, html_body)
+    context = ssl.create_default_context()
+    try:
+        if use_ssl:
+            server = smtplib.SMTP_SSL(host, port, timeout=SMTP_TIMEOUT_SECONDS, context=context)
+        else:
+            server = smtplib.SMTP(host, port, timeout=SMTP_TIMEOUT_SECONDS)
+        with server:
+            if not use_ssl:
+                server.starttls(context=context)
+            server.login(config.get("SMTP_USERNAME") or "", _smtp_password(config))
+            server.send_message(message)
+    except smtplib.SMTPAuthenticationError as exc:
+        hint = (" Gmail needs an app password here (https://myaccount.google.com/apppasswords),"
+                " not the account's own password." if host.lower() in GMAIL_SMTP_HOSTS else "")
+        raise MailError(f"{host} refused the login: {_smtp_reason(exc)}.{hint}") from None
+    except smtplib.SMTPRecipientsRefused:
+        # Its text repeats the address, which the logs only ever show masked.
+        raise MailError(f"{host} refused the recipient address.") from None
+    except smtplib.SMTPResponseException as exc:
+        raise MailError(f"{host} did not accept the message: {_smtp_reason(exc)}") from None
+    except (smtplib.SMTPException, OSError) as exc:
+        # No usable answer: DNS failure, refused or timed-out connection, TLS
+        # failure. On Render's free tier the SMTP port block looks like this.
+        raise MailError(f"Could not talk to {host}:{port}: {exc}") from None
+
+
 def _send_console(config, to: str, subject: str, text: str) -> None:
     sender = config.get("MAIL_FROM") or PLACEHOLDER_SENDER
     log.warning(
@@ -226,6 +335,8 @@ def send_email(config, to: str, subject: str, text: str, html_body: str) -> None
     backend = config.get("MAIL_BACKEND", "console")
     if backend == "resend":
         _send_resend(config, to, subject, text, html_body)
+    elif backend == "smtp":
+        _send_smtp(config, to, subject, text, html_body)
     elif backend == "memory":
         OUTBOX.append({"to": to, "subject": subject, "text": text, "html": html_body})
     else:
@@ -247,9 +358,7 @@ def dispatch(config, to: str, subject: str, text: str, html_body: str) -> None:
             on to the app).
         to, subject, text, html_body: As for `send_email`.
     """
-    settings = {key: config.get(key) for key in (
-        "MAIL_BACKEND", "MAIL_FROM", "RESEND_API_KEY",
-    )}
+    settings = {key: config.get(key) for key in MAIL_SETTINGS}
 
     def deliver():
         try:

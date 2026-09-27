@@ -63,17 +63,25 @@ warning while it is a placeholder.
 makes them fall back to Open-Meteo-only pollen automatically; see
 `data_collection/README.md`).
 
-**Email.** Locally `MAIL_BACKEND` is `console`: sign-up and password-reset codes
-are printed in the backend log instead of being sent.
+**Email.** Unless `.env` says otherwise, `MAIL_BACKEND` is `console`: sign-up
+and password-reset codes are printed in the backend log instead of being sent.
 
 ```bash
 docker compose logs -f backend      # the 6-digit code appears here
 ```
 
-To send real email from this stack, set `MAIL_BACKEND=resend`,
-`RESEND_API_KEY` and `MAIL_FROM` in `.env` (see the root README's deployment
-section). `SESSION_COOKIE_SECURE` stays `false` here because the stack is
-served over plain `http://localhost`.
+To send real email from this stack, set `MAIL_BACKEND=smtp` with a Gmail
+address (`SMTP_USERNAME`) and an app password (`SMTP_PASSWORD`) in `.env`, then
+rebuild and check it:
+
+```bash
+docker compose up -d --build backend
+docker compose exec backend python scripts/send_test_email.py you@example.com
+```
+
+The root README's *Accounts and sign-in* section has the steps; `resend` (see
+its deployment section) works too. `SESSION_COOKIE_SECURE` stays `false` here
+because the stack is served over plain `http://localhost`.
 
 ## Usage
 

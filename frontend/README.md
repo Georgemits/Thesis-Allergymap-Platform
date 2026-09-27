@@ -54,6 +54,10 @@ directly.
   the same either way, so the text covers both cases ("if this email can be used
   for a new account, we have sent it a code").
 - **Resend** has a visible 60-second countdown, matching the server's cooldown.
+- **A copy without email.** When the server writes codes to its log instead of
+  emailing them (`MAIL_BACKEND=console`, the default for a local copy), its
+  answer says `delivery: "log"` and the page says that codes go to the server
+  log, instead of promising an email that never arrives.
 - **`next`.** Pages that need an account link to `login.html?next=<page>`.
   `Session.safeNext` accepts only this app's own pages (with an optional
   `#fragment`), so the parameter cannot send anyone to another site.

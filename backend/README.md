@@ -11,7 +11,8 @@ backend/
 ├── requirements-dev.txt   ← + mongomock, for the route-level tests
 ├── .env.example            ← copy to .env before running
 ├── scripts/
-│   └── cleanup_device_identity.py ← removes leftovers of the pre-account model (dry run by default)
+│   ├── cleanup_device_identity.py ← removes leftovers of the pre-account model (dry run by default)
+│   └── send_test_email.py         ← sends one email with the current settings and prints the server's answer
 └── app/
     ├── __init__.py         ← app factory: config check, ProxyFix, cross-site check, security headers, blueprints
     ├── config.py            ← env-var driven config (loads backend/.env via python-dotenv) + check_config()
@@ -38,7 +39,7 @@ backend/
     │   ├── map_snapshot.py    ← what the landing map shows for a given hour
     │   ├── otp.py             ← 6-digit email codes: generation, keyed hashing, expiry rules
     │   ├── sessions.py        ← session tokens and their stored form
-    │   └── mailer.py          ← email texts + console / Resend / memory backends
+    │   └── mailer.py          ← email texts + console / SMTP / Resend / memory backends
     └── utils/
         ├── auth.py            ← sessions on requests, @login_required
         ├── throttle.py        ← MongoDB-backed attempt counters
@@ -61,9 +62,14 @@ All config comes from environment variables (never hard-coded), loaded from
 | `SESSION_COOKIE_SECURE`    | `false`                                     | `true` on the deployed (HTTPS) site; `false` for plain `http://localhost` |
 | `SESSION_LIFETIME_DAYS`    | `14`                                        | how long a sign-in lasts |
 | `TRUSTED_PROXY_COUNT`      | `0`                                         | reverse proxies in front of Flask (1 behind nginx or Render). Used for the client address the limits count |
-| `MAIL_BACKEND`             | `console`                                   | `console` prints emails to the log; `resend` sends them (deployment) |
+| `MAIL_BACKEND`             | `console`                                   | `console` prints emails to the log; `smtp` sends them through a mail server (e.g. Gmail, locally); `resend` through Resend's API (deployment) |
+| `SMTP_USERNAME`            | `""`                                        | required for `smtp`: the login, e.g. the Gmail address |
+| `SMTP_PASSWORD`            | `""`                                        | required for `smtp`: for Gmail an app password (https://myaccount.google.com/apppasswords), never the account password; the spaces Google shows are ignored |
+| `SMTP_HOST`                | `smtp.gmail.com`                            | |
+| `SMTP_PORT`                | `587`                                       | |
+| `SMTP_SECURITY`            | `starttls` (`ssl` when the port is 465)     | `starttls` or `ssl`; plain-text SMTP is refused |
 | `RESEND_API_KEY`           | `""`                                        | required for `resend` |
-| `MAIL_FROM`                | `""`                                        | required for `resend`, e.g. `AllergyMap <no-reply@your-domain.gr>` (domain verified in Resend) |
+| `MAIL_FROM`                | `""`                                        | required for `resend`, e.g. `AllergyMap <no-reply@your-domain.gr>` (domain verified in Resend); with `smtp` it defaults to `AllergyMap <SMTP_USERNAME>` |
 | `MAIL_ASYNC`               | `true`                                      | send on a background thread (see "Not revealing who has an account") |
 | `APP_BASE_URL`             | `""`                                        | public site address, for links in emails |
 | `ENSURE_INDEXES`           | `true`                                      | create MongoDB indexes on startup |
@@ -137,8 +143,14 @@ replaces the old). The database keeps an HMAC of the code keyed with
 `SECRET_KEY` and bound to the address and the purpose, so a leaked database
 does not reveal codes and a sign-up code cannot reset a password. Codes go out
 through `app/services/mailer.py`: printed to the log with
-`MAIL_BACKEND=console`, sent through Resend's HTTPS API with `resend` (Render's
-free tier blocks SMTP).
+`MAIL_BACKEND=console`, sent through a mail server with `smtp` (e.g. Gmail and
+an app password, for the stack on one's own machine), sent through Resend's
+HTTPS API with `resend` (the deployed site: Render's free tier blocks SMTP).
+The 202 answer carries `delivery: "log"` under `console`, so the sign-in page
+can say where codes go instead of promising an email.
+`python scripts/send_test_email.py you@example.com` sends one message in the
+foreground and prints the server's answer: sign-up sends on a background
+thread, so a refused message otherwise shows up only in the log.
 
 ### Not revealing who has an account
 
@@ -229,9 +241,9 @@ participant erases their account.
   number of proxy hops is not documented reliably; if the address seen is a
   proxy's, all clients share one budget. The per-address limits do not depend
   on it.
-- Resend's free plan sends 100 emails a day. Someone requesting codes for many
-  addresses can use that up (the per-client limit slows this down); sign-up
-  would then wait for the next day.
+- Resend's free plan sends 100 emails a day, and a personal Gmail account 500.
+  Someone requesting codes for many addresses can use that up (the per-client
+  limit slows this down); sign-up would then wait for the next day.
 - Anyone who knows an address can lock it out of password sign-in for 15
   minutes by typing five wrong passwords. That is the price of the per-address
   limit; sessions already open are not affected, and resetting the password
@@ -364,8 +376,8 @@ python -m unittest discover -s tests -v
 
 Pure-function tests cover `parse_date_range()`, the predictions date-range
 filter, the timestamp serialisation helpers, email/password validation, the
-`public_user` whitelist, email codes, session tokens, the mailer (texts and the
-Resend request, no network), the map readings, the allergy-profile validation,
+`public_user` whitelist, email codes, session tokens, the mailer (texts, the
+Resend request and the SMTP exchange, no network), the map readings, the allergy-profile validation,
 the correlation statistics (against reference values from SciPy) and the
 correlation engine's joining, lagging and banding.
 

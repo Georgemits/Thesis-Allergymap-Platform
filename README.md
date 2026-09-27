@@ -244,7 +244,8 @@ browser. Use this address rather than a separate static server (for example
 `python -m http.server`): sign-in relies on a cookie that the browser only
 sends when the pages and the API share one address.
 
-Sign-up codes are printed in this terminal (`MAIL_BACKEND=console`).
+Sign-up codes are printed in this terminal (`MAIL_BACKEND=console`). To have
+them emailed instead, see **Where the codes go** under *Accounts and sign-in*.
 
 ---
 
@@ -307,7 +308,8 @@ other people's inboxes from a domain you have verified with it, so:
 
 Until the key and sender are set, the map and dashboard work, and sign-up and
 password reset answer "email sending is not set up". The free Resend plan
-allows 100 emails a day.
+allows 100 emails a day. (On your own machine, Gmail needs no domain: see
+**Where the codes go** under *Accounts and sign-in*.)
 
 **What the free tier costs you.** A free Render service sleeps after roughly
 15 minutes of inactivity, so the first visit after a quiet period waits half a
@@ -459,6 +461,39 @@ profile need an **account: an email address and a password.**
 - **Limits.** Sign-in pauses after 5 wrong passwords for an address, and codes
   are limited to one a minute and five an hour per address.
 
+**Where the codes go.** `MAIL_BACKEND` decides:
+
+| `MAIL_BACKEND` | What happens to a code | Meant for |
+|---|---|---|
+| `console` (default) | printed in the backend log, not emailed; the sign-up page says so | reviewing the project, with no email account |
+| `smtp` | emailed through a mail server, e.g. a Gmail address with an app password | running the stack on your own machine |
+| `resend` | emailed through Resend's HTTPS API, from a domain you own | the deployed site (see *Deploying it publicly*) |
+
+To have the codes emailed from a Gmail address:
+
+1. Turn on 2-Step Verification for the Google account, then create an app
+   password at https://myaccount.google.com/apppasswords. It is 16 letters,
+   works only for sending through this app, and can be revoked there.
+2. Add to `docker/.env` (or `backend/.env` when running without Docker):
+   ```bash
+   MAIL_BACKEND=smtp
+   SMTP_USERNAME=your.address@gmail.com
+   SMTP_PASSWORD=abcdefghijklmnop   # the app password, not the Gmail password
+   ```
+3. Rebuild the backend and send yourself a test email. The script sends in the
+   foreground and prints the mail server's answer, so a mistake (a rejected
+   password, say) shows up at once instead of only in the log:
+   ```bash
+   cd docker
+   docker compose up -d --build backend
+   docker compose exec backend python scripts/send_test_email.py your.address@gmail.com
+   ```
+
+Other mail servers work through `SMTP_HOST`, `SMTP_PORT` and `SMTP_SECURITY`
+(`starttls` on port 587, `ssl` on 465). A personal Gmail account sends at most
+500 emails a day. SMTP does not work on Render's free tier, which blocks
+outbound SMTP ports; that is why the deployed site uses Resend.
+
 Until September 2026 a participant was an anonymous browser identified by a
 random device id (with an optional username account and a "transfer code" to
 move between devices). That model was replaced by email accounts;
@@ -489,6 +524,13 @@ semantics; `frontend/README.md` documents the browser side.
 change `"5000:5000"` to `"5001:5000"` and access the backend at http://localhost:5001.
 
 **"ModuleNotFoundError"** → Your virtual environment isn't activated. Run `.venv\Scripts\activate` again.
+
+**The sign-up code never arrives by email** → With the default
+`MAIL_BACKEND=console` nothing is emailed: the code is in
+`docker compose logs backend`. To receive it by email, set up Gmail as described
+in *Accounts and sign-in*, then run
+`docker compose exec backend python scripts/send_test_email.py you@example.com`:
+it prints the mail server's reason if the message is refused. Also check the spam folder.
 
 **MongoDB won't connect** → If running locally, make sure the MongoDB service is running.
 Open Services (Win+R → `services.msc`) and check that "MongoDB" is started.

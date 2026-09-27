@@ -209,6 +209,11 @@ def _code_sent_response(email: str):
         "email": email,
         "expires_in_minutes": otp.CODE_TTL_MINUTES,
         "resend_after_seconds": otp.RESEND_COOLDOWN_SECONDS,
+        # "log" when this server writes codes to its log instead of emailing
+        # them (MAIL_BACKEND=console, a local review copy), so the page can say
+        # where codes go instead of promising an email that never comes.
+        # It depends on the server's settings only, never on the address.
+        "delivery": "log" if current_app.config.get("MAIL_BACKEND") == "console" else "email",
     }), 202
 
 

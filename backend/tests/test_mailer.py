@@ -1,7 +1,9 @@
 """Unit tests for app.services.mailer (no network)."""
 
+import contextlib
 import io
 import json
+import smtplib
 import sys
 import unittest
 import urllib.error
@@ -17,6 +19,19 @@ RESEND_CONFIG = {
     "MAIL_BACKEND": "resend",
     "MAIL_FROM": "AllergyMap <no-reply@allergymap.example>",
     "RESEND_API_KEY": "re_test_key",
+    "MAIL_ASYNC": False,
+}
+
+SMTP_CONFIG = {
+    "SECRET_KEY": "x" * 40,
+    "MAIL_BACKEND": "smtp",
+    "MAIL_FROM": "",
+    "SMTP_HOST": "smtp.gmail.com",
+    "SMTP_PORT": 587,
+    "SMTP_SECURITY": "starttls",
+    "SMTP_USERNAME": "allergymap.test@gmail.com",
+    # As Google displays an app password: four groups of four letters.
+    "SMTP_PASSWORD": "abcd efgh ijkl mnop",
     "MAIL_ASYNC": False,
 }
 
@@ -97,6 +112,133 @@ class TestResendRequest(unittest.TestCase):
                 mailer.dispatch(RESEND_CONFIG, "george@example.com", "S", "T", "H")
         self.assertIn("g***@example.com", logs.output[0])
         self.assertNotIn("george@example.com", logs.output[0])
+
+
+class TestSmtpBackend(unittest.TestCase):
+    def fake_server(self, factory_name="smtplib.SMTP"):
+        """Replace the SMTP client class; returns (class mock, server mock)."""
+        patcher = mock.patch(factory_name)
+        factory = patcher.start()
+        self.addCleanup(patcher.stop)
+        server = factory.return_value
+        server.__enter__.return_value = server
+        return factory, server
+
+    def test_message_has_a_text_and_an_html_version(self):
+        message = mailer.build_smtp_message("AllergyMap <a@gmail.com>", "g@example.com",
+                                            "123456 is your code", "Text 123456", "<p>Html</p>")
+        self.assertEqual(message["To"], "g@example.com")
+        self.assertEqual(message["Subject"], "123456 is your code")
+        self.assertTrue(message["Message-ID"].endswith("@gmail.com>"))
+        self.assertIsNotNone(message["Date"])
+        self.assertEqual(message.get_content_type(), "multipart/alternative")
+        self.assertIn("Text 123456", message.get_body(("plain",)).get_content())
+        self.assertIn("<p>Html</p>", message.get_body(("html",)).get_content())
+
+    def test_gmail_send_uses_starttls_and_the_app_password_without_spaces(self):
+        factory, server = self.fake_server()
+        mailer.send_email(SMTP_CONFIG, "g@example.com", "S", "T", "<p>H</p>")
+        factory.assert_called_once_with("smtp.gmail.com", 587, timeout=mailer.SMTP_TIMEOUT_SECONDS)
+        server.starttls.assert_called_once()
+        server.login.assert_called_once_with("allergymap.test@gmail.com", "abcdefghijklmnop")
+        sent = server.send_message.call_args.args[0]
+        self.assertEqual(sent["From"], "AllergyMap <allergymap.test@gmail.com>")
+        self.assertEqual(sent["To"], "g@example.com")
+
+    def test_ssl_mode_uses_tls_from_the_first_byte(self):
+        factory, server = self.fake_server("smtplib.SMTP_SSL")
+        config = dict(SMTP_CONFIG, SMTP_PORT=465, SMTP_SECURITY="ssl")
+        mailer.send_email(config, "g@example.com", "S", "T", "H")
+        self.assertEqual(factory.call_args.args, ("smtp.gmail.com", 465))
+        server.starttls.assert_not_called()
+        server.login.assert_called_once()
+
+    def test_other_servers_keep_the_password_and_mail_from_is_the_sender(self):
+        _, server = self.fake_server()
+        config = dict(SMTP_CONFIG, SMTP_HOST="mail.example.org", SMTP_PASSWORD="pass word",
+                      MAIL_FROM="AllergyMap <noreply@example.org>")
+        mailer.send_email(config, "g@example.com", "S", "T", "H")
+        server.login.assert_called_once_with("allergymap.test@gmail.com", "pass word")
+        self.assertEqual(server.send_message.call_args.args[0]["From"],
+                         "AllergyMap <noreply@example.org>")
+
+    def test_refused_login_points_to_app_passwords_and_hides_the_code(self):
+        _, server = self.fake_server()
+        server.login.side_effect = smtplib.SMTPAuthenticationError(
+            535, b"5.7.8 Username and Password not accepted.")
+        with self.assertRaises(mailer.MailError) as ctx:
+            mailer.send_email(SMTP_CONFIG, "g@example.com", "123456 is your code", "123456", "")
+        self.assertIn("535", str(ctx.exception))
+        self.assertIn("app password", str(ctx.exception))
+        self.assertNotIn("123456", str(ctx.exception))
+
+    def test_refused_recipient_is_not_repeated_in_the_error(self):
+        _, server = self.fake_server()
+        server.send_message.side_effect = smtplib.SMTPRecipientsRefused(
+            {"george@example.com": (550, b"5.1.1 No such user")})
+        with self.assertRaises(mailer.MailError) as ctx:
+            mailer.send_email(SMTP_CONFIG, "george@example.com", "S", "T", "H")
+        self.assertNotIn("george@example.com", str(ctx.exception))
+
+    def test_unreachable_server_becomes_mail_error(self):
+        factory, _ = self.fake_server()
+        factory.side_effect = OSError("[Errno 101] Network is unreachable")
+        with self.assertRaises(mailer.MailError) as ctx:
+            mailer.send_email(SMTP_CONFIG, "g@example.com", "S", "T", "H")
+        self.assertIn("smtp.gmail.com:587", str(ctx.exception))
+
+    def test_background_send_receives_the_smtp_settings(self):
+        # dispatch() copies the settings for its thread. A setting missing from
+        # that copy would break every real send while synchronous tests pass.
+        _, server = self.fake_server()
+        config = dict(SMTP_CONFIG, MAIL_ASYNC=True)
+        with mock.patch("threading.Thread") as thread:
+            mailer.send_code(config, "g@example.com", "123456", PURPOSE_VERIFY_EMAIL)
+            target = thread.call_args.kwargs["target"]
+        target()   # run what the thread would have run
+        server.login.assert_called_once_with("allergymap.test@gmail.com", "abcdefghijklmnop")
+        self.assertIn("123456", server.send_message.call_args.args[0]["Subject"])
+
+
+class TestSendTestEmailScript(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        import send_test_email
+
+        self.script = send_test_email
+        mailer.OUTBOX.clear()
+
+    def run_script(self, config, *patches):
+        out = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(self.script, "load_config", return_value=config))
+            stack.enter_context(mock.patch("sys.stdout", out))
+            for extra in patches:
+                stack.enter_context(extra)
+            status = self.script.main(["me@example.com"])
+        return status, out.getvalue()
+
+    def test_reads_the_same_settings_as_the_app(self):
+        self.assertEqual(self.script.load_config("testing")["MAIL_BACKEND"], "memory")
+
+    def test_success(self):
+        status, output = self.run_script({"SECRET_KEY": "x" * 40, "MAIL_BACKEND": "memory"})
+        self.assertEqual(status, 0)
+        self.assertIn("Accepted", output)
+        self.assertEqual(mailer.OUTBOX[-1]["to"], "me@example.com")
+
+    def test_failure_prints_the_reason(self):
+        with self.assertLogs("allergymap.config", level="INFO"):
+            status, output = self.run_script(
+                SMTP_CONFIG, mock.patch("smtplib.SMTP", side_effect=OSError("unreachable")))
+        self.assertEqual(status, 1)
+        self.assertIn("Not sent: Could not talk to smtp.gmail.com:587", output)
+
+    def test_incomplete_settings_are_reported(self):
+        with self.assertLogs("allergymap.config", level="ERROR"):
+            status, output = self.run_script(dict(SMTP_CONFIG, SMTP_PASSWORD=""))
+        self.assertEqual(status, 1)
+        self.assertIn("incomplete", output)
 
 
 class TestLocalBackends(unittest.TestCase):

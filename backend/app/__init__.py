@@ -62,7 +62,11 @@ def create_app(config_name: str = None) -> Flask:
         config_name = os.getenv("FLASK_ENV", "development")
 
     _configure_logging()
-    app = Flask(__name__)
+    # static_folder=None: this package has no static/ directory, and the
+    # frontend is served by the site blueprint below. Without this, Flask
+    # registers a /static/<path> route onto a directory that does not
+    # exist, and it would shadow /static/* for the blueprint's catch-all.
+    app = Flask(__name__, static_folder=None)
     app.config.from_object(config_by_name[config_name])
     check_config(app.config)
 

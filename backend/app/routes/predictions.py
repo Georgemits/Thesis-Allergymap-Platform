@@ -4,8 +4,6 @@ Prediction routes for the AllergyMap platform.
 Routes:
   GET  /api/predictions/<city>             — latest stored forecast for all variables
                                               (optional ?start_date=&end_date=YYYY-MM-DD)
-  GET  /api/predictions/<city>/<variable>  — latest stored forecast for one variable
-                                              (optional ?start_date=&end_date=YYYY-MM-DD)
   POST /api/predictions/run                — trigger ML training + forecast for a city
         body: {"city": "Athens", "source": "csv"}   (source optional, default "csv")
 
@@ -23,7 +21,7 @@ Path resolution works in both environments:
 """
 
 import sys
-from datetime import datetime, timezone, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 from flask import Blueprint, jsonify, request, current_app
@@ -79,17 +77,15 @@ def _filter_by_date_range(docs: list[dict], start_date, end_date) -> list[dict]:
     return [d for d in docs if start_iso <= d["forecast_timestamp"][:10] <= end_iso]
 
 
-def _latest_predictions(city: str, variable: str | None = None) -> list[dict]:
+def _latest_predictions(city: str) -> list[dict]:
     """
-    Return the most recent set of forecast documents for a city (+ optional variable).
+    Return the most recent set of forecast documents for a city.
 
     Strategy: find the maximum generated_at across matching documents,
     then return all docs with that generated_at (±1 second tolerance).
     Falls back to all stored docs if none are recent.
     """
     query: dict = {"city": city}
-    if variable:
-        query["variable"] = variable
 
     # Find the newest batch
     newest = mongo.db.predictions.find_one(
@@ -134,30 +130,6 @@ def city_predictions(city: str):
         })
 
     return jsonify({"city": city, "model_used": docs[0].get("model_used"), "variables": by_var}), 200
-
-
-@bp.get("/<city>/<variable>")
-def city_variable_predictions(city: str, variable: str):
-    """Return the latest forecast for one variable in a city."""
-    try:
-        start_date, end_date = parse_date_range(request.args)
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-
-    docs = _filter_by_date_range(_latest_predictions(city, variable), start_date, end_date)
-    if not docs:
-        return jsonify({"city": city, "variable": variable, "forecasts": [], "message": "No predictions found."}), 404
-
-    return jsonify({
-        "city": city,
-        "variable": variable,
-        "model_used": docs[0].get("model_used"),
-        "generated_at": docs[0].get("generated_at"),
-        "forecasts": [
-            {"forecast_timestamp": d["forecast_timestamp"], "predicted_value": d["predicted_value"]}
-            for d in docs
-        ],
-    }), 200
 
 
 # ---------------------------------------------------------------------------

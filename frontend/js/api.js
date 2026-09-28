@@ -111,9 +111,6 @@ const API = (() => {
     getMapReadings: (offsetHours = 0) =>
       request(`/api/env/map?offset_hours=${encodeURIComponent(offsetHours)}`),
 
-    /** Fetch latest env snapshot per city. */
-    getLatestEnv: () => request("/api/env/latest"),
-
     /** Fetch time series for a city over a relative window (last `days` days). */
     getCityTimeseries: (city, days = 7) =>
       request(`/api/env/city/${encodeURIComponent(city)}?days=${days}`),

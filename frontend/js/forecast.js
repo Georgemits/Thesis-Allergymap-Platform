@@ -190,5 +190,10 @@
     }
   }
 
-  load();
+  // Never leave the card on "Loading…": any failure becomes a message.
+  load().catch((err) => {
+    console.error("Forecast card:", err);
+    notice("Your forecast could not be loaded. Reload the page; if it persists, " +
+      "the app may have been updated while this page was open.");
+  });
 })();

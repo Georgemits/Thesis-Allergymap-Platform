@@ -10,6 +10,8 @@ python-dotenv==1.0.1
 # and slim Docker images and Windows ship no system time-zone database.
 tzdata==2026.4
 gunicorn==23.0.0
-scikit-learn>=1.4.0
-numpy>=1.26.0
+# The personal risk model (app/services/personal_model.py). Pinned to the
+# versions its tests and the simulation were run with.
+scikit-learn==1.7.2
+numpy==2.2.6
 pandas>=2.1.0

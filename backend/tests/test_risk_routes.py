@@ -92,6 +92,74 @@ class RiskRouteTests(unittest.TestCase):
 
 
 @requires_mongomock
+class PersonalModelRouteTests(unittest.TestCase):
+    """The personal model takes over once enough reports exist (item #8)."""
+
+    def setUp(self):
+        self.app, self.db = make_app()
+        self.client = self.app.test_client()
+        sign_up(self.client, "model@example.com")
+        self.user_id = str(self.db.users.find_one({"email": "model@example.com"})["_id"])
+        self.client.put("/api/profiles/me",
+                        json={"allergens": {"olive_pollen": 1}, "city": "Patras"})
+
+    def plant_history(self, report_days):
+        """Past days alternate high / low olive; the participant feels the high ones."""
+        olive = {offset: (300.0 if offset % 2 else 2.0) for offset in range(-report_days - 1, 0)}
+        olive.update({0: 2.0, 1: 2.0, 2: 300.0, 3: 2.0})   # the forecast
+        plant_days(self.db, "Patras", olive)
+        today = local_date(datetime.now(timezone.utc))
+        reports = []
+        for offset in range(-report_days, 0):
+            noon, _ = local_day_bounds(today + timedelta(days=offset))
+            worst = 8 if olive[offset] > 100 else 1
+            reports.append({
+                "user_id": self.user_id,
+                "timestamp": noon + timedelta(hours=12),
+                "location": {"type": "Point", "coordinates": [21.7346, 38.2466]},
+                "city": "Patras",
+                "symptoms": {"sneezing": worst, "itchy_eyes": 0},
+                "overall_severity": round(worst / 6),
+            })
+        self.db.reports.insert_many(reports)
+
+    def test_profile_only_until_enough_reports(self):
+        self.plant_history(report_days=5)
+        body = self.client.get(RISK).get_json()
+        self.assertEqual(body["method"], "profile")
+        self.assertEqual(body["model"]["status"], "not_enough_days")
+        self.assertEqual(body["model"]["report_days"], 5)
+
+    def test_personal_model_learns_what_the_profile_understated(self):
+        # Declared "mild" (1): the profile alone scores the high-olive forecast
+        # day 25, no alert. Thirty days of reports say olive affects them a lot.
+        self.plant_history(report_days=30)
+        body = self.client.get(RISK).get_json()
+        self.assertEqual(body["method"], "personal")
+        self.assertEqual(body["model"]["status"], "fitted")
+        self.assertEqual(body["model"]["report_days"], 30)
+        self.assertEqual(body["model"]["weight"], 0.6)
+        self.assertEqual(body["model"]["effects"][0]["factor"], "olive_pollen")
+        self.assertEqual(body["model"]["effects"][0]["direction"], "raises")
+
+        high_day = body["days"][2]
+        self.assertEqual(high_day["profile_score"], 25)
+        self.assertGreater(high_day["model_probability"], 70)
+        self.assertGreaterEqual(high_day["score"], 50)
+        self.assertEqual(body["alert"]["days_ahead"], 2)
+        self.assertEqual(body["alert"]["driver"], "olive_pollen")
+
+    def test_other_participants_reports_are_not_learned_from(self):
+        self.plant_history(report_days=30)
+        other = self.app.test_client()
+        sign_up(other, "someone-else@example.com")
+        other.put("/api/profiles/me", json={"allergens": {"olive_pollen": 1}, "city": "Patras"})
+        body = other.get(RISK).get_json()
+        self.assertEqual(body["method"], "profile")
+        self.assertEqual(body["model"]["report_days"], 0)
+
+
+@requires_mongomock
 class ProfileCityTests(unittest.TestCase):
     def setUp(self):
         self.app, self.db = make_app()

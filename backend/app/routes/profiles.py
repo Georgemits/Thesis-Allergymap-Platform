@@ -5,7 +5,7 @@ Routes:
   GET    /api/profiles/me         -- read this participant's allergy profile
   PUT    /api/profiles/me         -- create or replace it
   DELETE /api/profiles/me         -- delete it, keeping the account
-  GET    /api/profiles/me/risk    -- risk for today and the next days (item #6)
+  GET    /api/profiles/me/risk    -- risk for today and the next days (items #6, #8)
 
 The `/me` routes need a signed-in participant (`@login_required`) and store the
 profile under the account's `user_id`.
@@ -33,6 +33,12 @@ from ..models.allergy_profile import (
     validate_allergens,
     validate_city,
 )
+from ..services.personal_model import (
+    TRAINING_WINDOW_DAYS,
+    fit_for_participant,
+    personalise,
+    report_days,
+)
 from ..services.risk import FORECAST_DAYS, first_alert, forecast
 from ..services.timeseries import (
     BACKGROUND_DAYS,
@@ -54,6 +60,9 @@ RISK_SNAPSHOT_FIELDS = {
     "_id": 0, "timestamp": 1, "pollen": 1, "air_quality": 1,
     "weather.temperature_2m": 1, "weather.relative_humidity_2m": 1,
 }
+
+#: The parts of a report the personal model learns from.
+MODEL_REPORT_FIELDS = {"_id": 0, "timestamp": 1, "location": 1, "city": 1, "symptoms": 1}
 
 
 def _serialize(doc: dict) -> dict:
@@ -145,27 +154,57 @@ def delete_profile():
     return jsonify({"deleted": result.deleted_count}), 200
 
 
+def _fit_participant_model(allergens: dict, today):
+    """Fit this participant's personal model from their recent reports.
+
+    Each report day is paired with the conditions of the city it was sent
+    from, so the snapshots are read per city, for the days that city needs
+    (and the day before each, for the lagged feature).
+
+    Returns:
+        ``(model or None, summary)``, as `fit_for_participant` returns.
+    """
+    since, _ = local_day_bounds(today - timedelta(days=TRAINING_WINDOW_DAYS))
+    reports = mongo.db.reports.find(
+        {"user_id": g.user_id, "timestamp": {"$gte": since}}, MODEL_REPORT_FIELDS)
+    days = report_days(reports)
+
+    rows_by_city = {}
+    for city in sorted({entry["city"] for entry in days.values() if entry.get("city")}):
+        city_days = [day for day, entry in days.items() if entry.get("city") == city]
+        start, _ = local_day_bounds(min(city_days) - timedelta(days=1))
+        _, end = local_day_bounds(max(city_days))
+        snapshots = mongo.db.env_snapshots.find(
+            {"city": city, "timestamp": {"$gte": start, "$lt": end}}, RISK_SNAPSHOT_FIELDS)
+        rows_by_city[city] = {row["date"]: row for row in city_daily_features(snapshots)}
+
+    return fit_for_participant(days, rows_by_city, allergens)
+
+
 @bp.get("/me/risk")
 @login_required
 def my_risk():
-    """Return this participant's risk for today and the next days (item #6).
+    """Return this participant's risk for today and the next days (items #6, #8).
 
-    The score combines the participant's declared allergens with the collected
-    conditions and the providers' forecast (see `app.services.risk`). Nothing
-    is stored: it is recomputed from the latest snapshots on every request,
-    so it cannot go stale while the collector runs.
+    The score starts from the participant's declared allergens and the
+    providers' forecast (`app.services.risk`). Once they have reported enough
+    days, a personal model learned from those reports is blended in
+    (`app.services.personal_model`). Nothing is stored: both are recomputed on
+    every request, so the answer follows the latest snapshot and report.
 
     Query params:
         city (str): Optional; one of the platform's cities. Defaults to the
             city saved in the profile.
 
     Returns:
-        200 with ``{"status", "city", "allergens", "method", "days", "alert"}``.
-        `status` is "ok", or names what is missing: "no_profile", "no_city",
-        or "no_data" (nothing collected for that city in the window). `days`
-        holds today and the next `FORECAST_DAYS` days; `alert` is the first
-        future day that reaches the alert threshold, or None. 400 on an
-        unknown city.
+        200 with ``{"status", "city", "allergens", "method", "model", "days",
+        "alert"}``. `status` is "ok", or names what is missing: "no_profile",
+        "no_city", or "no_data" (nothing collected for that city in the
+        window). `method` is "profile" or "personal"; `model` says how many
+        report days there are and, once fitted, the model's weight and what it
+        learned. `days` holds today and the next `FORECAST_DAYS` days; `alert`
+        is the first future day that reaches the alert threshold, or None.
+        400 on an unknown city.
     """
     profile = mongo.db[COLLECTION_NAME].find_one({"user_id": g.user_id})
     try:
@@ -175,7 +214,7 @@ def my_risk():
 
     allergens = (profile or {}).get("allergens", {})
     body = {"status": "ok", "city": city, "allergens": allergens,
-            "method": "profile", "days": [], "alert": None}
+            "method": "profile", "model": None, "days": [], "alert": None}
     if profile is None:
         body["status"] = "no_profile"
     elif not city:
@@ -190,7 +229,14 @@ def my_risk():
             {"city": city, "timestamp": {"$gte": start, "$lt": end}},
             RISK_SNAPSHOT_FIELDS,
         )
-        days = forecast(allergens, city_daily_features(snapshots), today)
+        rows = city_daily_features(snapshots)
+        days = forecast(allergens, rows, today)
+
+        model, body["model"] = _fit_participant_model(allergens, today)
+        if model is not None:
+            days = personalise(days, model, {row["date"]: row for row in rows}, allergens)
+            body["method"] = "personal"
+            body["model"].update(weight=round(model.weight, 2), effects=model.effects())
         body["days"] = days
         body["alert"] = first_alert(days)
         if all(day["coverage"] == "none" for day in days):

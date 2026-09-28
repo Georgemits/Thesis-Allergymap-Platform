@@ -12,6 +12,7 @@ backend/
 ├── .env.example            ← copy to .env before running
 ├── scripts/
 │   ├── cleanup_device_identity.py ← removes leftovers of the pre-account model (dry run by default)
+│   ├── evaluate_personal_model.py ← simulated participants on the real env data: personal model vs profile rule
 │   └── send_test_email.py         ← sends one email with the current settings and prints the server's answer
 └── app/
     ├── __init__.py         ← app factory: config check, ProxyFix, cross-site check, security headers, blueprints
@@ -38,6 +39,7 @@ backend/
     │   ├── correlation.py     ← report↔snapshot pairing, lags, combination tables
     │   ├── timeseries.py      ← hourly snapshots → local days; lag / 3-day / weekly-change features
     │   ├── risk.py            ← risk score: published pollen / air-quality scales × declared severity
+    │   ├── personal_model.py  ← per-participant logistic regression learned from their reports, blended with the risk score
     │   ├── map_snapshot.py    ← what the landing map shows for a given hour
     │   ├── otp.py             ← 6-digit email codes: generation, keyed hashing, expiry rules
     │   ├── sessions.py        ← session tokens and their stored form
@@ -279,7 +281,7 @@ engine can iterate the map directly.
 | `GET /api/profiles/me`        | This participant's profile, or `{"profile": null}` before one is saved (signed in). |
 | `PUT /api/profiles/me`        | Create or replace it: `{allergens, city}`. Both are replaced wholesale, because that is the only way un-ticking an allergen (or clearing the city) can work. |
 | `DELETE /api/profiles/me`     | Delete the profile, keeping the account and its reports. |
-| `GET /api/profiles/me/risk`   | Risk for today and the next 3 days in the profile's city (`?city=` overrides), and the first future day that needs an alert. See *Risk score* below. |
+| `GET /api/profiles/me/risk`   | Risk for today and the next 3 days in the profile's city (`?city=` overrides), and the first future day that needs an alert. `method` is `profile` until the participant has reported enough, then `personal`. See *Risk score* and *Personal model* below. |
 
 Profiles live in their own collection (`allergy_profiles`, unique index on
 `user_id`) rather than embedded in the user document, so one can be replaced
@@ -374,6 +376,49 @@ latest snapshots on every request, and says what is missing instead of
 guessing (`no_profile`, `no_city`, `no_data`; `coverage` per day when only some
 declared allergens were measured).
 
+
+## Personal model
+
+Item #8 (supervisor TODO #3, AI/ML). The risk score reads what a participant
+*says* affects them; their reports show what *does*.
+`app/services/personal_model.py` learns that difference, per participant:
+
+- **One example per report day.** The target is a *bad day*: the worst symptom
+  reported that day reached 5/10 (a VAS of 50/100 marks moderate-to-severe
+  allergic rhinitis, Klimek et al., Allergo J Int 2017). The features are the
+  day's concentration of each declared allergen (log scale) plus temperature
+  and humidity, in the city the report came from.
+- **Logistic regression** (scikit-learn, L2, standardised features): one
+  weight per factor, readable as "how much this affects you", and unable to
+  memorise the few tens of days one person reports.
+- **Only allergens that have been in season are learned** (at least the "low"
+  band on 5 report days). In June the reports say nothing about ragweed, so a
+  declared ragweed allergy keeps its profile score until August has been seen.
+- **Fitted from 10 report days** with at least 3 bad and 3 good ones; before
+  that the profile score stands alone.
+- **Blended by credibility**: `w = n / (n + 20)` for n report days, so the
+  model and the profile weigh the same after 20 days.
+- **Nothing stored**: refitted on every request in milliseconds.
+
+`GET /api/profiles/me/risk` then reports `method: "personal"`, the model's
+weight, what it learned (`effects`: each factor raises, lowers or has no clear
+effect on the risk) and, per day, both `profile_score` and
+`model_probability` beside the blended `score`.
+
+**Evaluation.** Whether the model finds what affects a person can only be
+checked against a known answer, so `scripts/evaluate_personal_model.py`
+simulates participants with hidden triggers and personal thresholds, living
+through the *real* collected conditions of their city, declaring their
+allergies imperfectly and reporting on 70 % of days. Every day after a 30-day
+warm-up is predicted two days ahead by a model fitted only on earlier reports.
+Its output is labelled as synthetic and validates the method; it is not a
+finding about real people.
+
+```bash
+python scripts/evaluate_personal_model.py --export ../../data/env_snapshots.json
+docker compose run --rm backend python scripts/evaluate_personal_model.py \
+    --mongo-uri mongodb://mongo:27017/allergymap
+```
 
 ## Landing map
 

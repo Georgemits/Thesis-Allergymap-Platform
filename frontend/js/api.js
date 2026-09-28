@@ -93,9 +93,21 @@ const API = (() => {
     /**
      * Create or replace the allergy profile.
      * @param {Object<string, number>} allergens allergen key -> severity 0-3
+     * @param {?string} [city] the participant's city; null or "" clears it
      */
-    saveProfile: (allergens) =>
-      request("/api/profiles/me", { method: "PUT", body: JSON.stringify({ allergens }) }),
+    saveProfile: (allergens, city = null) =>
+      request("/api/profiles/me", {
+        method: "PUT",
+        body: JSON.stringify(city ? { allergens, city } : { allergens }),
+      }),
+
+    /**
+     * The personal risk forecast: today and the next 3 days, the first alert,
+     * and what the personal model has learned (see backend/README.md).
+     * @param {string} [city] a city other than the profile's
+     */
+    getRisk: (city = "") =>
+      request(`/api/profiles/me/risk${city ? `?city=${encodeURIComponent(city)}` : ""}`),
 
     /** Delete the allergy profile, keeping the account and its reports. */
     deleteProfile: () => request("/api/profiles/me", { method: "DELETE" }),
@@ -131,23 +143,5 @@ const API = (() => {
     /** Fetch recent reports for a city (no personal fields). */
     getCityReports: (city, limit = 200) =>
       request(`/api/reports?city=${encodeURIComponent(city)}&limit=${limit}`),
-
-    /** Fetch the latest stored 7-day AI forecast for a city (all variables). */
-    getPredictions: (city) =>
-      request(`/api/predictions/${encodeURIComponent(city)}`),
-
-    /** Fetch the latest stored AI forecast for a city, filtered to an explicit date range. */
-    getPredictionsRange: (city, startDate, endDate) =>
-      request(
-        `/api/predictions/${encodeURIComponent(city)}` +
-          `?start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`
-      ),
-
-    /**
-     * Trigger ML training + forecast for a city.
-     * source: "csv" | "mongo"  (default "csv")
-     */
-    runPrediction: (city, source = "csv") =>
-      post("/api/predictions/run", { city, source }),
   };
 })();

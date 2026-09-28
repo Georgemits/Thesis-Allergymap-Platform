@@ -23,6 +23,7 @@ from flask import Blueprint, g, jsonify, request
 
 from ..extensions import mongo
 from ..models.allergy_profile import COLLECTION_NAME as PROFILE_COLLECTION
+from ..models.report import PUBLIC_REPORT_FILTER
 from ..services.correlation import (
     DEFAULT_MATCH_WINDOW_HOURS,
     ENV_VARIABLES,
@@ -119,6 +120,10 @@ def _load(days: int, lag_hours: float, city: str = None, user_id: str = None):
         report_query["city"] = city
     if user_id:
         report_query["user_id"] = user_id
+    else:
+        # Population and city views describe real participants only: the demo
+        # account's simulated reports stay out (they remain in its own view).
+        report_query.update(PUBLIC_REPORT_FILTER)
 
     reports = list(mongo.db.reports.find(report_query, REPORT_PROJECTION))
     snapshots = list(
@@ -268,7 +273,12 @@ def my_correlations():
     variables = variables_for_profile(profile)
 
     reports, snapshots = _load(days, lag_hours)
-    mine = [r for r in reports if r.get("user_id") == g.user_id]
+    # The participant's own reports are read on their own: the population
+    # query leaves out simulated reports, and the demo account's personal view
+    # is made of exactly those.
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    mine = list(mongo.db.reports.find(
+        {"timestamp": {"$gte": since}, "user_id": g.user_id}, REPORT_PROJECTION))
 
     personal = correlate_all(
         pair_observations(mine, snapshots, lag_hours=lag_hours), symptom, variables

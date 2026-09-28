@@ -23,7 +23,14 @@ Document shape:
     },
     "overall_severity": int, # 0-10 computed or user-provided
     "notes": str,            # optional free text
+    "synthetic": True,       # only on the simulated reports of the demo
+                             # account (scripts/seed_demo_account.py)
 }
+
+Simulated reports never reach a public view -- the report listing, the
+heatmap, or the population and city correlations -- which is what
+`PUBLIC_REPORT_FILTER` is for. They are visible only to the demo account
+itself, whose pages say that they are simulated.
 
 Indexes (created at startup by app/db_indexes.py):
   - location (2dsphere)
@@ -35,6 +42,11 @@ Indexes (created at startup by app/db_indexes.py):
 from datetime import datetime, timezone
 
 VAS_MAX = 10  # symptom slider scale: 0 (none) .. VAS_MAX (severe)
+
+#: Query fragment every public view of the reports collection must include:
+#: it keeps the demo account's simulated reports out of anything shown as
+#: data about real participants.
+PUBLIC_REPORT_FILTER = {"synthetic": {"$ne": True}}
 
 #: The symptoms a participant rates, in the order the form presents them.
 #: Defined once here because the correlation engine iterates the same list --

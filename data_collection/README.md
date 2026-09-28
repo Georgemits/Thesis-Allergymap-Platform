@@ -13,7 +13,6 @@ platform and imports it into MongoDB (`env_snapshots` collection).
 | `mongo_importer.py`          | Imports combined Open-Meteo CSVs into MongoDB, attaching pollen fields via `pollen_source.py` (`--pollen-source google\|open_meteo`, default `google`). |
 | `scheduler.py`               | **Scheduled collector.** Runs the fetch -> normalise -> upsert pipeline on a daily schedule (`collector_config.json`). Also does one-off backfills (`--backfill N`) and single cron-style runs (`--once`). |
 | `collector_config.json`      | Schedule, city scope, retention, and per-pass pollen source for `scheduler.py`. Contains no secrets and is committed so the stack is clone-and-run. |
-| `predictor.py`               | RandomForest time-series forecasting (severity/pollen prediction), used by the backend's `/api/predictions` routes. |
 | `tests/`                     | Unit tests for both fetchers and the normalizer (HTTP calls mocked, no network/API key needed). |
 | `output/`                    | Generated CSV/JSON files (gitignored, regeneratable). |
 

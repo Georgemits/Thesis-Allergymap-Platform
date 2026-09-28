@@ -65,7 +65,10 @@ thesis-allergymap/
 │   ├── requirements-dev.txt   ← Adds mongomock for the route-level tests
 │   ├── README.md               ← Backend-specific notes
 │   ├── scripts/
-│   │   └── cleanup_device_identity.py ← One-off removal of pre-account leftovers
+│   │   ├── cleanup_device_identity.py ← One-off removal of pre-account leftovers
+│   │   ├── evaluate_personal_model.py ← Evaluation of the personal model (simulated participants)
+│   │   ├── seed_demo_account.py       ← The labelled demo account for presentations
+│   │   └── simulated_participants.py  ← Shared by the two scripts above
 │   └── app/
 │       ├── __init__.py        ← App setup (registers all routes)
 │       ├── config.py          ← Dev / Production settings
@@ -107,8 +110,9 @@ thesis-allergymap/
 │       ├── map.js             ← The allergen map: colours, click details, city ranking
 │       ├── auth.js            ← The sign-in page
 │       ├── profile.js         ← Allergy profile, password change, account deletion
-│       ├── navbar.js           ← Shared mobile nav toggle + account menu
+│       ├── navbar.js           ← Shared mobile nav toggle + account menu + alert / demo banners
 │       ├── report.js          ← Handles form submission + GPS location
+│       ├── forecast.js        ← "Your forecast": personal risk for the next 3 days
 │       └── dashboard.js       ← Draws the charts
 │
 ├── docker/                    ← Run everything with one command
@@ -122,7 +126,6 @@ thesis-allergymap/
     ├── google_pollen_fetcher.py ← Daily pollen UPI (0-5) from the Google Pollen API (primary source)
     ├── pollen_source.py         ← Normalizes both providers; Google primary, Open-Meteo fallback
     ├── mongo_importer.py        ← Imports combined CSVs into MongoDB
-    ├── predictor.py              ← RandomForest forecasting (used by /api/predictions)
     ├── tests/                    ← Unit tests (HTTP mocked)
     ├── README.md                 ← Data-collection-specific notes (hybrid pollen source, scale mapping)
     ├── requirements.txt
@@ -420,7 +423,6 @@ Once the backend is running, you can test these in your browser or with a tool l
 | GET    | `/api/env/latest`                | Latest environmental data for each city       |
 | GET    | `/api/env/city/Athens`           | Time series for Athens (`?days=7`, or `?start_date=&end_date=YYYY-MM-DD`) |
 | GET    | `/api/env/capabilities`          | Provider date-range limits (for UI date pickers) |
-| GET    | `/api/predictions/Athens`        | Latest stored AI forecast (`?start_date=&end_date=YYYY-MM-DD` optional) |
 | GET    | `/api/correlations`              | Symptoms vs environment: every variable against one symptom |
 | GET    | `/api/correlations/lags`         | The same analysis at 0/3/6/12/24-hour exposure lags |
 | GET    | `/api/correlations/combinations` | Mean severity per allergen band × temperature or humidity band |

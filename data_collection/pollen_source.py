@@ -2,7 +2,7 @@
 pollen_source.py — source-agnostic pollen abstraction for the AllergyMap platform.
 
 Normalizes the two pollen providers into a single `env_snapshots` schema so the
-rest of the pipeline (mongo_importer.py, the backend API, the ML predictor) never
+rest of the pipeline (mongo_importer.py, the backend API) never
 has to know which provider produced a given reading:
 
   - google      : Google Maps Platform Pollen API (google_pollen_fetcher.py).

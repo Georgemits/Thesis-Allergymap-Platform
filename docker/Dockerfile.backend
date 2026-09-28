@@ -3,12 +3,9 @@ FROM python:3.12-slim
 WORKDIR /app
 
 COPY backend/requirements.txt .
-COPY data_collection/requirements.txt ./data_collection_requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt -r data_collection_requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ .
-# data_collection/ must be available so the predictions route can import predictor.py
-COPY data_collection/ data_collection/
 # The frontend ships in the image too: on a single-service host, Flask serves
 # the pages and the API from one origin (see backend/app/routes/site.py).
 # Locally this copy is unused -- nginx serves ../frontend from a bind mount.

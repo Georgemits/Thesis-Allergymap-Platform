@@ -10,7 +10,8 @@ Otherwise any client could submit reports "as" another participant, and the
 per-participant correlation and alerting built on top of this collection
 would be describing a person who never reported.
 
-The two public routes return only what a public chart needs. They never
+The two public routes return only what a public chart needs, and never the
+demo account's simulated reports (`PUBLIC_REPORT_FILTER`). They never
 include `user_id` (it would link one person's reports together), `notes`
 (free text a participant may have written about themselves) or exact
 coordinates (a report sent from home is a home address). The heatmap rounds
@@ -21,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, g, jsonify, request
 
 from ..extensions import mongo
-from ..models.report import build_report
+from ..models.report import PUBLIC_REPORT_FILTER, build_report
 from ..utils.auth import login_required
 from ..utils.serialization import serialize_doc
 from ..utils.validation import parse_positive_int
@@ -100,7 +101,9 @@ def list_reports():
         limit = parse_positive_int(request.args, "limit", default=100, maximum=500)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    query = {"city": city} if city else {}
+    query = dict(PUBLIC_REPORT_FILTER)
+    if city:
+        query["city"] = city
     docs = list(
         mongo.db.reports.find(query, PUBLIC_REPORT_PROJECTION)
         .sort("timestamp", -1)
@@ -122,7 +125,7 @@ def heatmap_geojson():
 
     since = datetime.now(timezone.utc) - timedelta(days=days)
     docs = list(mongo.db.reports.find(
-        {"timestamp": {"$gte": since}},
+        {"timestamp": {"$gte": since}, **PUBLIC_REPORT_FILTER},
         {"location": 1, "overall_severity": 1, "_id": 0}
     ))
     features = []

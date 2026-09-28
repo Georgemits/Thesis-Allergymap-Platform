@@ -14,4 +14,3 @@ gunicorn==23.0.0
 # versions its tests and the simulation were run with.
 scikit-learn==1.7.2
 numpy==2.2.6
-pandas>=2.1.0

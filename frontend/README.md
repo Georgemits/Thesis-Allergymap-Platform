@@ -12,7 +12,7 @@ session cookie, which the browser only sends to the address that set it.
 |-------------------|------------------------------------------------------|
 | `index.html`       | The allergen map: colour by allergen, click for values, city ranking, now / +24 h / +48 h |
 | `report.html`       | Symptom report form (VAS 0-10 sliders, geolocation). Needs sign-in |
-| `dashboard.html`     | Environmental charts (Chart.js) + AI pollen forecast, with a relative "Days" window or a custom date-range picker |
+| `dashboard.html`     | "Your forecast" (personal risk for today + 3 days), then the environmental charts (Chart.js) with a relative "Days" window or a custom date-range picker |
 | `profile.html`       | Allergy profile, account (password change, sign out) and data deletion. Needs sign-in |
 | `login.html`         | Sign in, create an account (emailed code), reset a forgotten password |
 
@@ -22,12 +22,13 @@ session cookie, which the browser only sends to the address that set it.
 |------------------|--------------------------------------------------------------|
 | `api.js`          | Thin `fetch` wrapper around the backend API (single source of truth for all endpoint URLs) |
 | `session.js`       | Who is signed in: one `GET /api/auth/me` per page, shared; safe `next` redirects |
-| `navbar.js`         | Shared mobile nav toggle, and the account area ("Sign in", or the email + "Sign out") |
+| `navbar.js`         | Shared mobile nav toggle, the account area ("Sign in", or the email + "Sign out"), and the banners under the navbar: "Demo account -- simulated reports", and the high-risk alert |
 | `map.js`           | The allergen map (Leaflet + Leaflet.heat)                     |
 | `auth.js`           | The sign-in page's views and flows                            |
 | `profile.js`        | Allergy profile form (built from the API's allergen catalogue), password change, erasure |
 | `report.js`         | Form sliders, geolocation, submission, sign-in gate          |
-| `dashboard.js`      | Chart.js charts, date-range picker wiring, AI forecast section |
+| `forecast.js`       | The "Your forecast" card: risk per day, what drives it, and whether it comes from the declared profile or from what the participant's reports taught the model. Draws no chart, so it works even if Chart.js fails to load |
+| `dashboard.js`      | Chart.js charts and date-range picker wiring |
 
 Load order on every page: `navbar.js`, `api.js`, `session.js`, then the page
 script. `vendor/` holds Leaflet and Leaflet.heat (see `vendor/README.md`).
@@ -80,6 +81,18 @@ behaviour is the browser's own. Deleting the profile or the account arms the
 button on a first click and runs on a second, instead of calling `confirm()` (a
 native modal blocks the page and reads as a browser warning). Deleting the
 account also asks for the password.
+
+**Your forecast and alerts** (items #9, #10). `session.js` fetches
+`GET /api/profiles/me/risk` once per page (`Session.risk()`), shared by the
+dashboard card (`forecast.js`) and the alert banner (`navbar.js`). The banner
+appears on every page when a coming day scores 50 or more, and can be
+dismissed for the rest of the browser session. The profile page has a city
+list (from `GET /api/profiles/allergens`), because the forecast is for the
+participant's city.
+
+**The demo account** (`backend/scripts/seed_demo_account.py`) is labelled on
+every page it signs in to: `navbar.js` shows a banner saying its symptom
+reports are simulated whenever `GET /api/auth/me` returns `demo: true`.
 
 Until September 2026 the frontend kept an anonymous device id in
 `localStorage` and offered it as a "transfer code" to copy to another device.

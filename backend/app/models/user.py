@@ -17,6 +17,8 @@ Document shape::
         "last_login_at": datetime | None,
         "password_changed_at": datetime, # UTC
         "schema_version": int,           # 2
+        "demo": True,                    # only on the demonstration account made
+                                         # by scripts/seed_demo_account.py
     }
 
 A document exists **only for a verified address**. Signing up does not create
@@ -67,6 +69,9 @@ PUBLIC_USER_FIELDS = (
     "email_verified_at",
     "created_at",
     "last_login_at",
+    # Published so every page can say, plainly, that this account's symptom
+    # data is simulated. Absent on every real account.
+    "demo",
 )
 
 #: Datetime fields of a users document, for JSON rendering with an explicit

@@ -18,6 +18,7 @@
   const errorEl = $("profileError");
   const formEl = $("profileForm");
   const groupsEl = $("allergenGroups");
+  const cityEl = $("profileCity");
   const updatedEl = $("profileUpdated");
   const profileMsg = $("profileMsg");
   const passwordMsg = $("passwordMsg");
@@ -85,6 +86,17 @@
     );
   }
 
+  /** Fill the city list from the catalogue and select the saved city. */
+  function renderCities(cities, saved) {
+    (cities || []).forEach((city) => {
+      const option = document.createElement("option");
+      option.value = city;
+      option.textContent = city;
+      cityEl.append(option);
+    });
+    cityEl.value = saved || "";
+  }
+
   /** Render every allergen, grouped, with the saved severities pre-selected. */
   function render(allergens, saved) {
     const groups = {};
@@ -147,10 +159,12 @@
 
     // No saved profile (`profile: null`) is the normal first-visit state.
     let saved = {};
+    let savedCity = "";
     try {
       const existing = await API.getProfile();
       if (existing.profile) {
         saved = existing.profile.allergens || {};
+        savedCity = existing.profile.city || "";
         showUpdated(existing.profile.updated_at);
       }
     } catch (err) {
@@ -158,6 +172,7 @@
       say(profileMsg, `Could not load your saved profile: ${err.message}`, "error");
     }
 
+    renderCities(catalogue.cities, savedCity);
     render(catalogue.allergens, saved);
   }
 
@@ -165,7 +180,7 @@
     e.preventDefault();
     clear(profileMsg);
     try {
-      const result = await API.saveProfile(collect());
+      const result = await API.saveProfile(collect(), cityEl.value || null);
       showUpdated(result.profile.updated_at);
       say(profileMsg, "Profile saved.", "success");
     } catch (err) {

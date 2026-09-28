@@ -1,6 +1,6 @@
 # backend
 
-Flask REST API for AllergyMap (symptom reports, environmental data, ML predictions).
+Flask REST API for AllergyMap (symptom reports, environmental data, allergy profiles, the personal risk forecast).
 
 ## Structure
 
@@ -13,6 +13,8 @@ backend/
 ├── scripts/
 │   ├── cleanup_device_identity.py ← removes leftovers of the pre-account model (dry run by default)
 │   ├── evaluate_personal_model.py ← simulated participants on the real env data: personal model vs profile rule
+│   ├── seed_demo_account.py       ← creates / resets the labelled demo account (simulated reports)
+│   ├── simulated_participants.py  ← the simulated-participant model both scripts share
 │   └── send_test_email.py         ← sends one email with the current settings and prints the server's answer
 └── app/
     ├── __init__.py         ← app factory: config check, ProxyFix, cross-site check, security headers, blueprints
@@ -32,7 +34,6 @@ backend/
     │   ├── correlations.py   ← GET /api/correlations[/lags|/combinations|/me]
     │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/heatmap
     │   ├── env_data.py       ← GET /api/env/latest, /city/<city>, /capabilities, /map
-    │   ├── predictions.py    ← GET/POST /api/predictions/* (?start_date=&end_date= supported too; lazily imports data_collection/predictor.py)
     │   └── site.py           ← serves frontend/ from the same origin
     ├── services/             ← no Flask, no MongoDB, directly testable
     │   ├── statistics.py      ← Pearson, Spearman, p-values (no SciPy at runtime)
@@ -49,7 +50,7 @@ backend/
         ├── throttle.py        ← MongoDB-backed attempt counters
         ├── geo.py             ← haversine distance, nearest_city(), the 10 cities
         ├── serialization.py   ← explicit-UTC timestamps in responses
-        └── validation.py       ← parse_date_range() -- shared start_date/end_date validation for env_data.py and predictions.py
+        └── validation.py       ← parse_date_range() -- start_date/end_date validation for env_data.py
 ```
 
 ## Configuration
@@ -254,7 +255,6 @@ participant erases their account.
   with an emailed code clears the lock at once.
 - Sessions last `SESSION_LIFETIME_DAYS` from sign-in and are not extended by
   activity.
-- `POST /api/predictions/run` (model training) is public and expensive.
 
 
 ## Allergy profile
@@ -420,6 +420,22 @@ docker compose run --rm backend python scripts/evaluate_personal_model.py \
     --mongo-uri mongodb://mongo:27017/allergymap
 ```
 
+**Demo account.** A new participant needs ten report days before the model
+has anything to learn, so a presentation could only show the profile-based
+forecast. `scripts/seed_demo_account.py` creates one account whose reports are
+**simulated** (same generator as the evaluation, on the real collected data of
+its city) and labels it everywhere: the user document has `demo: true`, which
+every page turns into a "Demo account -- simulated reports" banner; its
+reports have `synthetic: true`, and `app.models.report.PUBLIC_REPORT_FILTER`
+keeps them out of the report listing, the heatmap and the population and city
+correlations. Re-running it resets the account; it refuses to touch an account
+that is not a demo one. The password is given on the command line and never
+stored in the repository.
+
+```bash
+docker compose run --rm backend python scripts/seed_demo_account.py --password "..."
+```
+
 ## Landing map
 
 `GET /api/env/map?offset_hours=N` (N = 0..96) returns, for each of the ten
@@ -443,7 +459,7 @@ draw and explain it. The logic is `app/services/map_snapshot.py`:
 
 ## Custom date ranges
 
-`GET /api/env/city/<city>` and `GET /api/predictions/<city>[/<variable>]` accept
+`GET /api/env/city/<city>` accepts
 either a relative `?days=N` window (default) or an explicit
 `?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD` range. Both ends are validated
 (`app/utils/validation.py`) and return HTTP 400 with a message on malformed
@@ -458,8 +474,7 @@ clamp itself instead of hard-coding those numbers.
 python -m unittest discover -s tests -v
 ```
 
-Pure-function tests cover `parse_date_range()`, the predictions date-range
-filter, the timestamp serialisation helpers, email/password validation, the
+Pure-function tests cover `parse_date_range()`, the timestamp serialisation helpers, email/password validation, the
 `public_user` whitelist, email codes, session tokens, the mailer (texts, the
 Resend request and the SMTP exchange, no network), the map readings, the allergy-profile validation,
 the correlation statistics (against reference values from SciPy) and the
@@ -474,14 +489,17 @@ the map endpoint and the cleanup script. Install it with
 mongomock does not apply `partialFilterExpression` while building an index, so
 that one MongoDB behaviour is documented rather than tested.
 
-## Note on the `predictions` blueprint
+## Why v1's pollen forecast was removed
 
-The brief architecture for this project describes a separate `ml_service/`
-Flask app (port 5002) and an `analysis.py` route module. The actual v1
-codebase instead ships ML forecasting as `data_collection/predictor.py`,
-invoked in-process by `routes/predictions.py` (`POST /api/predictions/run`).
-v2 development adapts to this existing structure rather than introducing a
-second Flask service, to avoid duplicating the RandomForest logic.
+v1 shipped a RandomForest that forecast pollen for each city from its own past
+values (`data_collection/predictor.py`, `POST /api/predictions/run`). v2
+removed it: the providers the platform already reads forecast pollen and dust
+four to five days ahead from atmospheric models (CAMS via Open-Meteo, Google),
+which a model trained on one season of one city's lags cannot match; it read
+CSV files that the Docker image does not contain, so it failed there; and
+anyone could start a training run without signing in. The machine learning in
+v2 is where the providers cannot help: learning how *one participant* reacts
+(see *Personal model*).
 
 ## Timestamps
 

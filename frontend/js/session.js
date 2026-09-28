@@ -49,6 +49,23 @@ const Session = (() => {
     return /^[A-Za-z0-9_-]*$/.test(fragment) && fragment ? `${page}#${fragment}` : page;
   }
 
+  let riskPending = null;
+
+  /**
+   * The signed-in participant's risk forecast (`GET /api/profiles/me/risk`),
+   * or null when nobody is signed in or it could not be loaded. One request
+   * per page load, shared by the alert banner and the dashboard card.
+   * @returns {Promise<?Object>}
+   */
+  function risk() {
+    if (!riskPending) {
+      riskPending = current().then((user) =>
+        user ? API.getRisk().catch(() => null) : null
+      );
+    }
+    return riskPending;
+  }
+
   /** Sign out on the server, then report the new (signed-out) state. */
   async function signOut() {
     try {
@@ -58,5 +75,5 @@ const Session = (() => {
     }
   }
 
-  return { current, signInUrl, safeNext, signOut, currentPage };
+  return { current, risk, signInUrl, safeNext, signOut, currentPage };
 })();

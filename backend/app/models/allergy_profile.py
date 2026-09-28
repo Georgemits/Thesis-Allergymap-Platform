@@ -14,6 +14,9 @@ Document shape::
             "olive_pollen": 3,     # severity 1-3; absent means "not affected"
             "saharan_dust": 1,
         },
+        "city": "Patras",          # optional: where the participant lives, one
+                                   # of app.utils.geo.GREEK_CITIES; the city
+                                   # their risk forecast and alerts are for
         "created_at": datetime,    # UTC
         "updated_at": datetime,    # UTC
         "schema_version": int,
@@ -39,6 +42,8 @@ environmental feed in this system reports.
 """
 
 from datetime import datetime, timezone
+
+from ..utils.geo import GREEK_CITIES
 
 #: MongoDB collection holding these documents. Defined here and imported by
 #: both routes/profiles.py and routes/users.py (erasure), so the name cannot
@@ -216,24 +221,50 @@ def validate_allergens(raw) -> dict:
     return cleaned
 
 
-def build_profile_upsert(user_id: str, allergens: dict, now: datetime = None) -> dict:
+def validate_city(raw):
+    """Validate the optional home city of a profile.
+
+    Args:
+        raw: The submitted value: a city name, or None / "" for "not set".
+
+    Returns:
+        The city name, or None when it is not set.
+
+    Raises:
+        ValueError: If it is not one of the cities the platform collects data
+            for (`app.utils.geo.GREEK_CITIES`). Callers answer HTTP 400.
+
+    Examples:
+        >>> validate_city("Patras"), validate_city("")
+        ('Patras', None)
+    """
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str) or raw not in GREEK_CITIES:
+        raise ValueError(f"Unknown city. Known: {', '.join(GREEK_CITIES)}.")
+    return raw
+
+
+def build_profile_upsert(user_id: str, allergens: dict, now: datetime = None,
+                         city: str = None) -> dict:
     """Return the update document for saving a profile.
 
-    The allergen map is **replaced**, not merged: the page always submits the
-    participant's complete answer, and merging would make un-ticking an
-    allergen impossible.
+    The allergen map and the city are **replaced**, not merged: the page always
+    submits the participant's complete answer, and merging would make
+    un-ticking an allergen (or clearing the city) impossible.
 
     Args:
         user_id: String form of the account's `_id`.
         allergens: Already validated by `validate_allergens`.
         now: Update instant; defaults to the current UTC time.
+        city: Already validated by `validate_city`; None removes it.
 
     Returns:
         A MongoDB update document for
         ``allergy_profiles.update_one({'user_id': ...}, update, upsert=True)``.
     """
     moment = now or datetime.now(timezone.utc)
-    return {
+    update = {
         "$set": {
             "allergens": dict(allergens),
             "updated_at": moment,
@@ -244,3 +275,8 @@ def build_profile_upsert(user_id: str, allergens: dict, now: datetime = None) ->
             "schema_version": PROFILE_SCHEMA_VERSION,
         },
     }
+    if city:
+        update["$set"]["city"] = city
+    else:
+        update["$unset"] = {"city": ""}
+    return update

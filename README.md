@@ -84,7 +84,7 @@ thesis-allergymap/
 │       │   ├── correlations.py ← GET /api/correlations   (symptoms vs environment)
 │       │   ├── reports.py     ← POST/GET /api/reports  (user symptom reports)
 │       │   └── env_data.py    ← GET /api/env/...       (environmental data, landing map)
-│       ├── services/          ← Pure logic: correlation, statistics, map readings,
+│       ├── services/          ← Pure logic: correlation, statistics, time series, risk score, map readings,
 │       │                        email codes, sessions, mailer
 │       └── utils/
 │           ├── auth.py        ← Sessions and @login_required
@@ -410,6 +410,7 @@ Once the backend is running, you can test these in your browser or with a tool l
 | GET    | `/api/profiles/me`               | Your allergy profile (signed in)              |
 | PUT    | `/api/profiles/me`               | Create or replace it                          |
 | DELETE | `/api/profiles/me`               | Delete it, keeping the account                |
+| GET    | `/api/profiles/me/risk`          | Your risk for today and the next 3 days, with the first alert day (signed in; `?city=`) |
 | DELETE | `/api/users/me`                  | Delete your account (password required; `?delete_reports=true` to drop the reports too) |
 | POST   | `/api/reports/`                  | Submit a symptom report (signed in)           |
 | GET    | `/api/reports`                   | Recent reports without personal fields (`?city=Athens&limit=50`) |

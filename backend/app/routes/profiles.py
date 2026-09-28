@@ -1,13 +1,14 @@
 """Allergy profile routes.
 
 Routes:
-  GET    /api/profiles/allergens  -- the allergen catalogue (public)
+  GET    /api/profiles/allergens  -- the allergen catalogue and cities (public)
   GET    /api/profiles/me         -- read this participant's allergy profile
   PUT    /api/profiles/me         -- create or replace it
   DELETE /api/profiles/me         -- delete it, keeping the account
+  GET    /api/profiles/me/risk    -- risk for today and the next days (item #6)
 
-The three `/me` routes need a signed-in participant (`@login_required`) and
-store the profile under the account's `user_id`.
+The `/me` routes need a signed-in participant (`@login_required`) and store the
+profile under the account's `user_id`.
 
 The catalogue endpoint exists so the profile page never hard-codes the
 allergen list. Adding an allergen to `app.models.allergy_profile.ALLERGENS`
@@ -19,6 +20,8 @@ and the stored map is replaced by it, which is what makes un-ticking an
 allergen possible. Sending the same body twice leaves the same state.
 """
 
+from datetime import datetime, timedelta, timezone
+
 from flask import Blueprint, g, jsonify, request
 
 from ..extensions import mongo
@@ -28,14 +31,29 @@ from ..models.allergy_profile import (
     build_profile_upsert,
     catalogue,
     validate_allergens,
+    validate_city,
+)
+from ..services.risk import FORECAST_DAYS, first_alert, forecast
+from ..services.timeseries import (
+    BACKGROUND_DAYS,
+    city_daily_features,
+    local_date,
+    local_day_bounds,
 )
 from ..utils.auth import login_required
+from ..utils.geo import GREEK_CITIES
 from ..utils.serialization import serialize_doc
 
 bp = Blueprint("profiles", __name__)
 
 #: Datetime fields on an allergy_profiles document.
 PROFILE_DATETIME_FIELDS = ("created_at", "updated_at")
+
+#: The parts of an env_snapshots document the risk forecast reads.
+RISK_SNAPSHOT_FIELDS = {
+    "_id": 0, "timestamp": 1, "pollen": 1, "air_quality": 1,
+    "weather.temperature_2m": 1, "weather.relative_humidity_2m": 1,
+}
 
 
 def _serialize(doc: dict) -> dict:
@@ -51,11 +69,13 @@ def list_allergens():
     participant, so the map and the sign-up flow can use it too.
 
     Returns:
-        200 with ``{"allergens": [...], "severity_levels": {...}}``.
+        200 with ``{"allergens": [...], "severity_levels": {...},
+        "cities": [...]}``; the cities are the ones a profile can name.
     """
     return jsonify({
         "allergens": catalogue(),
         "severity_levels": {str(k): v for k, v in SEVERITY_LEVELS.items()},
+        "cities": list(GREEK_CITIES),
     }), 200
 
 
@@ -82,20 +102,23 @@ def save_profile():
     Body:
         allergens (dict): allergen key -> severity 0-3. Severity 0 is dropped;
             an empty object is accepted and means "reacts to nothing declared".
+        city (str, optional): the participant's city, one of the cities in
+            ``GET /api/profiles/allergens``. Left out, it is cleared.
 
     Returns:
         200 with ``{"profile": {...}, "created": bool}``, or 400 with an
-        explanatory message when an allergen key or severity is invalid.
+        explanatory message when an allergen, severity or city is invalid.
     """
     data = request.get_json(silent=True) or {}
     try:
         allergens = validate_allergens(data.get("allergens"))
+        city = validate_city(data.get("city"))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
     result = mongo.db[COLLECTION_NAME].update_one(
         {"user_id": g.user_id},
-        build_profile_upsert(g.user_id, allergens),
+        build_profile_upsert(g.user_id, allergens, city=city),
         upsert=True,
     )
 
@@ -120,3 +143,60 @@ def delete_profile():
     """
     result = mongo.db[COLLECTION_NAME].delete_one({"user_id": g.user_id})
     return jsonify({"deleted": result.deleted_count}), 200
+
+
+@bp.get("/me/risk")
+@login_required
+def my_risk():
+    """Return this participant's risk for today and the next days (item #6).
+
+    The score combines the participant's declared allergens with the collected
+    conditions and the providers' forecast (see `app.services.risk`). Nothing
+    is stored: it is recomputed from the latest snapshots on every request,
+    so it cannot go stale while the collector runs.
+
+    Query params:
+        city (str): Optional; one of the platform's cities. Defaults to the
+            city saved in the profile.
+
+    Returns:
+        200 with ``{"status", "city", "allergens", "method", "days", "alert"}``.
+        `status` is "ok", or names what is missing: "no_profile", "no_city",
+        or "no_data" (nothing collected for that city in the window). `days`
+        holds today and the next `FORECAST_DAYS` days; `alert` is the first
+        future day that reaches the alert threshold, or None. 400 on an
+        unknown city.
+    """
+    profile = mongo.db[COLLECTION_NAME].find_one({"user_id": g.user_id})
+    try:
+        city = validate_city(request.args.get("city")) or (profile or {}).get("city")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    allergens = (profile or {}).get("allergens", {})
+    body = {"status": "ok", "city": city, "allergens": allergens,
+            "method": "profile", "days": [], "alert": None}
+    if profile is None:
+        body["status"] = "no_profile"
+    elif not city:
+        body["status"] = "no_city"
+    else:
+        today = local_date(datetime.now(timezone.utc))
+        # Seven days of history before today, so the daily features are
+        # complete for every day the forecast covers.
+        start, _ = local_day_bounds(today - timedelta(days=BACKGROUND_DAYS))
+        _, end = local_day_bounds(today + timedelta(days=FORECAST_DAYS))
+        snapshots = mongo.db.env_snapshots.find(
+            {"city": city, "timestamp": {"$gte": start, "$lt": end}},
+            RISK_SNAPSHOT_FIELDS,
+        )
+        days = forecast(allergens, city_daily_features(snapshots), today)
+        body["days"] = days
+        body["alert"] = first_alert(days)
+        if all(day["coverage"] == "none" for day in days):
+            body["status"] = "no_data"
+
+    response = jsonify(body)
+    # Personal data: the app-wide rule only covers paths that end in /me.
+    response.headers["Cache-Control"] = "no-store"
+    return response, 200

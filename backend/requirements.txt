@@ -6,6 +6,9 @@ werkzeug==3.1.8
 flask-pymongo==2.3.0
 pymongo==4.10.1
 python-dotenv==1.0.1
+# IANA time zones for zoneinfo: the risk score's days are Europe/Athens days,
+# and slim Docker images and Windows ship no system time-zone database.
+tzdata==2026.4
 gunicorn==23.0.0
 scikit-learn>=1.4.0
 numpy>=1.26.0

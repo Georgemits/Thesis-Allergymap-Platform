@@ -27,7 +27,7 @@ backend/
     │   ├── health.py         ← GET /health
     │   ├── auth.py           ← /api/auth/register, verify-email, login, logout, me, forgot-password, reset-password, change-password
     │   ├── users.py          ← DELETE /api/users/me (erase the account)
-    │   ├── profiles.py       ← GET/PUT/DELETE /api/profiles/me, GET /api/profiles/allergens
+    │   ├── profiles.py       ← GET/PUT/DELETE /api/profiles/me, GET /api/profiles/me/risk, GET /api/profiles/allergens
     │   ├── correlations.py   ← GET /api/correlations[/lags|/combinations|/me]
     │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/heatmap
     │   ├── env_data.py       ← GET /api/env/latest, /city/<city>, /capabilities, /map
@@ -36,6 +36,8 @@ backend/
     ├── services/             ← no Flask, no MongoDB, directly testable
     │   ├── statistics.py      ← Pearson, Spearman, p-values (no SciPy at runtime)
     │   ├── correlation.py     ← report↔snapshot pairing, lags, combination tables
+    │   ├── timeseries.py      ← hourly snapshots → local days; lag / 3-day / weekly-change features
+    │   ├── risk.py            ← risk score: published pollen / air-quality scales × declared severity
     │   ├── map_snapshot.py    ← what the landing map shows for a given hour
     │   ├── otp.py             ← 6-digit email codes: generation, keyed hashing, expiry rules
     │   ├── sessions.py        ← session tokens and their stored form
@@ -273,10 +275,11 @@ engine can iterate the map directly.
 
 | Endpoint                     | Purpose |
 |-------------------------------|---------|
-| `GET /api/profiles/allergens` | The catalogue + severity scale. Public — it describes what the platform measures, not a participant. |
+| `GET /api/profiles/allergens` | The catalogue + severity scale + the cities a profile can name. Public — it describes what the platform measures, not a participant. |
 | `GET /api/profiles/me`        | This participant's profile, or `{"profile": null}` before one is saved (signed in). |
-| `PUT /api/profiles/me`        | Create or replace it. The allergen map is replaced wholesale, because that is the only way un-ticking an allergen can work. |
+| `PUT /api/profiles/me`        | Create or replace it: `{allergens, city}`. Both are replaced wholesale, because that is the only way un-ticking an allergen (or clearing the city) can work. |
 | `DELETE /api/profiles/me`     | Delete the profile, keeping the account and its reports. |
+| `GET /api/profiles/me/risk`   | Risk for today and the next 3 days in the profile's city (`?city=` overrides), and the first future day that needs an alert. See *Risk score* below. |
 
 Profiles live in their own collection (`allergy_profiles`, unique index on
 `user_id`) rather than embedded in the user document, so one can be replaced
@@ -334,6 +337,42 @@ decide the result in advance.
 | `GET /api/correlations/lags` | The same analysis at each candidate lag. `?variable=` to focus on one |
 | `GET /api/correlations/combinations` | Allergen band × modifier band mean severity. `?variable=&modifier=` |
 | `GET /api/correlations/me` | Restricted to this participant's declared allergens, returning both their **personal** result and the **population** one — the personal view is empty until they have reported enough, and the population view is what a risk score falls back on |
+
+
+## Risk score
+
+Item #6: how bad a day is likely to be *for one participant*. It needs only the
+declared allergy profile and the environmental series, so it works from a
+participant's first visit, and it is the baseline the personal model corrects
+once they have reported enough.
+
+**Time-series processing** (`app/services/timeseries.py`, supervisor TODO #4).
+Hourly snapshots become one value per *local* day (Europe/Athens) and
+variable -- the day's mean, kept only if at least 18 of its hours were
+measured, because pollen peaks by day and a mean over the edge of a forecast
+would describe part of a day as all of it. From the daily series come the
+features the scores are built on: the previous day's value (`lag1`), the mean
+of the last three days (`mean3`) and the change from the week before
+(`change7`). Missing days are never interpolated.
+
+**Levels on published scales** (`app/services/risk.py`). A day's value is
+placed on a scale this thesis did not invent: the AAAAI National Allergy
+Bureau bands for pollen (separate for trees, grasses and weeds, in grains/m³)
+and the European Air Quality Index bands for PM10 / PM2.5 as the Open-Meteo
+air-quality API documents them (Saharan dust is read on the PM10 bands). The
+five bands become levels 0, 0.25, 0.5, 0.75 and 1.
+
+**Score** = 100 × max over declared allergens (severity / 3 × level), banded
+low (<25), moderate, high (≥50) and very high (≥75). The maximum names the
+allergen behind the score; how allergens combine *for one person* is left to
+the personal model, which learns it from their reports. A future day scoring
+50 or more is an alert; today is left out, because the point is warning early
+enough to prepare.
+
+Nothing is stored: `GET /api/profiles/me/risk` recomputes the answer from the
+latest snapshots on every request, and says what is missing instead of
+guessing (`no_profile`, `no_city`, `no_data`; `coverage` per day when only some
+declared allergens were measured).
 
 
 ## Landing map

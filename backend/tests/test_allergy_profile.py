@@ -15,6 +15,7 @@ from app.models.allergy_profile import (  # noqa: E402
     catalogue,
     measurement_paths,
     validate_allergens,
+    validate_city,
 )
 
 USER_ID = "66e9c1d2a4b5c6d7e8f90123"
@@ -104,6 +105,28 @@ class TestBuildProfileUpsert(unittest.TestCase):
         update = build_profile_upsert(USER_ID, allergens, now=T0)
         allergens["grass_pollen"] = 3
         self.assertEqual(update["$set"]["allergens"], {"olive_pollen": 1})
+
+    def test_city_is_set_or_removed(self):
+        with_city = build_profile_upsert(USER_ID, {}, now=T0, city="Patras")
+        self.assertEqual(with_city["$set"]["city"], "Patras")
+        self.assertNotIn("$unset", with_city)
+        # Saving without a city clears one saved earlier, like un-ticking.
+        without = build_profile_upsert(USER_ID, {}, now=T0)
+        self.assertEqual(without["$unset"], {"city": ""})
+        self.assertNotIn("city", without["$set"])
+
+
+class TestValidateCity(unittest.TestCase):
+    def test_known_city_or_nothing(self):
+        self.assertEqual(validate_city("Patras"), "Patras")
+        self.assertIsNone(validate_city(None))
+        self.assertIsNone(validate_city(""))
+
+    def test_unknown_city_is_rejected(self):
+        for raw in ("Atlantis", "patras", 3, ["Patras"]):
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError):
+                    validate_city(raw)
 
 
 if __name__ == "__main__":

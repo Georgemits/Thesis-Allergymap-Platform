@@ -43,12 +43,16 @@ Resulting fields added to each env_snapshots document:
     "pollen_source"                : "google" | "open_meteo"
     "pollen_source_fallback_reason": present only when pollen_source ==
                                       "open_meteo" *because* Google was tried
-                                      and failed/was out of range.
+                                      and failed/was out of range. Never holds
+                                      a secret: errors are reduced to Google's
+                                      status and reason, then passed through
+                                      redaction.redact_secrets().
 """
 
 from __future__ import annotations
 
-from google_pollen_fetcher import fetch_forecast, load_api_key, parse_daily_info
+from google_pollen_fetcher import MAX_ERROR_CHARS, fetch_forecast, load_api_key, parse_daily_info
+from redaction import redact_secrets
 
 # Must stay in sync with POLLEN_COLS in mongo_importer.py / AQI_VARS in
 # open_meteo_fetcher.py (not imported directly, to avoid a circular import
@@ -109,6 +113,23 @@ def build_pollen_fields(
     return fields
 
 
+def google_error_reason(exc: Exception, api_key: str | None = None) -> str:
+    """Turn a failed Google call into a fallback reason that is safe to store.
+
+    Args:
+        exc: The exception raised while calling or parsing the Pollen API.
+            A GooglePollenError already carries only Google's status, reason
+            and message; anything else is redacted as a precaution.
+        api_key: The key in use, removed from the text if it appears.
+
+    Returns:
+        `"Google Pollen API error: ..."`, at most MAX_ERROR_CHARS long after
+        the prefix, without the URL's `key=` value or any Google API key.
+    """
+    text = redact_secrets(str(exc), (api_key,) if api_key else ()) or type(exc).__name__
+    return f"Google Pollen API error: {text[:MAX_ERROR_CHARS]}"
+
+
 # ---------------------------------------------------------------------------
 # Batch enrichment (used by mongo_importer.py)
 # ---------------------------------------------------------------------------
@@ -166,8 +187,8 @@ def enrich_docs_with_pollen_source(
         try:
             raw = fetch_forecast(lat, lon, api_key)
             daily_by_date = {d["date"]: d for d in parse_daily_info(raw)}
-        except Exception as exc:
-            reason = f"Google Pollen API error: {exc}"
+        except Exception as exc:  # noqa: BLE001 - any failure means "fall back for this city"
+            reason = google_error_reason(exc, api_key)
             for doc in city_docs:
                 doc.update(build_pollen_fields(doc.get("pollen"), None, fallback_reason=reason))
             continue

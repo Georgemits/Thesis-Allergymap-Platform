@@ -12,8 +12,10 @@ platform and imports it into MongoDB (`env_snapshots` collection).
 | `pollen_source.py`           | Source-agnostic abstraction: normalizes both providers into the `env_snapshots` pollen schema, with Google as primary and automatic Open-Meteo fallback. |
 | `mongo_importer.py`          | Imports combined Open-Meteo CSVs into MongoDB, attaching pollen fields via `pollen_source.py` (`--pollen-source google\|open_meteo`, default `google`). |
 | `scheduler.py`               | **Scheduled collector.** Runs the fetch -> normalise -> upsert pipeline on a daily schedule (`collector_config.json`). Also does one-off backfills (`--backfill N`) and single cron-style runs (`--once`). |
+| `redaction.py`               | Removes secrets (Google API keys, `key=` query values, MongoDB passwords) from any text before it is logged or stored. |
+| `redact_fallback_reasons.py` | One-off maintenance script: removes the Google API key from `pollen_source_fallback_reason` values stored before October 2026. Idempotent, has `--dry-run`. |
 | `collector_config.json`      | Schedule, city scope, retention, and per-pass pollen source for `scheduler.py`. Contains no secrets and is committed so the stack is clone-and-run. |
-| `tests/`                     | Unit tests for both fetchers and the normalizer (HTTP calls mocked, no network/API key needed). |
+| `tests/`                     | Unit tests for the fetchers, the normalizer, the redaction and the clean-up script (HTTP calls and MongoDB mocked, no network/API key needed). |
 | `output/`                    | Generated CSV/JSON files (gitignored, regeneratable). |
 
 ## Hybrid pollen source (Google primary, Open-Meteo fallback)
@@ -75,6 +77,56 @@ cover dust.
 
 `MONGO_URI` follows the same fallback chain (`mongo_importer.get_mongo_uri()`).
 Never hard-code either value; both are gitignored.
+
+The key is sent to Google in the `X-Goog-Api-Key` request header, never as
+`?key=` in the URL, so it cannot appear in an error message, a log line or a
+stored `pollen_source_fallback_reason`. Every error text that is printed or
+stored also passes through `redaction.redact_secrets()`, and a MongoDB URI is
+printed only with its password masked (`redaction.mask_mongo_uri()`).
+
+## When Google answers with an error
+
+A failed call is stored as, for example,
+`Google Pollen API error: HTTP 403 PERMISSION_DENIED SERVICE_DISABLED: ...`.
+The third word is Google's reason, and it names the setting to fix in the
+Google Cloud Console (project that owns the key):
+
+| Reason | What to do |
+|---|---|
+| `SERVICE_DISABLED` | APIs & Services -> Library -> **Pollen API** -> Enable. |
+| `BILLING_DISABLED` | Link a billing account to the project (Maps Platform APIs require one). |
+| `API_KEY_SERVICE_BLOCKED` | Credentials -> the key -> API restrictions: add **Pollen API**. |
+| `API_KEY_HTTP_REFERRER_BLOCKED` | The key is limited to websites; the collector is a server. Use *None* or *IP addresses* under Application restrictions. |
+| `API_KEY_INVALID` (HTTP 400) | The key in `docker/.env` is wrong or was deleted. |
+
+Quick check of the key, one city, nothing written to MongoDB:
+
+```bash
+cd docker
+docker compose build collector
+docker compose run --rm collector python google_pollen_fetcher.py --city Patras --days 1
+```
+
+## Removing a leaked key from stored data
+
+Before October 2026 a failed Google call stored the full request URL, key
+included, in `pollen_source_fallback_reason`. Rebuild the image, then run the
+clean-up once per database (it only rewrites that field and is safe to re-run):
+
+```bash
+cd docker
+docker compose build collector
+docker compose run --rm collector python redact_fallback_reasons.py --dry-run
+docker compose run --rm collector python redact_fallback_reasons.py
+
+# The same for MongoDB Atlas, if the collector has also written there
+docker compose run --rm -e MONGO_URI="<atlas connection string>" collector python redact_fallback_reasons.py
+```
+
+Exports made before the clean-up (e.g. `env_snapshots.json`) still contain the
+key and must be re-exported or deleted. Treat the old key as compromised:
+create a new one, restrict it to the Pollen API, put it in `docker/.env`, and
+delete the old key in the Cloud Console.
 
 ## Usage
 

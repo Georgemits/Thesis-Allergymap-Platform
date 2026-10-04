@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import google_pollen_fetcher as ps_fetcher  # noqa: E402
 import pollen_source as ps  # noqa: E402
 
 
@@ -130,6 +131,40 @@ class TestEnrichDocsWithPollenSource(unittest.TestCase):
             result = ps.enrich_docs_with_pollen_source(docs, source="google")
         self.assertTrue(all(d["pollen_source"] == "open_meteo" for d in result))
         self.assertTrue(all("Google Pollen API error" in d["pollen_source_fallback_reason"] for d in result))
+
+    def test_fallback_reason_never_contains_the_key(self):
+        key = "AIzaSyFAKE" + "0" * 29
+        leaky = RuntimeError(f"403 Client Error: Forbidden for url: "
+                             f"https://pollen.googleapis.com/v1/forecast:lookup?key={key}&days=5")
+        docs = [self._doc("Athens", 3)]
+        with patch("pollen_source.load_api_key", return_value=key), \
+             patch("pollen_source.fetch_forecast", side_effect=leaky):
+            result = ps.enrich_docs_with_pollen_source(docs, source="google")
+        reason = result[0]["pollen_source_fallback_reason"]
+        self.assertNotIn(key, reason)
+        self.assertIn("key=[REDACTED]", reason)
+
+    def test_fallback_reason_keeps_googles_reason(self):
+        error = ps_fetcher.GooglePollenError(403, "PERMISSION_DENIED", "API_KEY_SERVICE_BLOCKED",
+                                             "Requests to this API are blocked.")
+        docs = [self._doc("Athens", 3)]
+        with patch("pollen_source.load_api_key", return_value="fake-key"), \
+             patch("pollen_source.fetch_forecast", side_effect=error):
+            result = ps.enrich_docs_with_pollen_source(docs, source="google")
+        self.assertEqual(
+            result[0]["pollen_source_fallback_reason"],
+            "Google Pollen API error: HTTP 403 PERMISSION_DENIED API_KEY_SERVICE_BLOCKED: "
+            "Requests to this API are blocked.",
+        )
+
+    def test_fallback_reason_is_bounded(self):
+        docs = [self._doc("Athens", 3)]
+        with patch("pollen_source.load_api_key", return_value="fake-key"), \
+             patch("pollen_source.fetch_forecast", side_effect=RuntimeError("x" * 5000)):
+            result = ps.enrich_docs_with_pollen_source(docs, source="google")
+        prefix = "Google Pollen API error: "
+        self.assertLessEqual(len(result[0]["pollen_source_fallback_reason"]),
+                             len(prefix) + ps_fetcher.MAX_ERROR_CHARS)
 
     def test_unknown_source_raises(self):
         with self.assertRaises(ValueError):

@@ -49,6 +49,7 @@ from pymongo import MongoClient, UpdateOne
 from pymongo.errors import BulkWriteError
 
 from pollen_source import VALID_SOURCES, enrich_docs_with_pollen_source
+from redaction import mask_mongo_uri
 
 # ---------------------------------------------------------------------------
 # Column classification
@@ -292,7 +293,7 @@ def import_dataframe(
         # Verify connection early with a clear error message
         client.admin.command("ping")
     except Exception as exc:
-        print(f"  [mongo] Cannot connect to MongoDB ({mongo_uri}): {exc}", file=sys.stderr)
+        print(f"  [mongo] Cannot connect to MongoDB ({mask_mongo_uri(mongo_uri)}): {exc}", file=sys.stderr)
         client.close()
         raise
 

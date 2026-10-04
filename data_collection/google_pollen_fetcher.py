@@ -12,7 +12,11 @@ data — those keep coming from Open-Meteo (open_meteo_fetcher.py) regardless of
 pollen source is active.
 
 Requires GOOGLE_POLLEN_API_KEY (env var / backend/.env / data_collection/.env).
-Never hard-code the key; see load_api_key() below.
+Never hard-code the key; see load_api_key() below. The key is sent in the
+`X-Goog-Api-Key` request header, never in the URL, so it cannot leak through
+an error message, a log line or a stored fallback reason. A failed call raises
+GooglePollenError, whose text carries Google's own error reason (for example
+SERVICE_DISABLED or API_KEY_SERVICE_BLOCKED) and no secret.
 
 Supports:
   - Forecast mode only : Google's API caps `days` at 5 (today .. today+4). There is no
@@ -56,12 +60,17 @@ except ImportError:  # pragma: no cover - python-dotenv is a pinned dependency
     load_dotenv = None
 
 from open_meteo_fetcher import GREEK_LOCATIONS
+from redaction import redact_secrets
 
 # ---------------------------------------------------------------------------
 # API
 # ---------------------------------------------------------------------------
 POLLEN_API_URL = "https://pollen.googleapis.com/v1/forecast:lookup"
 MAX_FORECAST_DAYS = 5  # hard limit enforced by the Google Pollen API
+#: Google APIs accept the key in this header; unlike `?key=` it never appears in a URL.
+API_KEY_HEADER = "X-Goog-Api-Key"
+#: Upper bound for an error text kept in logs or in MongoDB.
+MAX_ERROR_CHARS = 300
 
 OUTPUT_DIR = Path(__file__).parent / "output"
 
@@ -103,6 +112,67 @@ def load_api_key() -> str:
 # Fetch
 # ---------------------------------------------------------------------------
 
+class GooglePollenError(RuntimeError):
+    """A failed Pollen API call, described without the URL or the key.
+
+    Attributes:
+        status_code: HTTP status of the response, or None when no response
+            arrived (DNS failure, timeout, connection refused).
+        status: Google's canonical status, e.g. "PERMISSION_DENIED".
+        reason: Google's machine-readable reason from `error.details`,
+            e.g. "SERVICE_DISABLED", "BILLING_DISABLED",
+            "API_KEY_SERVICE_BLOCKED" or "API_KEY_HTTP_REFERRER_BLOCKED".
+        detail: Google's human-readable message, with secrets removed.
+    """
+
+    def __init__(self, status_code=None, status=None, reason=None, detail=None):
+        self.status_code = status_code
+        self.status = status
+        self.reason = reason
+        self.detail = detail
+        super().__init__(self.describe())
+
+    def describe(self) -> str:
+        """Return a one-line summary that is safe to log and to store."""
+        parts = []
+        if self.status_code is not None:
+            parts.append(f"HTTP {self.status_code}")
+        parts.extend(p for p in (self.status, self.reason) if p)
+        head = " ".join(parts) or "request failed"
+        text = f"{head}: {self.detail}" if self.detail else head
+        return text[:MAX_ERROR_CHARS]
+
+
+def _error_from_response(resp, api_key: str) -> GooglePollenError:
+    """Build a GooglePollenError from a non-2xx Pollen API response.
+
+    Google answers errors with `{"error": {"code", "message", "status",
+    "details": [{"reason": ...}]}}`; only those fields are kept, never the
+    request URL.
+
+    Args:
+        resp: The `requests.Response` that was not successful.
+        api_key: The key in use, removed from the message if Google echoes it.
+
+    Returns:
+        The exception to raise.
+    """
+    status = reason = detail = None
+    try:
+        error = (resp.json() or {}).get("error") or {}
+    except ValueError:  # not JSON, e.g. an HTML page from a proxy
+        error = {}
+    if isinstance(error, dict):
+        status = error.get("status")
+        detail = error.get("message")
+        for item in error.get("details") or []:
+            if isinstance(item, dict) and item.get("reason"):
+                reason = item["reason"]
+                break
+    detail = redact_secrets(detail, (api_key,)) if detail else None
+    return GooglePollenError(resp.status_code, status, reason, detail)
+
+
 def fetch_forecast(
     lat: float,
     lon: float,
@@ -110,28 +180,47 @@ def fetch_forecast(
     days: int = MAX_FORECAST_DAYS,
     language_code: str = "en",
 ) -> dict:
-    """
-    Call the Pollen API `forecast:lookup` endpoint for one location.
+    """Call the Pollen API `forecast:lookup` endpoint for one location.
 
-    Raises requests.HTTPError on a non-2xx response (e.g. invalid key, quota
-    exceeded) and ValueError if `api_key` is empty.
+    Args:
+        lat: Latitude of the location.
+        lon: Longitude of the location.
+        api_key: The Google Maps Platform API key. Sent in the
+            `X-Goog-Api-Key` header, never in the URL.
+        days: Forecast days, clamped to 1..MAX_FORECAST_DAYS.
+        language_code: Language of the category labels.
+
+    Returns:
+        The decoded JSON response.
+
+    Raises:
+        ValueError: If `api_key` is empty.
+        GooglePollenError: If the request fails or Google answers with a
+            non-2xx status (invalid key, API disabled, billing, quota).
     """
     if not api_key:
         raise ValueError("GOOGLE_POLLEN_API_KEY is not set")
 
     days = max(1, min(days, MAX_FORECAST_DAYS))
-    resp = requests.get(
-        POLLEN_API_URL,
-        params={
-            "key": api_key,
-            "location.longitude": lon,
-            "location.latitude": lat,
-            "days": days,
-            "languageCode": language_code,
-        },
-        timeout=30,
-    )
-    resp.raise_for_status()
+    try:
+        resp = requests.get(
+            POLLEN_API_URL,
+            params={
+                "location.longitude": lon,
+                "location.latitude": lat,
+                "days": days,
+                "languageCode": language_code,
+            },
+            headers={API_KEY_HEADER: api_key},
+            timeout=30,
+        )
+    except requests.RequestException as exc:
+        # `from None`: the original exception text includes the URL, keep it out of tracebacks.
+        raise GooglePollenError(
+            detail=f"{type(exc).__name__}: " + redact_secrets(str(exc), (api_key,))
+        ) from None
+    if not resp.ok:
+        raise _error_from_response(resp, api_key)
     return resp.json()
 
 
@@ -269,7 +358,7 @@ def run_all_greek_cities(
             )
             frames.append(df)
         except Exception as exc:
-            print(f"  [ERROR] {city}: {exc}", file=sys.stderr)
+            print(f"  [ERROR] {city}: {redact_secrets(str(exc), (api_key,))}", file=sys.stderr)
 
     if not frames:
         return pd.DataFrame()

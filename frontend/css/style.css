@@ -346,6 +346,36 @@ legend {
   .forecast-days { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* ─── Symptoms and environment (js/correlations.js) ──────────────────────── */
+/* The table reuses .readings-table. The coefficient bar is decorative: it
+   repeats the number beside it, right of the centre line for a positive value
+   and left for a negative one, in one colour, so nothing depends on telling
+   hues apart. The strength word is a neutral chip: status colours stay
+   reserved for risk levels. Contrast: --text-primary on --bg-elevated 6.5:1. */
+.correlation-intro { font-size: var(--font-sm); margin-bottom: var(--space-2); }
+.correlation-controls { margin-bottom: var(--space-2); }
+/* On a phone a label wraps above its select instead of pushing the page sideways. */
+.correlation-controls label { flex-wrap: wrap; }
+.correlation-controls select { max-width: 100%; }
+.corr-summary { font-size: var(--font-sm); color: var(--text-secondary); }
+.corr-table td.corr-value { min-width: 8.5rem; }
+.corr-bar {
+  position: relative; display: inline-block; width: 4rem; height: .5rem; margin-right: .5rem;
+  vertical-align: middle; background: var(--bg-elevated); border-radius: var(--radius-pill);
+}
+.corr-bar::before {
+  content: ""; position: absolute; left: 50%; top: -.15rem; bottom: -.15rem; width: 1px;
+  background: var(--border-firm);
+}
+.corr-bar span {
+  position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: var(--radius-pill);
+}
+.strength {
+  display: inline-block; padding: 0 .45rem; border-radius: var(--radius-pill);
+  background: var(--bg-elevated); color: var(--text-primary); font-size: var(--font-xs); font-weight: 600;
+}
+.corr-thin { color: var(--text-secondary); font-size: var(--font-xs); margin-top: var(--space-1); }
+
 /* ─── Banners under the navbar (js/navbar.js) ────────────────────────────── */
 .site-banner {
   display: flex; flex-wrap: wrap; align-items: center; gap: .4rem var(--space-2);

@@ -33,10 +33,12 @@ from ..services.correlation import (
     combination_table,
     correlate_all,
     pair_observations,
+    report_city,
     scan_lags,
     variables_for_profile,
 )
 from ..utils.auth import login_required
+from ..utils.geo import GREEK_CITIES
 from ..utils.validation import parse_positive_int
 
 bp = Blueprint("correlations", __name__)
@@ -81,6 +83,14 @@ def _parse_variable(args, name: str, default=None):
     return value
 
 
+def _parse_city(args):
+    """Validate the ?city= parameter: one of the collected cities, or none."""
+    city = (args.get("city") or "").strip() or None
+    if city is not None and city not in GREEK_CITIES:
+        raise ValueError(f"city must be one of: {', '.join(GREEK_CITIES)}.")
+    return city
+
+
 def _parse_lag(args) -> float:
     """Validate the ?lag_hours= parameter."""
     raw = args.get("lag_hours")
@@ -105,7 +115,9 @@ def _load(days: int, lag_hours: float, city: str = None, user_id: str = None):
     Args:
         days: Length of the analysis window.
         lag_hours: Exposure lag the analysis will apply.
-        city: Restrict reports to one city, or None for all.
+        city: Restrict reports to the ones made in this city, or None for
+            all. A report's city is judged from its coordinates, the same way
+            the engine matches it to snapshots (`report_city`).
         user_id: Restrict reports to one participant, or None for all.
 
     Returns:
@@ -116,8 +128,6 @@ def _load(days: int, lag_hours: float, city: str = None, user_id: str = None):
     snapshot_since = since - timedelta(hours=lag_hours + DEFAULT_MATCH_WINDOW_HOURS)
 
     report_query = {"timestamp": {"$gte": since}}
-    if city:
-        report_query["city"] = city
     if user_id:
         report_query["user_id"] = user_id
     else:
@@ -126,6 +136,11 @@ def _load(days: int, lag_hours: float, city: str = None, user_id: str = None):
         report_query.update(PUBLIC_REPORT_FILTER)
 
     reports = list(mongo.db.reports.find(report_query, REPORT_PROJECTION))
+    if city:
+        # Filter on the coordinates, not on the free-text `city` field: that
+        # field is optional and often empty, so filtering on it in the query
+        # dropped reports the engine would have matched to this city.
+        reports = [report for report in reports if report_city(report) == city]
     snapshots = list(
         mongo.db.env_snapshots.find(
             {"timestamp": {"$gte": snapshot_since}}, SNAPSHOT_PROJECTION
@@ -144,7 +159,8 @@ def correlations():
     Query params:
         symptom (str): One of `SYMPTOM_KEYS`; default `overall_severity`.
         days (int): Analysis window, default 90.
-        city (str): Restrict to reports from one city.
+        city (str): Only reports made in this city (one of `GREEK_CITIES`),
+            judged from their coordinates.
         lag_hours (float): Match against conditions this many hours earlier.
 
     Returns:
@@ -156,10 +172,10 @@ def correlations():
         symptom = _parse_symptom(request.args)
         lag_hours = _parse_lag(request.args)
         days = parse_positive_int(request.args, "days", DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS)
+        city = _parse_city(request.args)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    city = request.args.get("city") or None
     reports, snapshots = _load(days, lag_hours, city=city)
     pairs = pair_observations(reports, snapshots, lag_hours=lag_hours)
 
@@ -195,10 +211,10 @@ def lag_scan():
         variable = None
         if request.args.get("variable"):
             variable = _parse_variable(request.args, "variable")
+        city = _parse_city(request.args)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    city = request.args.get("city") or None
     reports, snapshots = _load(days, max(LAG_CANDIDATES), city=city)
 
     return jsonify({
@@ -229,10 +245,10 @@ def combinations():
         symptom = _parse_symptom(request.args)
         lag_hours = _parse_lag(request.args)
         days = parse_positive_int(request.args, "days", DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS)
+        city = _parse_city(request.args)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    city = request.args.get("city") or None
     reports, snapshots = _load(days, lag_hours, city=city)
     pairs = pair_observations(reports, snapshots, lag_hours=lag_hours)
 

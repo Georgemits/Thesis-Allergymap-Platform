@@ -12,7 +12,7 @@ session cookie, which the browser only sends to the address that set it.
 |-------------------|------------------------------------------------------|
 | `index.html`       | The allergen map: colour by allergen, click for values, city ranking, now / +24 h / +48 h |
 | `report.html`       | Symptom report form (VAS 0-10 sliders, geolocation). Needs sign-in |
-| `dashboard.html`     | "Your forecast" (personal risk for today + 3 days), then the environmental charts (Chart.js) with a relative "Days" window or a custom date-range picker |
+| `dashboard.html`     | "Your forecast" (personal risk for today + 3 days), "Symptoms and environment" (the correlation results), then the environmental charts (Chart.js) with a relative "Days" window or a custom date-range picker |
 | `profile.html`       | Allergy profile, account (password change, sign out) and data deletion. Needs sign-in |
 | `login.html`         | Sign in, create an account (emailed code), reset a forgotten password |
 
@@ -28,6 +28,7 @@ session cookie, which the browser only sends to the address that set it.
 | `profile.js`        | Allergy profile form (built from the API's allergen catalogue), password change, erasure |
 | `report.js`         | Form sliders, geolocation, submission, sign-in gate          |
 | `forecast.js`       | The "Your forecast" card: risk per day, what drives it, and whether it comes from the declared profile or from what the participant's reports taught the model. Draws no chart, so it works even if Chart.js fails to load |
+| `correlations.js`   | The "Symptoms and environment" card: how closely each environmental factor moves with one symptom, for all participants, one city or the signed-in participant's own reports, at a chosen exposure lag. Draws no chart either |
 | `dashboard.js`      | Chart.js charts and date-range picker wiring |
 
 Load order on every page: `navbar.js`, `api.js`, `session.js`, then the page
@@ -89,6 +90,22 @@ appears on every page when a coming day scores 50 or more, and can be
 dismissed for the rest of the browser session. The profile page has a city
 list (from `GET /api/profiles/allergens`), because the forecast is for the
 participant's city.
+
+**Symptoms and environment** (`correlations.js`). The dashboard shows the
+correlation engine's results (`GET /api/correlations`, and
+`GET /api/correlations/me` for "Only my reports", offered when signed in and
+chosen by default then). The visitor picks the symptom, the reports (all
+participants, the ones made in one city, or their own), the exposure lag (0, 3,
+6, 12 or 24 hours) and the period. The table lists only the factors the engine
+computed a coefficient for, strongest first: Spearman ρ with a small bar that
+repeats the number (right of the centre line when positive, left when
+negative), Pearson r, p, the strength in words and the number of matched
+reports. Factors with fewer than 20 matched reports, or that did not vary in
+the period, are named under the table instead of being shown as empty rows.
+When fewer than 20 reports could be matched at all, the card says how many
+there are and how many are needed, and shows no table. The fine print says how
+many correlations were computed at once, since about 1 in 20 can reach
+p < 0.05 by chance, and that a correlation does not show a cause.
 
 **The demo account** (`backend/scripts/seed_demo_account.py`) is labelled on
 every page it signs in to: `navbar.js` shows a banner saying its symptom

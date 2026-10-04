@@ -36,6 +36,65 @@
       <p class="forecast-note">Loading your forecast…</p>
     </section>
 
+    <!-- Correlation engine results (js/correlations.js): how closely each
+         environmental factor moves with one reported symptom. -->
+    <section id="correlations" class="card correlation-card">
+      <h2>Symptoms and environment</h2>
+      <p class="correlation-intro">How closely each environmental factor moves with the symptoms
+        participants report. Every report is matched with the conditions in its city, at the time
+        it was made or a few hours earlier.</p>
+      <div class="controls correlation-controls">
+        <label>Symptom:
+          <select id="corrSymptom">
+            <option value="overall_severity" selected>Overall severity</option>
+            <option value="sneezing">Sneezing</option>
+            <option value="runny_nose">Runny nose</option>
+            <option value="itchy_eyes">Itchy eyes</option>
+            <option value="cough">Cough</option>
+            <option value="skin_rash">Skin rash</option>
+            <option value="wheezing">Wheezing</option>
+          </select>
+        </label>
+        <label>Reports:
+          <select id="corrScope">
+            <option value="all" selected>All participants</option>
+            <optgroup label="Made in one city">
+              <option value="Athens">Athens</option>
+              <option value="Thessaloniki">Thessaloniki</option>
+              <option value="Patras">Patras</option>
+              <option value="Heraklion">Heraklion</option>
+              <option value="Ioannina">Ioannina</option>
+              <option value="Larissa">Larissa</option>
+              <option value="Volos">Volos</option>
+              <option value="Rhodes">Rhodes</option>
+              <option value="Chania">Chania</option>
+              <option value="Alexandroupoli">Alexandroupoli</option>
+            </optgroup>
+          </select>
+        </label>
+        <label>Conditions:
+          <select id="corrLag">
+            <option value="0" selected>at report time</option>
+            <option value="3">3 hours earlier</option>
+            <option value="6">6 hours earlier</option>
+            <option value="12">12 hours earlier</option>
+            <option value="24">24 hours earlier</option>
+          </select>
+        </label>
+        <label>Period:
+          <select id="corrDays">
+            <option value="30">last 30 days</option>
+            <option value="90" selected>last 90 days</option>
+            <option value="180">last 180 days</option>
+            <option value="365">last 365 days</option>
+          </select>
+        </label>
+      </div>
+      <div id="corrResults" aria-live="polite">
+        <p class="forecast-note">Loading…</p>
+      </div>
+    </section>
+
     <h2 class="section-title">Environment</h2>
 
     <div class="controls card">
@@ -97,6 +156,7 @@
   <script src="js/api.js"></script>
   <script src="js/session.js"></script>
   <script src="js/forecast.js"></script>
+  <script src="js/correlations.js"></script>
   <script src="js/dashboard.js"></script>
 </body>
 </html>

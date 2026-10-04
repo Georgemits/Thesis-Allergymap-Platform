@@ -98,7 +98,7 @@ thesis-allergymap/
 ├── frontend/                  ← The website (plain HTML + JavaScript)
 │   ├── index.html             ← Main page: interactive allergen map (click for values)
 │   ├── report.html            ← Form where signed-in users submit their symptoms (VAS tool)
-│   ├── dashboard.html         ← Charts for environmental + symptom data, date-range picker
+│   ├── dashboard.html         ← Personal forecast, symptom-environment correlations, charts, date-range picker
 │   ├── login.html             ← Sign in, create an account, reset a password
 │   ├── profile.html           ← Allergy profile and account settings
 │   ├── css/style.css          ← Light clinical theme (WCAG AA contrast-checked, see frontend/README.md)
@@ -113,6 +113,7 @@ thesis-allergymap/
 │       ├── navbar.js           ← Shared mobile nav toggle + account menu + alert / demo banners
 │       ├── report.js          ← Handles form submission + GPS location
 │       ├── forecast.js        ← "Your forecast": personal risk for the next 3 days
+│       ├── correlations.js    ← "Symptoms and environment": the correlation results
 │       └── dashboard.js       ← Draws the charts
 │
 ├── docker/                    ← Run everything with one command
@@ -423,7 +424,7 @@ Once the backend is running, you can test these in your browser or with a tool l
 | GET    | `/api/env/latest`                | Latest environmental data for each city       |
 | GET    | `/api/env/city/Athens`           | Time series for Athens (`?days=7`, or `?start_date=&end_date=YYYY-MM-DD`) |
 | GET    | `/api/env/capabilities`          | Provider date-range limits (for UI date pickers) |
-| GET    | `/api/correlations`              | Symptoms vs environment: every variable against one symptom |
+| GET    | `/api/correlations`              | Symptoms vs environment: every variable against one symptom (`?city=` keeps the reports made in that city, judged from their coordinates) |
 | GET    | `/api/correlations/lags`         | The same analysis at 0/3/6/12/24-hour exposure lags |
 | GET    | `/api/correlations/combinations` | Mean severity per allergen band × temperature or humidity band |
 | GET    | `/api/correlations/me`           | Restricted to the allergens this participant declared |

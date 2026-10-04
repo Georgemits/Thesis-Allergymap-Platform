@@ -43,6 +43,16 @@ const API = (() => {
   const post = (path, payload) =>
     request(path, { method: "POST", body: JSON.stringify(payload || {}) });
 
+  /** "?a=1&b=2" from the parameters that are set, or "" when none are. */
+  function query(params) {
+    const search = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== "") search.set(key, value);
+    });
+    const text = search.toString();
+    return text ? `?${text}` : "";
+  }
+
   return {
     // ── Account ────────────────────────────────────────────────────────────
     /** The signed-in account, or null. @returns {Promise<{user: ?Object}>} */
@@ -112,6 +122,15 @@ const API = (() => {
     /** Delete the allergy profile, keeping the account and its reports. */
     deleteProfile: () => request("/api/profiles/me", { method: "DELETE" }),
 
+    /**
+     * Correlations from the signed-in participant's own reports, for the
+     * allergens in their profile plus temperature and humidity; the response
+     * also carries the same variables across all participants (`population`).
+     * @param {{symptom?: string, lagHours?: number, days?: number}} [options]
+     */
+    getMyCorrelations: ({ symptom, lagHours, days } = {}) =>
+      request(`/api/correlations/me${query({ symptom, lag_hours: lagHours, days })}`),
+
     // ── Public data ────────────────────────────────────────────────────────
     /** The allergen catalogue + severity scale. */
     getAllergens: () => request("/api/profiles/allergens"),
@@ -139,6 +158,15 @@ const API = (() => {
 
     /** Provider date-range limits (Google Pollen ~5-day forecast, Open-Meteo forecast/past/archive), for clamping the date picker. */
     getCapabilities: () => request("/api/env/capabilities"),
+
+    /**
+     * Every environmental variable against one symptom, across all
+     * participants' reports (backend README, "Correlation engine").
+     * @param {{symptom?: string, city?: string, lagHours?: number, days?: number}} [options]
+     *   `city`: only the reports made in that city, judged from their coordinates.
+     */
+    getCorrelations: ({ symptom, city, lagHours, days } = {}) =>
+      request(`/api/correlations${query({ symptom, city, lag_hours: lagHours, days })}`),
 
     /** Fetch recent reports for a city (no personal fields). */
     getCityReports: (city, limit = 200) =>

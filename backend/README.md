@@ -335,9 +335,9 @@ decide the result in advance.
 
 | Endpoint | Purpose |
 |-----------|---------|
-| `GET /api/correlations` | Every variable against one symptom. `?symptom=&days=&city=&lag_hours=` |
-| `GET /api/correlations/lags` | The same analysis at each candidate lag. `?variable=` to focus on one |
-| `GET /api/correlations/combinations` | Allergen band × modifier band mean severity. `?variable=&modifier=` |
+| `GET /api/correlations` | Every variable against one symptom. `?symptom=&days=&city=&lag_hours=` (`city`: one of the ten cities; keeps the reports made there, judged from their coordinates like the join, not from the optional typed city; an unknown name is a 400) |
+| `GET /api/correlations/lags` | The same analysis at each candidate lag. `?variable=` to focus on one; `?city=` as above |
+| `GET /api/correlations/combinations` | Allergen band × modifier band mean severity. `?variable=&modifier=`; `?city=` as above |
 | `GET /api/correlations/me` | Restricted to this participant's declared allergens, returning both their **personal** result and the **population** one — the personal view is empty until they have reported enough, and the population view is what a risk score falls back on |
 
 
@@ -481,10 +481,11 @@ the correlation statistics (against reference values from SciPy) and the
 correlation engine's joining, lagging and banding.
 
 Route-level tests (`test_auth_routes.py`, `test_app_routes.py`,
-`test_throttle.py`) run the real app against **mongomock**, an in-memory
-MongoDB stand-in: the whole sign-up / sign-in / reset / erase cycle, the
-enumeration and limit rules, the cross-site check, the public report fields,
-the map endpoint and the cleanup script. Install it with
+`test_correlation_routes.py`, `test_throttle.py`) run the real app against
+**mongomock**, an in-memory MongoDB stand-in: the whole sign-up / sign-in /
+reset / erase cycle, the enumeration and limit rules, the cross-site check, the
+public report fields, the map endpoint, the correlation routes' city scope
+(judged from the coordinates) and the cleanup script. Install it with
 `pip install -r requirements-dev.txt`; without it those tests are skipped.
 mongomock does not apply `partialFilterExpression` while building an index, so
 that one MongoDB behaviour is documented rather than tested.

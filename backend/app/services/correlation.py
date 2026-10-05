@@ -437,28 +437,35 @@ def correlate_all(pairs, symptom: str = "overall_severity", variables=None,
 
 def scan_lags(reports, snapshots, symptom: str = "overall_severity",
               variable_key: str = None, lags=LAG_CANDIDATES,
-              window_hours: float = DEFAULT_MATCH_WINDOW_HOURS) -> list:
+              window_hours: float = DEFAULT_MATCH_WINDOW_HOURS,
+              variables=None) -> list:
     """Repeat the analysis at several exposure lags.
 
     Args:
         reports: reports documents.
         snapshots: env_snapshots documents.
         symptom: A key of `SYMPTOM_KEYS`.
-        variable_key: Restrict to one variable, or None for all of them.
+        variable_key: Restrict to one variable, or None.
         lags: Lags in hours to try.
         window_hours: Matching tolerance.
+        variables: Restrict to these `ENV_VARIABLES` keys (a participant's
+            own allergens, say). Ignored when `variable_key` is given; None
+            means all of them.
 
     Returns:
         One `correlate_all` result per lag, each tagged with its `lag_hours`.
         Comparing them is how the analysis argues for a response delay rather
         than assuming one.
     """
+    if variable_key:
+        chosen = [variable_key]
+    else:
+        chosen = list(variables) if variables else None
+
     scans = []
     for lag in lags:
         pairs = pair_observations(reports, snapshots, lag_hours=lag, window_hours=window_hours)
-        summary = correlate_all(
-            pairs, symptom, [variable_key] if variable_key else None
-        )
+        summary = correlate_all(pairs, symptom, chosen)
         summary["lag_hours"] = lag
         scans.append(summary)
     return scans

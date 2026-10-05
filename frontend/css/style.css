@@ -221,6 +221,15 @@ legend {
 .sev-mid  { color: var(--warn); }
 .sev-high { color: var(--danger); }
 
+/* On a phone there is no room for the name, the slider and the reading side
+   by side: the name goes on its own line. A fieldset is by default as wide as
+   its content at least, which is what pushed the whole page sideways. */
+@media (max-width: 560px) {
+  fieldset { min-width: 0; }
+  .symptom-row { grid-template-columns: minmax(0, 1fr) 2.5rem; }
+  .symptom-row label { grid-column: 1 / -1; }
+}
+
 .btn-primary {
   background: var(--accent); color: var(--text-on-accent);
   border: none; border-radius: var(--radius-pill);
@@ -375,6 +384,50 @@ legend {
   background: var(--bg-elevated); color: var(--text-primary); font-size: var(--font-xs); font-weight: 600;
 }
 .corr-thin { color: var(--text-secondary); font-size: var(--font-xs); margin-top: var(--space-1); }
+
+/* The card's two further parts (the delays side by side, and one factor split
+   by temperature or humidity) each sit under a hairline. While a part
+   reloads, what it showed stays in place, dimmed, so the page does not jump. */
+.correlation-card [aria-busy="true"] { opacity: .55; transition: opacity .15s; }
+.corr-section { border-top: 1px solid var(--border); margin-top: var(--space-3); padding-top: var(--space-3); }
+.corr-section .subhead { margin-top: 0; }
+
+/* Delays: the column of the delay chosen under Conditions is shaded
+   (--text-primary on --accent-tint 6.5:1, --text-secondary 4.7:1). The largest
+   value of a row is underlined as well as heavier, so it does not depend on
+   telling two weights of the monospace face apart. */
+.corr-lags th.is-current, .corr-lags td.is-current { background: var(--accent-tint); }
+.corr-lags tfoot th, .corr-lags tfoot td {
+  border-top: 1px solid var(--border-firm); color: var(--text-secondary); font-weight: 500;
+}
+.corr-peak {
+  font-weight: 600; text-decoration: underline;
+  text-decoration-thickness: 2px; text-underline-offset: 3px;
+}
+
+/* Combinations: nine cells, each an average, a bar that repeats it and the
+   number of reports behind it. The bar is drawn on the full 0-10 scale in
+   every table, never stretched to the table's own range, so a small
+   difference stays small and two tables can be compared. One colour, as in
+   the table above (--accent on white 9.9:1). */
+.readings-table.combo-table th, .readings-table.combo-table td { padding: .5rem; }
+/* Wide enough that a band and its range do not break into a tall stack on a
+   phone; the table scrolls inside its own box there. */
+.combo-table tbody th { min-width: 8.5rem; }
+.combo-table th small {
+  display: block; font-size: var(--font-xs); font-weight: 400; color: var(--text-secondary);
+}
+.combo-cell { display: grid; gap: .25rem; min-width: 6.5rem; }
+.combo-mean {
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  font-size: var(--font-base); font-weight: 600; line-height: 1.2;
+}
+.combo-bar {
+  display: block; height: .5rem; max-width: 8rem; background: var(--bg-elevated);
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+}
+.combo-bar span { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; }
+.combo-n { font-size: var(--font-xs); color: var(--text-secondary); }
 
 /* ─── Banners under the navbar (js/navbar.js) ────────────────────────────── */
 .site-banner {

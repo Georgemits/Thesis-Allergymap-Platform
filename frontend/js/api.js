@@ -168,6 +168,32 @@ const API = (() => {
     getCorrelations: ({ symptom, city, lagHours, days } = {}) =>
       request(`/api/correlations${query({ symptom, city, lag_hours: lagHours, days })}`),
 
+    /**
+     * The same analysis repeated with the conditions 0, 3, 6, 12 and 24 hours
+     * before each report: one summary per delay, in `scans`.
+     * @param {{symptom?: string, city?: string, days?: number, mine?: boolean}} [options]
+     *   `mine`: only the signed-in participant's reports and the factors in
+     *   their profile (needs a session; `city` is then ignored).
+     */
+    getCorrelationLags: ({ symptom, city, days, mine = false } = {}) =>
+      request(
+        `/api/correlations${mine ? "/me" : ""}/lags` +
+          query({ symptom, city: mine ? "" : city, days })
+      ),
+
+    /**
+     * Average symptom score per band (low / medium / high) of one factor and
+     * per band of temperature or humidity: nine cells.
+     * @param {{variable: string, modifier?: string, symptom?: string, city?: string,
+     *          lagHours?: number, days?: number, mine?: boolean}} options
+     *   `mine`: only the signed-in participant's reports (needs a session).
+     */
+    getCorrelationCombinations: ({ variable, modifier, symptom, city, lagHours, days, mine = false } = {}) =>
+      request(
+        `/api/correlations${mine ? "/me" : ""}/combinations` +
+          query({ variable, modifier, symptom, city: mine ? "" : city, lag_hours: lagHours, days })
+      ),
+
     /** Fetch recent reports for a city (no personal fields). */
     getCityReports: (city, limit = 200) =>
       request(`/api/reports?city=${encodeURIComponent(city)}&limit=${limit}`),

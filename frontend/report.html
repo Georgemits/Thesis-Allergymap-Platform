@@ -40,13 +40,16 @@
 
     <form id="reportForm" class="card">
       <fieldset id="reportFields" class="plain-fieldset">
-      <div id="locationStatus" class="info-box">Detecting your location…</div>
-      <input type="hidden" id="lat" name="lat" />
-      <input type="hidden" id="lon" name="lon" />
+      <!-- Where the report was made (js/report.js): the browser's position
+           when it gives one, otherwise the city chosen here. -->
+      <div id="locationStatus" class="info-box" role="status">Detecting your location…</div>
 
-      <div class="form-group">
-        <label for="city">City (auto-detected or type)</label>
-        <input type="text" id="city" name="city" placeholder="e.g. Athens" autocomplete="address-level2" />
+      <div class="form-group city-field">
+        <label for="city">City</label>
+        <select id="city" name="city" aria-describedby="cityHint">
+          <option value="">Choose your city…</option>
+        </select>
+        <small id="cityHint" class="hint">Needed only if your location cannot be detected.</small>
       </div>
 
       <fieldset>

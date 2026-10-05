@@ -12,7 +12,15 @@ Document shape:
         "type": "Point",
         "coordinates": [lon, lat]   # GeoJSON order
     },
-    "city": str,             # optional resolved city name
+    "location_source": str,  # "device": the browser's own position;
+                             # "city": the participant picked a city and the
+                             # report sits at that city's reference point.
+                             # Absent on reports stored before October 2026
+                             # and on simulated ones.
+    "city": str,             # the collected city this report belongs to: the
+                             # one nearest to the coordinates, or the one the
+                             # participant picked. Older reports hold whatever
+                             # was typed in the form, often nothing.
     "symptoms": {
         "sneezing":    int,  # 0-10 VAS scale (Visual Analogue Scale)
         "runny_nose":  int,
@@ -43,6 +51,10 @@ from datetime import datetime, timezone
 
 VAS_MAX = 10  # symptom slider scale: 0 (none) .. VAS_MAX (severe)
 
+#: Values of `location_source`: where a report's coordinates came from.
+LOCATION_FROM_DEVICE = "device"
+LOCATION_FROM_CITY = "city"
+
 #: Query fragment every public view of the reports collection must include:
 #: it keeps the demo account's simulated reports out of anything shown as
 #: data about real participants.
@@ -62,8 +74,25 @@ VAS_FIELDS = (
 
 
 def build_report(user_id: str, lon: float, lat: float, symptoms: dict,
-                 city: str = "", notes: str = "") -> dict:
-    """Return a validated report document ready for insertion."""
+                 city: str = "", notes: str = "",
+                 location_source: str = LOCATION_FROM_DEVICE) -> dict:
+    """Return a validated report document ready for insertion.
+
+    Args:
+        user_id: The reporting account.
+        lon: Longitude of the report.
+        lat: Latitude of the report.
+        symptoms: Symptom name -> 0-10 score; missing symptoms count as 0.
+        city: The collected city the report belongs to.
+        notes: Free text, cut to 500 characters.
+        location_source: `LOCATION_FROM_DEVICE` or `LOCATION_FROM_CITY`.
+
+    Returns:
+        The report document.
+
+    Raises:
+        TypeError, ValueError: If a coordinate or a score is not a number.
+    """
     clean_symptoms = {}
     for field in VAS_FIELDS:
         val = symptoms.get(field, 0)
@@ -78,6 +107,7 @@ def build_report(user_id: str, lon: float, lat: float, symptoms: dict,
             "type": "Point",
             "coordinates": [float(lon), float(lat)],
         },
+        "location_source": str(location_source),
         "city": str(city),
         "symptoms": clean_symptoms,
         "overall_severity": overall,

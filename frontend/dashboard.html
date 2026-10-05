@@ -37,7 +37,8 @@
     </section>
 
     <!-- Correlation engine results (js/correlations.js): how closely each
-         environmental factor moves with one reported symptom. -->
+         environmental factor moves with one reported symptom, at several
+         delays, and together with temperature or humidity. -->
     <section id="correlations" class="card correlation-card">
       <h2>Symptoms and environment</h2>
       <p class="correlation-intro">How closely each environmental factor moves with the symptoms
@@ -92,6 +93,40 @@
       </div>
       <div id="corrResults" aria-live="polite">
         <p class="forecast-note">Loading…</p>
+      </div>
+
+      <!-- Shown only when the table above has something in it: the same
+           reports and period, looked at in two more ways. -->
+      <div id="corrExtras" hidden>
+        <section class="corr-section" aria-labelledby="corrLagsTitle">
+          <h3 id="corrLagsTitle" class="subhead">Does the delay matter?</h3>
+          <p class="correlation-intro">Symptoms can follow exposure by some hours. The analysis
+            above is repeated with the conditions at the time of each report and 3, 6, 12 and 24
+            hours earlier.</p>
+          <div id="corrLags" aria-live="polite">
+            <p class="forecast-note">Loading…</p>
+          </div>
+        </section>
+
+        <section class="corr-section" aria-labelledby="corrComboTitle">
+          <h3 id="corrComboTitle" class="subhead">Together with temperature or humidity</h3>
+          <p class="correlation-intro">The average symptom score when a factor was low, medium or
+            high, split by how warm or how humid it was at the same time.</p>
+          <div class="controls correlation-controls">
+            <label>Factor:
+              <select id="comboFactor"></select>
+            </label>
+            <label>Combined with:
+              <select id="comboModifier">
+                <option value="temperature" selected>Temperature</option>
+                <option value="humidity">Relative humidity</option>
+              </select>
+            </label>
+          </div>
+          <div id="corrCombo" aria-live="polite">
+            <p class="forecast-note">Loading…</p>
+          </div>
+        </section>
       </div>
     </section>
 

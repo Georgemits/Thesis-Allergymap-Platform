@@ -12,6 +12,9 @@ from pymongo.errors import DuplicateKeyError  # noqa: E402
 
 from support import STRONG_PASSWORD, make_app, mongomock, requires_mongomock, sign_up  # noqa: E402
 
+from app.services.correlation import report_city  # noqa: E402
+from app.utils.geo import GREEK_CITIES  # noqa: E402
+
 EMAIL = "george@example.com"
 REPORT = {"lat": 38.2466, "lon": 21.7346, "city": "Patras",
           "symptoms": {"sneezing": 7, "itchy_eyes": 4}, "notes": "near my home"}
@@ -35,6 +38,8 @@ class TestProtectedRoutes(SignedInTestCase):
             ("put", "/api/profiles/me", {"allergens": {}}),
             ("delete", "/api/profiles/me", None),
             ("get", "/api/correlations/me", None),
+            ("get", "/api/correlations/me/lags", None),
+            ("get", "/api/correlations/me/combinations?variable=olive_pollen", None),
             ("delete", "/api/users/me", {"password": STRONG_PASSWORD}),
         ):
             with self.subTest(url=url, method=method):
@@ -59,6 +64,47 @@ class TestProtectedRoutes(SignedInTestCase):
                      dict(REPORT, symptoms=[1, 2])):
             with self.subTest(body=body):
                 self.assertEqual(self.client.post("/api/reports/", json=body).status_code, 400)
+
+    def test_report_with_coordinates_is_filed_under_the_nearest_city(self):
+        # Sent from Patras; whatever the body says in `city` is not trusted.
+        response = self.client.post("/api/reports/", json=dict(REPORT, city="Athens"))
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.get_json()["city"], "Patras")
+        stored = self.db.reports.find_one()
+        self.assertEqual(stored["city"], "Patras")
+        self.assertEqual(stored["location_source"], "device")
+        self.assertEqual(stored["location"]["coordinates"], [21.7346, 38.2466])
+
+    def test_report_without_coordinates_takes_the_chosen_city(self):
+        # The browser gave no position: the participant picked a city instead.
+        body = {"city": "Volos", "symptoms": {"sneezing": 6}}
+        response = self.client.post("/api/reports/", json=body)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.get_json()["location_source"], "city")
+        stored = self.db.reports.find_one()
+        self.assertEqual(stored["city"], "Volos")
+        self.assertEqual(stored["location_source"], "city")
+        lat, lon = GREEK_CITIES["Volos"]
+        self.assertEqual(stored["location"]["coordinates"], [lon, lat])
+        # ...and the analysis matches it with that city's conditions.
+        self.assertEqual(report_city(stored), "Volos")
+
+    def test_report_needs_a_usable_position(self):
+        symptoms = {"sneezing": 3}
+        for body in (
+            {"symptoms": symptoms},                                   # nothing at all
+            {"symptoms": symptoms, "city": "Atlantis"},               # not a collected city
+            {"symptoms": symptoms, "city": ""},
+            {"symptoms": symptoms, "lat": 38.2},                      # half a position
+            {"symptoms": symptoms, "lat": 138.2, "lon": 21.7},        # off the globe
+            {"symptoms": symptoms, "lat": 38.2, "lon": float("nan")},
+            {"symptoms": symptoms, "lat": None, "lon": None},
+        ):
+            with self.subTest(body=body):
+                response = self.client.post("/api/reports/", json=body)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("error", response.get_json())
+        self.assertEqual(self.db.reports.count_documents({}), 0)
 
     def test_profile_round_trip_is_keyed_by_account(self):
         empty = self.client.get("/api/profiles/me")

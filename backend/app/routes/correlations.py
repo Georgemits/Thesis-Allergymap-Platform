@@ -6,6 +6,8 @@ Routes:
   GET /api/correlations/combinations  -- allergen band × temperature/humidity band
   GET /api/correlations/me            -- restricted to this participant's allergens
                                          (signed in)
+  GET /api/correlations/me/lags          -- the lag scan over their own reports
+  GET /api/correlations/me/combinations  -- the band table over their own reports
 
 The analysis itself lives in `app.services.correlation`, which knows nothing
 about Flask or MongoDB. These routes only fetch documents, pass them in, and
@@ -190,6 +192,79 @@ def correlations():
     return jsonify(summary), 200
 
 
+def _lag_scan(user_id: str | None = None):
+    """Shared body of the two lag-scan routes.
+
+    Args:
+        user_id: Scan this participant's own reports, over the variables
+            their allergy profile points at; None scans everyone's (or one
+            city's) reports over every variable.
+
+    Returns:
+        A Flask response.
+    """
+    try:
+        symptom = _parse_symptom(request.args)
+        days = parse_positive_int(request.args, "days", DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS)
+        variable = None
+        if request.args.get("variable"):
+            variable = _parse_variable(request.args, "variable")
+        city = None if user_id else _parse_city(request.args)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    variables = None
+    if user_id:
+        profile = mongo.db[PROFILE_COLLECTION].find_one({"user_id": user_id})
+        variables = variables_for_profile(profile)
+
+    reports, snapshots = _load(days, max(LAG_CANDIDATES), city=city, user_id=user_id)
+
+    return jsonify({
+        "symptom": symptom,
+        "variable": variable,
+        "days": days,
+        "city": city,
+        "lags_tested": list(LAG_CANDIDATES),
+        "scans": scan_lags(reports, snapshots, symptom, variable, variables=variables),
+    }), 200
+
+
+def _combinations(user_id: str | None = None):
+    """Shared body of the two combination-table routes.
+
+    Args:
+        user_id: Use this participant's own reports; None uses everyone's
+            (or one city's).
+
+    Returns:
+        A Flask response.
+    """
+    try:
+        variable = _parse_variable(request.args, "variable")
+        modifier = _parse_variable(request.args, "modifier", MODIFIER_VARIABLES[0])
+        symptom = _parse_symptom(request.args)
+        lag_hours = _parse_lag(request.args)
+        days = parse_positive_int(request.args, "days", DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS)
+        city = None if user_id else _parse_city(request.args)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    reports, snapshots = _load(days, lag_hours, city=city, user_id=user_id)
+    pairs = pair_observations(reports, snapshots, lag_hours=lag_hours)
+
+    table = combination_table(pairs, variable, modifier, symptom)
+    table.update({"days": days, "city": city, "lag_hours": lag_hours})
+    return jsonify(table), 200
+
+
+def _private(result):
+    """Mark a participant's own analysis as not to be stored by any cache."""
+    response, status = result
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
+
+
 @bp.get("/lags")
 def lag_scan():
     """Run the analysis at several exposure lags and return all of them.
@@ -205,26 +280,7 @@ def lag_scan():
     Returns:
         200 with `scans`, one summary per lag in `LAG_CANDIDATES`.
     """
-    try:
-        symptom = _parse_symptom(request.args)
-        days = parse_positive_int(request.args, "days", DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS)
-        variable = None
-        if request.args.get("variable"):
-            variable = _parse_variable(request.args, "variable")
-        city = _parse_city(request.args)
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-
-    reports, snapshots = _load(days, max(LAG_CANDIDATES), city=city)
-
-    return jsonify({
-        "symptom": symptom,
-        "variable": variable,
-        "days": days,
-        "city": city,
-        "lags_tested": list(LAG_CANDIDATES),
-        "scans": scan_lags(reports, snapshots, symptom, variable),
-    }), 200
+    return _lag_scan()
 
 
 @bp.get("/combinations")
@@ -239,22 +295,7 @@ def combinations():
     Returns:
         200 with the `combination_table` result, or 400 on a bad parameter.
     """
-    try:
-        variable = _parse_variable(request.args, "variable")
-        modifier = _parse_variable(request.args, "modifier", MODIFIER_VARIABLES[0])
-        symptom = _parse_symptom(request.args)
-        lag_hours = _parse_lag(request.args)
-        days = parse_positive_int(request.args, "days", DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS)
-        city = _parse_city(request.args)
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-
-    reports, snapshots = _load(days, lag_hours, city=city)
-    pairs = pair_observations(reports, snapshots, lag_hours=lag_hours)
-
-    table = combination_table(pairs, variable, modifier, symptom)
-    table.update({"days": days, "city": city, "lag_hours": lag_hours})
-    return jsonify(table), 200
+    return _combinations()
 
 
 @bp.get("/me")
@@ -313,3 +354,40 @@ def my_correlations():
         "personal": personal,
         "population": population,
     }), 200
+
+
+@bp.get("/me/lags")
+@login_required
+def my_lag_scan():
+    """The lag scan over the signed-in participant's own reports.
+
+    The same analysis as `GET /api/correlations/lags`, restricted the way
+    `GET /api/correlations/me` is: only this participant's reports, and only
+    the variables their allergy profile points at plus temperature and
+    humidity (or the one `variable` named).
+
+    Query params:
+        symptom (str), days (int), variable (str, optional).
+
+    Returns:
+        200 with `scans`, one summary per lag in `LAG_CANDIDATES`; 401 when
+        not signed in.
+    """
+    return _private(_lag_scan(user_id=g.user_id))
+
+
+@bp.get("/me/combinations")
+@login_required
+def my_combinations():
+    """The allergen band × modifier band table over the participant's own reports.
+
+    Query params:
+        variable (str): The allergen variable. Required.
+        modifier (str): Temperature or humidity; default `temperature`.
+        symptom (str), days (int), lag_hours (float).
+
+    Returns:
+        200 with the `combination_table` result; 400 on a bad parameter; 401
+        when not signed in.
+    """
+    return _private(_combinations(user_id=g.user_id))

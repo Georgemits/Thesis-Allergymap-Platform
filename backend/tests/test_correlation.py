@@ -26,6 +26,7 @@ from app.services.correlation import (  # noqa: E402
     pair_observations,
     paired_series,
     report_city,
+    scan_lags,
     symptom_value,
     tercile_bands,
     variables_for_profile,
@@ -192,6 +193,41 @@ class TestCorrelate(unittest.TestCase):
         self.assertTrue(summary["results"][-1]["insufficient_data"]
                         or abs(summary["results"][-1]["spearman"] or 0)
                         <= abs(summary["results"][0]["spearman"]))
+
+
+class TestLagScan(unittest.TestCase):
+    def _data(self, delay=6, count=60):
+        """Severity follows the olive pollen of `delay` hours earlier."""
+        olive = [float((h * 7) % 11) for h in range(count + delay)]
+        snapshots = [snapshot(h, olive=olive[h]) for h in range(count + delay)]
+        reports = [report(h, severity=int(olive[h - delay])) for h in range(delay, count + delay)]
+        return reports, snapshots
+
+    def test_one_summary_per_lag_and_the_planted_delay_stands_out(self):
+        reports, snapshots = self._data(delay=6)
+        scans = scan_lags(reports, snapshots, variable_key="olive_pollen", lags=(0, 3, 6, 12))
+        self.assertEqual([scan["lag_hours"] for scan in scans], [0, 3, 6, 12])
+        by_lag = {scan["lag_hours"]: scan["results"][0]["spearman"] for scan in scans}
+        self.assertAlmostEqual(by_lag[6], 1.0, places=6)
+        self.assertTrue(all(abs(by_lag[lag]) < by_lag[6] for lag in (0, 3, 12)))
+
+    def test_can_be_restricted_to_a_list_of_variables(self):
+        reports, snapshots = self._data()
+        scans = scan_lags(reports, snapshots, variables=["olive_pollen", "temperature"])
+        for scan in scans:
+            self.assertEqual({r["variable"] for r in scan["results"]},
+                             {"olive_pollen", "temperature"})
+
+    def test_one_named_variable_wins_over_the_list(self):
+        reports, snapshots = self._data()
+        scans = scan_lags(reports, snapshots, variable_key="dust",
+                          variables=["olive_pollen", "temperature"])
+        self.assertEqual([r["variable"] for r in scans[0]["results"]], ["dust"])
+
+    def test_without_either_every_variable_is_scanned(self):
+        reports, snapshots = self._data()
+        scans = scan_lags(reports, snapshots)
+        self.assertEqual(len(scans[0]["results"]), len(ENV_VARIABLES))
 
 
 class TestBanding(unittest.TestCase):

@@ -111,9 +111,10 @@ thesis-allergymap/
 │       ├── auth.js            ← The sign-in page
 │       ├── profile.js         ← Allergy profile, password change, account deletion
 │       ├── navbar.js           ← Shared mobile nav toggle + account menu + alert / demo banners
-│       ├── report.js          ← Handles form submission + GPS location
+│       ├── report.js          ← Handles form submission + where the report was made (GPS, or a chosen city)
 │       ├── forecast.js        ← "Your forecast": personal risk for the next 3 days
-│       ├── correlations.js    ← "Symptoms and environment": the correlation results
+│       ├── correlations.js    ← "Symptoms and environment": the correlation results, the delays
+│       │                        side by side, combinations with temperature / humidity
 │       └── dashboard.js       ← Draws the charts
 │
 ├── docker/                    ← Run everything with one command
@@ -417,7 +418,7 @@ Once the backend is running, you can test these in your browser or with a tool l
 | DELETE | `/api/profiles/me`               | Delete it, keeping the account                |
 | GET    | `/api/profiles/me/risk`          | Your risk for today and the next 3 days, with the first alert day; personalised by your reports once you have 10 days of them (signed in; `?city=`) |
 | DELETE | `/api/users/me`                  | Delete your account (password required; `?delete_reports=true` to drop the reports too) |
-| POST   | `/api/reports/`                  | Submit a symptom report (signed in)           |
+| POST   | `/api/reports/`                  | Submit a symptom report (signed in): `lat` + `lon`, or a `city` when the browser gives no position |
 | GET    | `/api/reports`                   | Recent reports without personal fields (`?city=Athens&limit=50`) |
 | GET    | `/api/reports/heatmap`           | GeoJSON of report positions (rounded to ~1 km) and severity |
 | GET    | `/api/env/map`                   | One value per city and allergen for the landing map (`?offset_hours=0`, `24`, `48`) |
@@ -428,6 +429,8 @@ Once the backend is running, you can test these in your browser or with a tool l
 | GET    | `/api/correlations/lags`         | The same analysis at 0/3/6/12/24-hour exposure lags |
 | GET    | `/api/correlations/combinations` | Mean severity per allergen band × temperature or humidity band |
 | GET    | `/api/correlations/me`           | Restricted to the allergens this participant declared |
+| GET    | `/api/correlations/me/lags`      | The lag comparison over your own reports (signed in) |
+| GET    | `/api/correlations/me/combinations` | The band table over your own reports (signed in) |
 
 Routes marked "signed in" need the session cookie that sign-in sets. See
 **Accounts and sign-in** below.
@@ -438,9 +441,13 @@ curl -c cookies.txt -H "Content-Type: application/json" \
   -d '{"email":"you@example.com","password":"your password"}' \
   http://localhost:5000/api/auth/login
 curl -b cookies.txt -H "Content-Type: application/json" \
-  -d '{"lat":37.98,"lon":23.73,"symptoms":{"sneezing":7,"cough":3},"city":"Athens"}' \
+  -d '{"lat":37.98,"lon":23.73,"symptoms":{"sneezing":7,"cough":3}}' \
   http://localhost:5000/api/reports/
 ```
+
+Without a position, send the city instead of `lat` and `lon`
+(`{"city":"Athens","symptoms":{...}}`): it must be one of the ten collected
+cities, and the report is placed at that city's reference point.
 
 ---
 

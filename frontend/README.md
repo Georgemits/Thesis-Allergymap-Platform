@@ -11,8 +11,8 @@ session cookie, which the browser only sends to the address that set it.
 | Page             | Purpose                                             |
 |-------------------|------------------------------------------------------|
 | `index.html`       | The allergen map: colour by allergen, click for values, city ranking, now / +24 h / +48 h |
-| `report.html`       | Symptom report form (VAS 0-10 sliders, geolocation). Needs sign-in |
-| `dashboard.html`     | "Your forecast" (personal risk for today + 3 days), "Symptoms and environment" (the correlation results), then the environmental charts (Chart.js) with a relative "Days" window or a custom date-range picker |
+| `report.html`       | Symptom report form (VAS 0-10 sliders; placed by the browser's location or by a chosen city). Needs sign-in |
+| `dashboard.html`     | "Your forecast" (personal risk for today + 3 days), "Symptoms and environment" (the correlation results, the delays side by side, combinations with temperature or humidity), then the environmental charts (Chart.js) with a relative "Days" window or a custom date-range picker |
 | `profile.html`       | Allergy profile, account (password change, sign out) and data deletion. Needs sign-in |
 | `login.html`         | Sign in, create an account (emailed code), reset a forgotten password |
 
@@ -26,9 +26,9 @@ session cookie, which the browser only sends to the address that set it.
 | `map.js`           | The allergen map (Leaflet + Leaflet.heat)                     |
 | `auth.js`           | The sign-in page's views and flows                            |
 | `profile.js`        | Allergy profile form (built from the API's allergen catalogue), password change, erasure |
-| `report.js`         | Form sliders, geolocation, submission, sign-in gate          |
+| `report.js`         | Form sliders, where the report was made (browser location, or a city from the list), submission, sign-in gate |
 | `forecast.js`       | The "Your forecast" card: risk per day, what drives it, and whether it comes from the declared profile or from what the participant's reports taught the model. Draws no chart, so it works even if Chart.js fails to load |
-| `correlations.js`   | The "Symptoms and environment" card: how closely each environmental factor moves with one symptom, for all participants, one city or the signed-in participant's own reports, at a chosen exposure lag. Draws no chart either |
+| `correlations.js`   | The "Symptoms and environment" card: how closely each environmental factor moves with one symptom, for all participants, one city or the signed-in participant's own reports, at a chosen exposure lag; the same coefficients at every lag side by side; and the average score per band of one factor and of temperature or humidity. Draws no chart either |
 | `dashboard.js`      | Chart.js charts and date-range picker wiring |
 
 Load order on every page: `navbar.js`, `api.js`, `session.js`, then the page
@@ -74,6 +74,19 @@ sign-in prompt to visitors instead of the form, and handle a 401 later on (an
 expired session) the same way. `report.html` asks for the browser's location
 only once someone is signed in.
 
+**Where a report was made** (`report.js`). The form sends the browser's
+position when it has one. When it has none (access refused, not supported, no
+answer within ten seconds), the status line says so and the City list becomes
+required: the participant picks one of the collected cities (the list comes
+from `GET /api/profiles/allergens`), and the report is filed under it. If
+their allergy profile names a city, that one is offered first and the status
+line says where it came from. A city can also be picked while a position is
+available, to correct a wrong detected location or to report without sending
+an exact position; a picked city is sent alone, without coordinates. The
+confirmation names the city the report was filed under. On a phone each
+symptom's name sits above its slider, so the form fits the screen instead of
+scrolling sideways.
+
 **Profile page.** `profile.js` builds the allergen form from
 `GET /api/profiles/allergens` instead of hard-coding the list, which the
 backend already owns. Severity is a segmented control of real radio inputs --
@@ -106,6 +119,29 @@ When fewer than 20 reports could be matched at all, the card says how many
 there are and how many are needed, and shows no table. The fine print says how
 many correlations were computed at once, since about 1 in 20 can reach
 p < 0.05 by chance, and that a correlation does not show a cause.
+
+When the table has something in it, two more parts follow, for the same
+reports and period (`/lags` and `/combinations`, or `/me/lags` and
+`/me/combinations` for "Only my reports"):
+
+- **Does the delay matter?** Spearman ρ of every factor with the conditions
+  at report time and 3, 6, 12 and 24 hours earlier, side by side, with the
+  number of matched reports per delay. The column of the delay chosen under
+  Conditions is shaded and the strongest value of each row is underlined. All
+  delays are shown, because picking the best one after the fact would be
+  choosing the result; the fine print says how many coefficients the table
+  holds. Changing only the chosen delay redraws this table without asking the
+  server again.
+- **Together with temperature or humidity.** For one factor (those of the
+  table above, except the weather itself) and either temperature or humidity:
+  the average symptom score in each of the nine low / medium / high cells,
+  with the number of reports behind it. Bands are thirds of the values in
+  these reports, with their limits shown. Each cell has a bar that repeats the
+  average on the full 0-10 scale, never stretched to the table's own range, so
+  a small difference stays small. A cell with fewer than 5 reports shows a
+  dash and its count.
+
+While any part reloads, what it showed stays in place, dimmed.
 
 **The demo account** (`backend/scripts/seed_demo_account.py`) is labelled on
 every page it signs in to: `navbar.js` shows a banner saying its symptom

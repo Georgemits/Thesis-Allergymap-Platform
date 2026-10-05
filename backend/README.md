@@ -31,7 +31,7 @@ backend/
     │   ├── auth.py           ← /api/auth/register, verify-email, login, logout, me, forgot-password, reset-password, change-password
     │   ├── users.py          ← DELETE /api/users/me (erase the account)
     │   ├── profiles.py       ← GET/PUT/DELETE /api/profiles/me, GET /api/profiles/me/risk, GET /api/profiles/allergens
-    │   ├── correlations.py   ← GET /api/correlations[/lags|/combinations|/me]
+    │   ├── correlations.py   ← GET /api/correlations[/lags|/combinations|/me|/me/lags|/me/combinations]
     │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/heatmap
     │   ├── env_data.py       ← GET /api/env/latest, /city/<city>, /capabilities, /map
     │   └── site.py           ← serves frontend/ from the same origin
@@ -216,6 +216,18 @@ reports as another participant. `GET /api/reports` returns only `timestamp`,
 `city`, `overall_severity` and `symptoms`; `/api/reports/heatmap` rounds
 positions to two decimals (about a kilometre).
 
+**Where a report was made.** The body carries either `lat` and `lon` (the
+browser's position) or, when the browser gives none (location access refused,
+or not supported), a `city` that is one of the ten collected cities. A report
+of the second kind is stored at that city's reference point, which is all the
+analysis needs: it matches every report with its nearest city anyway. The
+stored `city` is always a collected city -- the one nearest to the
+coordinates, whatever the body says, or the one picked -- and
+`location_source` records which case it was (`device` or `city`). Coordinates
+that are not numbers, not finite or off the globe, half a position, and a
+missing or unknown city are a 400. Reports stored before October 2026 have no
+`location_source`, and their `city` is whatever was typed in the old form.
+
 ### Indexes and the old data
 
 `app/db_indexes.py` creates every index when the app starts, so a fresh
@@ -301,8 +313,10 @@ the thesis makes about this can be tested without a database.
 per-city and hourly. Each report is matched to the snapshot for its city
 closest in time, and only within `DEFAULT_MATCH_WINDOW_HOURS` (3) -- a report
 with nothing near it is dropped rather than paired with whatever exists. The
-city comes from the coordinates via `nearest_city`, not from the free-text
-`city` field a participant may have mistyped or left blank.
+city comes from the coordinates via `nearest_city`, not from the stored `city`
+field, which in older reports is free text a participant may have mistyped or
+left blank. (A report sent without a position sits at the reference point of
+the city its participant picked, so it joins that city.)
 
 **Exposure lag.** Symptoms follow exposure rather than accompanying it, so
 every analysis takes a `lag_hours` and matches against conditions that many
@@ -339,6 +353,8 @@ decide the result in advance.
 | `GET /api/correlations/lags` | The same analysis at each candidate lag. `?variable=` to focus on one; `?city=` as above |
 | `GET /api/correlations/combinations` | Allergen band × modifier band mean severity. `?variable=&modifier=`; `?city=` as above |
 | `GET /api/correlations/me` | Restricted to this participant's declared allergens, returning both their **personal** result and the **population** one — the personal view is empty until they have reported enough, and the population view is what a risk score falls back on |
+| `GET /api/correlations/me/lags` | The lag comparison over this participant's own reports, for the variables their profile points at plus temperature and humidity (`?variable=` to focus on one). Signed in; `Cache-Control: no-store` |
+| `GET /api/correlations/me/combinations` | The band table over this participant's own reports. `?variable=&modifier=`. Signed in; `Cache-Control: no-store` |
 
 
 ## Risk score

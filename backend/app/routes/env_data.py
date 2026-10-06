@@ -3,7 +3,8 @@ Routes:
   GET /api/env/latest          — latest snapshot per city
   GET /api/env/city/<city>     — time series for one city
                                   (?days=7, or ?start_date=&end_date=YYYY-MM-DD)
-  GET /api/env/capabilities    — provider date-range limits (for UI clamping)
+  GET /api/env/capabilities    — provider date-range limits, and the range the
+                                  collection holds (for the date pickers)
   GET /api/env/map             — one reading per city and allergen for the
                                   landing map (?offset_hours=0..96)
 
@@ -20,7 +21,7 @@ from ..models.allergy_profile import ALLERGENS, catalogue
 from ..services import map_snapshot
 from ..services.correlation import as_utc, get_path
 from ..utils.geo import GREEK_CITIES
-from ..utils.serialization import serialize_doc, serialize_nested
+from ..utils.serialization import iso_utc, serialize_doc, serialize_nested
 from ..utils.validation import parse_date_range, parse_positive_int
 
 bp = Blueprint("env_data", __name__)
@@ -89,10 +90,36 @@ def city_timeseries(city: str):
     return jsonify([_serialize(d) for d in docs]), 200
 
 
+def _edge_timestamp(direction: int):
+    """Return the first (1) or last (-1) hour stored in `env_snapshots`, or None."""
+    doc = mongo.db.env_snapshots.find_one(
+        {}, {"_id": 0, "timestamp": 1}, sort=[("timestamp", direction)]
+    )
+    return doc["timestamp"] if doc else None
+
+
 @bp.get("/capabilities")
 def capabilities():
-    """Static provider date-range limits (see PROVIDER_CAPABILITIES above)."""
-    return jsonify(PROVIDER_CAPABILITIES), 200
+    """Provider date-range limits, and the range the collection actually holds.
+
+    The provider limits (`PROVIDER_CAPABILITIES`) say what one request to a
+    provider can return. The dashboard does not ask the providers: it reads
+    what the collector has stored, which by now reaches further back than any
+    single request. `collected` is that range, and it is what the dashboard's
+    date pickers offer.
+
+    Returns:
+        200 with `PROVIDER_CAPABILITIES` plus ``collected: {"from", "to"}``:
+        the first and the last stored hour (the last one is a forecast hour),
+        both null while the collection is empty.
+    """
+    return jsonify({
+        **PROVIDER_CAPABILITIES,
+        "collected": {
+            "from": iso_utc(_edge_timestamp(1)),
+            "to": iso_utc(_edge_timestamp(-1)),
+        },
+    }), 200
 
 
 # ---------------------------------------------------------------------------

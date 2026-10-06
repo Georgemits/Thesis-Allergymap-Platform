@@ -15,7 +15,8 @@ platform and imports it into MongoDB (`env_snapshots` collection).
 | `redaction.py`               | Removes secrets (Google API keys, `key=` query values, MongoDB passwords) from any text before it is logged or stored. |
 | `redact_fallback_reasons.py` | One-off maintenance script: removes the Google API key from `pollen_source_fallback_reason` values stored before October 2026. Idempotent, has `--dry-run`. |
 | `collector_config.json`      | Schedule, city scope, retention, and per-pass pollen source for `scheduler.py`. Contains no secrets and is committed so the stack is clone-and-run. |
-| `tests/`                     | Unit tests for the fetchers, the normalizer, the redaction and the clean-up script (HTTP calls and MongoDB mocked, no network/API key needed). |
+| `requirements.txt`           | The five libraries this code imports, plus numpy under pandas, at exact versions. |
+| `tests/`                     | Unit tests for the fetchers, the normalizer, the write rules, the redaction and the clean-up script (HTTP calls and MongoDB mocked, no network/API key needed). |
 | `output/`                    | Generated CSV/JSON files (gitignored, regeneratable). |
 
 ## Hybrid pollen source (Google primary, Open-Meteo fallback)
@@ -35,6 +36,13 @@ happens per date, not per run:
 4. `--pollen-source open_meteo` skips Google entirely (explicit opt-out, or
    for `--mode past`/`--mode historical` batches where every date is
    guaranteed out of Google's window anyway).
+
+`pollen_source` describes the stored document, not the pass that wrote last:
+it is `"google"` exactly when the document holds a Google index
+(`pollen_upi`). A pass that brings no index (the reanalysis, a backfill, a
+Google call that failed) labels a new document `"open_meteo"` but never
+relabels one that already holds an index. See *Why partial sources can be
+layered safely* below.
 
 ### Scale mapping — grains/m3 vs UPI (kept side by side, not converted)
 
@@ -160,7 +168,9 @@ python -m unittest discover -s tests -v
 ```
 
 All HTTP calls are mocked (`unittest.mock`) — no network access or API key
-is required to run the tests.
+is required to run the tests. The tests that apply the write rules to a
+database use mongomock, an in-memory stand-in for MongoDB
+(`pip install mongomock`); without it they are skipped and the rest still run.
 
 ## The two past windows are not the same length
 
@@ -195,11 +205,27 @@ Two rules in `mongo_importer` make this work:
    `$setOnInsert`. A brand-new hour still gets the full field shape, but no
    pass can ever blank a value another pass supplied.
 
+3. **The source label follows the index.** A row that brings a Google index
+   sets `pollen_source: "google"` and removes any earlier
+   `pollen_source_fallback_reason`. A row that brings none writes its label
+   on insert only; when Google was asked and gave nothing, the reason is also
+   recorded on a stored document, but only if that document holds no index
+   (a second, conditional update).
+
 Rule 1 alone is not enough, and finding that out cost 6000 hours of olive
 pollen on 2026-08-26: `pollen_source.normalize_open_meteo` returns all six
 plant keys explicitly set to None when the frame has no pollen columns, so a
 weather-only import carries a full sub-document *of nulls* and dotted paths
 wrote them faithfully. Rule 2 closes it.
+
+Rule 3 was missing until 2026-10-06. The label is never null, so rule 2 did
+not cover it, and every cycle runs the Open-Meteo-only reanalysis pass right
+after the forecast pass. The reanalysis request (`past_days=3`) also returns
+the coming days, so its `"open_meteo"` replaced the `"google"` label on every
+document the forecast pass had just written. The index itself was never lost:
+the check that found it counted 1458 documents with a `pollen_upi` and none
+labelled `"google"`, and the map said "Pollen index: not available" for cities
+whose index it was showing.
 
 A useful consequence is that the passes are **order-independent** -- re-running
 `--backfill 92` after a weather fill no longer re-nulls the weather it filled.
@@ -208,6 +234,32 @@ A useful consequence is that the passes are **order-independent** -- re-running
 
 Pick the range from the data rather than from the calendar — query the first
 non-null `weather.temperature_2m` and fill from the window start up to it.
+
+## Correcting the source label written before 6 October 2026
+
+A database the collector wrote to between 4 and 6 October 2026 (after the
+Google key was fixed, before rule 3 above) holds documents with a Google index
+labelled `"open_meteo"`. Rebuild the collector first, so the next cycle does
+not undo the correction, then run it once per database. It changes only the
+two label fields and is safe to repeat:
+
+```bash
+cd docker
+docker compose up -d --build collector
+docker compose exec mongo mongosh allergymap --quiet --eval '
+  printjson(db.env_snapshots.updateMany(
+    { pollen_upi: { $ne: null }, pollen_source: { $ne: "google" } },
+    { $set: { pollen_source: "google" }, $unset: { pollen_source_fallback_reason: "" } }
+  ))'
+```
+
+Afterwards the two counts agree:
+
+```bash
+docker compose exec mongo mongosh allergymap --quiet --eval '
+  print(db.env_snapshots.countDocuments({ pollen_source: "google" }),
+        db.env_snapshots.countDocuments({ pollen_upi: { $ne: null } }))'
+```
 
 ## Timestamps: everything is UTC
 

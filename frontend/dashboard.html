@@ -176,9 +176,15 @@
         <h2>Air Quality Index</h2>
         <canvas id="aqiChart"></canvas>
       </div>
+      <!-- Two charts, not one with two y-axes: on a shared plot the place
+           where the two lines cross depends on the axis ranges, not the data. -->
       <div class="card chart-card">
-        <h2>Temperature &amp; Humidity</h2>
-        <canvas id="weatherChart"></canvas>
+        <h2>Temperature (°C)</h2>
+        <canvas id="temperatureChart"></canvas>
+      </div>
+      <div class="card chart-card">
+        <h2>Relative Humidity (%)</h2>
+        <canvas id="humidityChart"></canvas>
       </div>
       <div class="card chart-card">
         <h2>Reports Severity (last 30 days)</h2>

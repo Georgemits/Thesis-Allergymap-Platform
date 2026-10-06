@@ -156,7 +156,10 @@ const API = (() => {
           `?start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`
       ),
 
-    /** Provider date-range limits (Google Pollen ~5-day forecast, Open-Meteo forecast/past/archive), for clamping the date picker. */
+    /**
+     * The range of hours the collection holds (`collected.from` / `collected.to`,
+     * which the dashboard's date pickers offer), and the providers' own limits.
+     */
     getCapabilities: () => request("/api/env/capabilities"),
 
     /**
@@ -194,8 +197,14 @@ const API = (() => {
           query({ variable, modifier, symptom, city: mine ? "" : city, lag_hours: lagHours, days })
       ),
 
-    /** Fetch recent reports for a city (no personal fields). */
-    getCityReports: (city, limit = 200) =>
-      request(`/api/reports?city=${encodeURIComponent(city)}&limit=${limit}`),
+    /**
+     * Recent reports made in a city, newest first, without personal fields.
+     * A report belongs to the city nearest to its coordinates.
+     * @param {string} city one of the collected cities
+     * @param {{days?: number, limit?: number}} [options] the last `days` days
+     *   (the backend's default is 30), at most `limit` reports (default 100, max 500)
+     */
+    getCityReports: (city, { days, limit } = {}) =>
+      request(`/api/reports${query({ city, days, limit })}`),
   };
 })();

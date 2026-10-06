@@ -3,10 +3,9 @@
  * Loads on dashboard.html.
  */
 
-// Chart.js defaults to dark tick/legend text and light gridlines, which are
-// invisible against the clinical dark theme (css/style.css). Pull the actual
-// theme colors from the CSS custom properties instead of duplicating hex
-// values here, so the two never drift apart.
+// Chart.js brings its own text and gridline colours. Pull the theme's from the
+// CSS custom properties (css/style.css) instead of duplicating hex values
+// here, so the two never drift apart.
 (() => {
   const theme = getComputedStyle(document.documentElement);
   Chart.defaults.color = theme.getPropertyValue("--text-secondary").trim();
@@ -17,11 +16,30 @@
   Chart.defaults.elements.line.borderWidth = 1.5;
 })();
 
-let pollenChart, aqiChart, weatherChart, severityChart;
+/**
+ * Every chart on the page, by canvas id. A canvas can hold one chart at a
+ * time, so each is destroyed before its canvas is drawn on again -- including
+ * the empty placeholders drawn when the data could not be loaded.
+ */
+const charts = {};
+
+function draw(canvasId, config) {
+  charts[canvasId]?.destroy();
+  charts[canvasId] = new Chart(document.getElementById(canvasId), config);
+}
 
 function destroyAll() {
-  [pollenChart, aqiChart, weatherChart, severityChart].forEach((c) => c?.destroy());
+  Object.keys(charts).forEach((canvasId) => {
+    charts[canvasId].destroy();
+    delete charts[canvasId];
+  });
 }
+
+/** The environmental charts, in page order. */
+const ENV_CHART_IDS = ["pollenChart", "aqiChart", "temperatureChart", "humidityChart"];
+
+/** The severity chart's window; the card's heading says the same. */
+const SEVERITY_DAYS = 30;
 
 /**
  * Chart colors.
@@ -61,10 +79,9 @@ function labels(docs) {
 }
 
 function buildPollenChart(docs) {
-  const ctx = document.getElementById("pollenChart");
   const pollenTypes = ["grass_pollen", "olive_pollen", "ragweed_pollen", "birch_pollen", "alder_pollen", "mugwort_pollen"];
 
-  pollenChart = new Chart(ctx, {
+  draw("pollenChart", {
     type: "line",
     data: {
       labels: labels(docs),
@@ -83,8 +100,7 @@ function buildPollenChart(docs) {
 }
 
 function buildAqiChart(docs) {
-  const ctx = document.getElementById("aqiChart");
-  aqiChart = new Chart(ctx, {
+  draw("aqiChart", {
     type: "bar",
     data: {
       labels: labels(docs),
@@ -98,42 +114,64 @@ function buildAqiChart(docs) {
   });
 }
 
-function buildWeatherChart(docs) {
-  const ctx = document.getElementById("weatherChart");
-  weatherChart = new Chart(ctx, {
+/**
+ * One measure on one chart with one y-axis.
+ *
+ * Temperature and humidity used to share a plot with an axis each. Two axes on
+ * one plot make the lines cross wherever the two ranges happen to put them, so
+ * the picture suggested a relation the data did not show. Each has its own
+ * chart now; the card's heading names the series, so there is no legend box.
+ *
+ * @param {string} canvasId
+ * @param {Object[]} docs hourly snapshots
+ * @param {{label: string, values: Array<?number>, color: string, unit: string,
+ *          min?: number, max?: number}} series
+ */
+function buildSingleSeriesChart(canvasId, docs, { label, values, color, unit, min, max }) {
+  draw(canvasId, {
     type: "line",
     data: {
       labels: labels(docs),
-      datasets: [
-        {
-          label: "Temperature (°C)",
-          data: docs.map((d) => d.weather?.temperature_2m ?? null),
-          borderColor: CHART_COLORS.temperature, backgroundColor: fillOf(CHART_COLORS.temperature),
-          yAxisID: "yTemp", tension: 0.3, fill: false, spanGaps: true,
-        },
-        {
-          label: "Humidity (%)",
-          data: docs.map((d) => d.weather?.relative_humidity_2m ?? null),
-          borderColor: CHART_COLORS.humidity, backgroundColor: fillOf(CHART_COLORS.humidity),
-          yAxisID: "yHum", tension: 0.3, fill: false, spanGaps: true,
-        },
-      ],
+      datasets: [{
+        label,
+        data: values,
+        borderColor: color, backgroundColor: fillOf(color),
+        tension: 0.3, fill: false, spanGaps: true,
+      }],
     },
     options: {
       responsive: true,
-      scales: {
-        yTemp: { type: "linear", position: "left", title: { display: true, text: "°C" } },
-        yHum:  { type: "linear", position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "%" } },
-      },
-      plugins: { legend: { position: "bottom" } },
+      scales: { y: { min, max, title: { display: true, text: unit } } },
+      plugins: { legend: { display: false } },
     },
   });
 }
 
+function buildTemperatureChart(docs) {
+  buildSingleSeriesChart("temperatureChart", docs, {
+    label: "Temperature (°C)",
+    values: docs.map((d) => d.weather?.temperature_2m ?? null),
+    color: CHART_COLORS.temperature,
+    unit: "°C",
+  });
+}
+
+function buildHumidityChart(docs) {
+  buildSingleSeriesChart("humidityChart", docs, {
+    label: "Relative humidity (%)",
+    values: docs.map((d) => d.weather?.relative_humidity_2m ?? null),
+    color: CHART_COLORS.humidity,
+    unit: "%",
+    // A percentage of saturation: the whole 0-100 range is its frame, so the
+    // same humidity sits at the same height for every city and period.
+    min: 0,
+    max: 100,
+  });
+}
+
 async function buildSeverityChart(city) {
-  const ctx = document.getElementById("severityChart");
   try {
-    const reports = await API.getCityReports(city, 200);
+    const reports = await API.getCityReports(city, { days: SEVERITY_DAYS, limit: 500 });
     // Bucket by day
     const byDay = {};
     reports.forEach((r) => {
@@ -146,7 +184,7 @@ async function buildSeverityChart(city) {
       const vals = byDay[d];
       return +(vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2);
     });
-    severityChart = new Chart(ctx, {
+    draw("severityChart", {
       type: "bar",
       data: {
         labels: days,
@@ -159,7 +197,7 @@ async function buildSeverityChart(city) {
       },
     });
   } catch {
-    severityChart = new Chart(ctx, {
+    draw("severityChart", {
       type: "bar",
       data: { labels: [], datasets: [{ label: "No data", data: [] }] },
       options: { responsive: true },
@@ -175,6 +213,13 @@ const startDateInput = document.getElementById("startDateInput");
 const endDateInput = document.getElementById("endDateInput");
 const rangeHintEl = document.getElementById("rangeHint");
 
+/** What the line under the controls says when there is nothing to correct. */
+let sourceHint = "";
+
+function showHint(text = sourceHint) {
+  rangeHintEl.textContent = text;
+}
+
 /** Read the active custom range, or null if either field is empty. */
 function getActiveRange() {
   const start = startDateInput.value;
@@ -185,33 +230,52 @@ function getActiveRange() {
 document.getElementById("clearRangeBtn").addEventListener("click", () => {
   startDateInput.value = "";
   endDateInput.value = "";
-  rangeHintEl.textContent = "";
   loadDashboard();
 });
 
-/** Clamp the date pickers to what the providers can realistically populate. */
-async function initCapabilityHints() {
+/** "25 May 2026", read as a UTC day like the date-range filter reads its dates. */
+function formatDay(isoInstant) {
+  return new Date(isoInstant).toLocaleDateString("en-GB", {
+    day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+  });
+}
+
+/**
+ * Limit the date pickers to the days the collection holds, and say where the
+ * charts' numbers come from.
+ *
+ * The charts read what the collector has stored, so the range on offer is the
+ * stored one (`collected` in GET /api/env/capabilities) and not what a single
+ * request to a provider could return. They draw the hourly values from
+ * Open-Meteo; Google's daily pollen index is stored beside them but is shown
+ * on the map, not here.
+ */
+async function initDateRange() {
   try {
     const caps = await API.getCapabilities();
-    const today = new Date();
-    const toISO = (d) => d.toISOString().slice(0, 10);
-
-    const minDate = new Date(today);
-    minDate.setDate(minDate.getDate() - caps.open_meteo.max_past_days);
-    const maxDate = new Date(today);
-    maxDate.setDate(maxDate.getDate() + caps.open_meteo.forecast_days);
+    const collected = caps.collected;
+    // A backend from before October 2026 does not say what is stored: leave
+    // the pickers open and the line empty instead of guessing.
+    if (!collected) return;
+    if (!collected.from || !collected.to) {
+      sourceHint = "No environmental data has been collected yet.";
+      showHint();
+      return;
+    }
 
     [startDateInput, endDateInput].forEach((el) => {
-      el.min = toISO(minDate);
-      el.max = toISO(maxDate);
+      el.min = collected.from.slice(0, 10);
+      el.max = collected.to.slice(0, 10);
     });
 
-    rangeHintEl.textContent =
-      `Pollen forecast: Google covers the next ${caps.google_pollen.max_forecast_days} days (primary); ` +
-      `Open-Meteo covers ${caps.open_meteo.max_past_days} days back to ${caps.open_meteo.forecast_days} days ` +
-      `ahead (fallback + history). Dates outside Google's window use Open-Meteo automatically.`;
+    sourceHint =
+      "The charts show hourly model estimates from Open-Meteo: pollen and air quality from CAMS, " +
+      `and the weather. Data is stored from ${formatDay(collected.from)} to ${formatDay(collected.to)}; ` +
+      "the days after today are forecasts. Google's daily pollen index is not drawn here: the map shows it.";
+    // Leave a correction on screen ("End date must not be before...") if one is showing.
+    if (!rangeHintEl.textContent) showHint();
   } catch (err) {
-    console.warn("Could not load provider capabilities:", err.message);
+    console.warn("Could not load the collected date range:", err.message);
   }
 }
 
@@ -221,9 +285,10 @@ async function loadDashboard() {
   destroyAll();
 
   if (range && range.end < range.start) {
-    rangeHintEl.textContent = "End date must not be before start date.";
+    showHint("End date must not be before start date.");
     return;
   }
+  showHint();
 
   try {
     const docs = range
@@ -231,12 +296,13 @@ async function loadDashboard() {
       : await API.getCityTimeseries(city, parseInt(document.getElementById("daysSelect").value, 10));
     buildPollenChart(docs);
     buildAqiChart(docs);
-    buildWeatherChart(docs);
+    buildTemperatureChart(docs);
+    buildHumidityChart(docs);
   } catch (err) {
     console.warn("Env data unavailable:", err.message);
     // Render empty charts so the page still loads
-    ["pollenChart", "aqiChart", "weatherChart"].forEach((id) => {
-      new Chart(document.getElementById(id), {
+    ENV_CHART_IDS.forEach((canvasId) => {
+      draw(canvasId, {
         type: "line",
         data: { labels: [], datasets: [{ label: "No data available", data: [] }] },
         options: { responsive: true },
@@ -248,5 +314,5 @@ async function loadDashboard() {
 }
 
 document.getElementById("loadBtn").addEventListener("click", loadDashboard);
-initCapabilityHints();
+initDateRange();
 loadDashboard();

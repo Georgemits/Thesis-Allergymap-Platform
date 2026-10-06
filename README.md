@@ -419,12 +419,12 @@ Once the backend is running, you can test these in your browser or with a tool l
 | GET    | `/api/profiles/me/risk`          | Your risk for today and the next 3 days, with the first alert day; personalised by your reports once you have 10 days of them (signed in; `?city=`) |
 | DELETE | `/api/users/me`                  | Delete your account (password required; `?delete_reports=true` to drop the reports too) |
 | POST   | `/api/reports/`                  | Submit a symptom report (signed in): `lat` + `lon`, or a `city` when the browser gives no position |
-| GET    | `/api/reports`                   | Recent reports without personal fields (`?city=Athens&limit=50`) |
+| GET    | `/api/reports`                   | Recent reports without personal fields (`?city=Athens&days=30&limit=50`); a report belongs to the city nearest to its coordinates |
 | GET    | `/api/reports/heatmap`           | GeoJSON of report positions (rounded to ~1 km) and severity |
 | GET    | `/api/env/map`                   | One value per city and allergen for the landing map (`?offset_hours=0`, `24`, `48`) |
 | GET    | `/api/env/latest`                | Latest environmental data for each city       |
 | GET    | `/api/env/city/Athens`           | Time series for Athens (`?days=7`, or `?start_date=&end_date=YYYY-MM-DD`) |
-| GET    | `/api/env/capabilities`          | Provider date-range limits (for UI date pickers) |
+| GET    | `/api/env/capabilities`          | The range of hours the collection holds (for the dashboard's date pickers), plus the providers' own limits |
 | GET    | `/api/correlations`              | Symptoms vs environment: every variable against one symptom (`?city=` keeps the reports made in that city, judged from their coordinates) |
 | GET    | `/api/correlations/lags`         | The same analysis at 0/3/6/12/24-hour exposure lags |
 | GET    | `/api/correlations/combinations` | Mean severity per allergen band × temperature or humidity band |

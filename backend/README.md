@@ -228,6 +228,14 @@ that are not numbers, not finite or off the globe, half a position, and a
 missing or unknown city are a 400. Reports stored before October 2026 have no
 `location_source`, and their `city` is whatever was typed in the old form.
 
+`GET /api/reports` therefore does not filter on the stored `city`. With
+`?city=` (one of the ten cities, anything else is a 400) it keeps the reports
+whose coordinates are nearest to that city, the same rule as the correlation
+views, and the `city` it returns is that collected city, never the typed text.
+`?days=` (default 30, at most 400) is the window and `?limit=` (default 100,
+at most 500) counts the reports that passed the city filter, newest first. The
+dashboard's "Reports Severity" chart reads this with `days=30`.
+
 ### Indexes and the old data
 
 `app/db_indexes.py` creates every index when the app starts, so a fresh
@@ -479,10 +487,18 @@ draw and explain it. The logic is `app/services/map_snapshot.py`:
 either a relative `?days=N` window (default) or an explicit
 `?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD` range. Both ends are validated
 (`app/utils/validation.py`) and return HTTP 400 with a message on malformed
-or inverted ranges. `GET /api/env/capabilities` returns each provider's actual
-date-range limits (Google Pollen: ~5-day forecast only; Open-Meteo: 7-day
-forecast / 92-day past / full weather archive) so a frontend date picker can
-clamp itself instead of hard-coding those numbers.
+or inverted ranges.
+
+`GET /api/env/capabilities` says which dates are worth asking for. Its
+`collected: {"from", "to"}` is the first and the last hour stored in
+`env_snapshots` (the last one is a forecast hour; both are null while the
+collection is empty), and that is the range the dashboard's date pickers
+offer. The response also carries each provider's own limits (Google Pollen:
+~5-day forecast only; Open-Meteo: 7-day forecast / 92-day past / full weather
+archive). Those describe one request to a provider, not the collection: the
+collector has been adding to it since the first backfill, so it reaches
+further back than 92 days, and a picker limited to the provider figure could
+not select days that are stored.
 
 ## Testing
 

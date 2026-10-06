@@ -29,7 +29,7 @@ session cookie, which the browser only sends to the address that set it.
 | `report.js`         | Form sliders, where the report was made (browser location, or a city from the list), submission, sign-in gate |
 | `forecast.js`       | The "Your forecast" card: risk per day, what drives it, and whether it comes from the declared profile or from what the participant's reports taught the model. Draws no chart, so it works even if Chart.js fails to load |
 | `correlations.js`   | The "Symptoms and environment" card: how closely each environmental factor moves with one symptom, for all participants, one city or the signed-in participant's own reports, at a chosen exposure lag; the same coefficients at every lag side by side; and the average score per band of one factor and of temperature or humidity. Draws no chart either |
-| `dashboard.js`      | Chart.js charts and date-range picker wiring |
+| `dashboard.js`      | Chart.js charts (pollen, air quality, temperature, humidity, report severity) and date-range picker wiring |
 
 Load order on every page: `navbar.js`, `api.js`, `session.js`, then the page
 script. `vendor/` holds Leaflet and Leaflet.heat (see `vendor/README.md`).
@@ -253,9 +253,32 @@ repaint the others. The six categorical hues were validated for a light surface:
 lightness band, chroma floor, colour-vision separation (worst adjacent pair
 ΔE 8.2 for deuteranopia) and at least 3:1 against white.
 
-**Known issue:** the weather charts still plot temperature and humidity on two
-y-axes in one chart. Dual-axis charts let the apparent crossing point be set by
-the axis ranges rather than the data; they should become two charts.
+**One measure per chart.** Temperature and humidity each have their own chart
+with one y-axis. Until October 2026 they shared a plot with an axis each;
+there the place where the two lines cross is set by the axis ranges rather
+than the data, so the picture suggested a relation the numbers did not show.
+Humidity is drawn on the whole 0-100 range, its natural frame, so the same
+value sits at the same height for every city and period. With a single series
+the card's heading names it and there is no legend box.
+
+**Charts and their canvases.** `dashboard.js` keeps every chart in one
+registry keyed by canvas id and destroys a chart before drawing on its canvas
+again. That covers the empty placeholders drawn when the data cannot be
+loaded, which earlier stayed on their canvases and made the next "Load" fail.
+
+**Dates on offer.** The date pickers are limited to the days the collection
+holds (`collected` in `GET /api/env/capabilities`), because the charts read
+what the collector stored and not the providers. The line under the controls
+says where the numbers come from (hourly model estimates from Open-Meteo:
+CAMS for pollen and air quality, plus the weather), which days are stored,
+that the days after today are forecasts, and that Google's daily pollen index
+is on the map and not in these charts. It comes back after "Clear range" and
+after a corrected range.
+
+**Reports Severity.** The chart averages the reports of the chosen city per
+day over the last 30 days (`GET /api/reports?city=&days=30`). A report belongs
+to the city nearest to its coordinates, so reports sent before the form had a
+city list are counted too.
 
 ## Navbar
 

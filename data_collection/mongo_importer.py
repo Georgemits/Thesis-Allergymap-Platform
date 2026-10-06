@@ -27,6 +27,11 @@ written only on insert ($setOnInsert), so a weather-only import (e.g. the
 archive API) fills its own fields without blanking pollen or air quality
 already stored for the same hour. Passes are order-independent.
 
+The same holds for `pollen_source`: it says whether the document holds a
+Google index (`pollen_upi`), not which pass wrote last. A row that brings no
+index names the source of a new document but never relabels a stored one that
+has an index -- see `build_upsert_update`, `build_label_update` and `plan_writes`.
+
 Usage (CLI):
     python mongo_importer.py                         # import all CSVs in output/ (Google primary)
     python mongo_importer.py --pollen-source open_meteo
@@ -174,6 +179,13 @@ def row_to_document(row: pd.Series) -> dict:
 #: others.
 MEASUREMENT_GROUPS = ("weather", "pollen", "air_quality")
 
+#: Why a document has no Google index, when Google was asked for one.
+FALLBACK_REASON_FIELD = "pollen_source_fallback_reason"
+
+#: The fields that say where a document's pollen index came from. They
+#: describe the stored document, not the pass that wrote last.
+LABEL_FIELDS = ("pollen_source", FALLBACK_REASON_FIELD)
+
 
 def flatten_for_set(doc: dict) -> dict:
     """Flatten a document into dotted-path keys suitable for a `$set` update.
@@ -228,12 +240,22 @@ def build_upsert_update(doc: dict) -> dict:
     92-day backfill after an archive weather fill no longer re-nulls the
     weather it just filled.
 
+    The source label needs the same care, although it is never null. Every
+    cycle runs the forecast pass (which asks Google) and then the reanalysis
+    pass (Open-Meteo only), and the reanalysis request also returns the coming
+    days. Written with a plain `$set`, its "open_meteo" replaced the "google"
+    the forecast pass had just stored on every document, while the index
+    itself stayed: by 6 October 2026, 1458 documents held an index and none
+    said so. So a row without an index writes its label on insert only, and a
+    row with one clears any earlier fallback reason.
+
     Args:
         doc: A document from `row_to_document`, already pollen-enriched.
 
     Returns:
-        An update document with `$set` and, when the row carries any nulls,
-        `$setOnInsert`. The two never share a path.
+        An update document with `$set`, `$setOnInsert` when the row carries
+        nulls or a label for new documents only, and `$unset` when it brings
+        a Google index. No two operators share a path.
 
     Examples:
         >>> build_upsert_update({"city": "Athens", "weather": {"t": 1, "uv": None}})
@@ -246,7 +268,102 @@ def build_upsert_update(doc: dict) -> dict:
     update: dict = {"$set": present}
     if missing:
         update["$setOnInsert"] = missing
+
+    if "pollen_source" in doc:
+        if doc.get("pollen_upi") is not None:
+            # The row brings a Google index: the label is "google" (already in
+            # `$set`), and an earlier reason for having none no longer holds.
+            present.pop(FALLBACK_REASON_FIELD, None)
+            update["$unset"] = {FALLBACK_REASON_FIELD: ""}
+        else:
+            # The row brings none. That describes a new document, but says
+            # nothing about a stored one, which may hold an index from an
+            # earlier pass: the label is written on insert only.
+            on_insert = update.setdefault("$setOnInsert", {})
+            for field in LABEL_FIELDS:
+                if field in present:
+                    on_insert[field] = present.pop(field)
     return update
+
+
+def build_label_update(doc: dict) -> dict | None:
+    """Build the conditional second write of a row that brought no Google index.
+
+    `build_upsert_update` writes such a row's label only when the document is
+    new. One case still has to reach a stored document: Google was asked and
+    gave nothing (an error, or a date outside its window), and the reason is
+    worth recording -- it is how a failing key or a blocked address is
+    noticed. The caller applies this update only where the stored document has
+    no index (`{"pollen_upi": None}` added to the filter), so it can never
+    relabel one that does.
+
+    Args:
+        doc: A document from `row_to_document`, already pollen-enriched.
+
+    Returns:
+        The update, or None when there is nothing to record: the row brings an
+        index, or Google was not asked at all (reanalysis, backfill).
+
+    Examples:
+        >>> build_label_update({"pollen_upi": None, "pollen_source": "open_meteo"}) is None
+        True
+    """
+    if doc.get("pollen_upi") is not None:
+        return None
+    reason = doc.get(FALLBACK_REASON_FIELD)
+    if not reason:
+        return None
+    return {"$set": {"pollen_source": "open_meteo", FALLBACK_REASON_FIELD: reason}}
+
+
+def plan_writes(docs: list[dict]) -> tuple[list, list]:
+    """Work out every write a batch of documents needs, without a database.
+
+    Args:
+        docs: Documents from `row_to_document`, already pollen-enriched.
+
+    Returns:
+        ``(upserts, label_updates)``, each a list of ``(filter, update)``
+        pairs. The upserts are keyed on (city, timestamp), one per document.
+        The label updates are the conditional writes of `build_label_update`,
+        whose filter also requires the stored document to hold no index.
+    """
+    upserts = []
+    label_updates = []
+    for doc in docs:
+        key = {"city": doc["city"], "timestamp": doc["timestamp"]}
+        upserts.append((key, build_upsert_update(doc)))
+        label_update = build_label_update(doc)
+        if label_update is not None:
+            label_updates.append(({**key, "pollen_upi": None}, label_update))
+    return upserts, label_updates
+
+
+def write_documents(collection, docs: list[dict]) -> tuple[int, int]:
+    """Upsert pollen-enriched documents into a collection.
+
+    Sends what `plan_writes` returns in two steps, in this order: the upserts,
+    then the label updates, so a label update always finds its document.
+
+    Args:
+        collection: The `env_snapshots` collection.
+        docs: Documents from `row_to_document`, already pollen-enriched.
+
+    Returns:
+        ``(inserted, modified)`` of the upserts. The label updates are not
+        counted: they touch documents the upserts already counted.
+    """
+    upserts, label_updates = plan_writes(docs)
+    result = collection.bulk_write(
+        [UpdateOne(filter=key, update=update, upsert=True) for key, update in upserts],
+        ordered=False,
+    )
+    if label_updates:
+        collection.bulk_write(
+            [UpdateOne(filter=key, update=update) for key, update in label_updates],
+            ordered=False,
+        )
+    return result.upserted_count, result.modified_count
 
 
 def df_to_documents(df: pd.DataFrame) -> list[dict]:
@@ -303,21 +420,11 @@ def import_dataframe(
     db = client[db_name]
     collection = db["env_snapshots"]
 
-    operations = [
-        UpdateOne(
-            filter={"city": doc["city"], "timestamp": doc["timestamp"]},
-            update=build_upsert_update(doc),
-            upsert=True,
-        )
-        for doc in docs
-    ]
-
     try:
-        result = collection.bulk_write(operations, ordered=False)
-        affected = result.upserted_count + result.modified_count
-        print(f"  [mongo] {result.upserted_count} inserted, {result.modified_count} updated "
+        inserted, modified = write_documents(collection, docs)
+        print(f"  [mongo] {inserted} inserted, {modified} updated "
               f"({len(docs)} rows processed)")
-        return affected
+        return inserted + modified
     except BulkWriteError as bwe:
         print(f"  [mongo] Bulk write error: {bwe.details}", file=sys.stderr)
         raise

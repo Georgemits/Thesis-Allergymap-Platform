@@ -140,6 +140,71 @@ class TestPublicReports(SignedInTestCase):
         self.assertEqual(set(listing[0]), {"timestamp", "city", "overall_severity", "symptoms"})
         self.assertTrue(listing[0]["timestamp"].endswith("+00:00"))
 
+    def _stored(self, lon_lat, typed_city, days_ago=1.0, severity=4, **extra):
+        """A report as the form stored it before October 2026: typed city, no `location_source`."""
+        return {
+            "user_id": "someone", "timestamp": datetime.now(timezone.utc) - timedelta(days=days_ago),
+            "location": {"type": "Point", "coordinates": list(lon_lat)},
+            "city": typed_city, "symptoms": {"sneezing": severity}, "overall_severity": severity,
+            "notes": "private", **extra,
+        }
+
+    def test_listing_puts_old_reports_in_the_city_of_their_coordinates(self):
+        patras, athens = (21.7346, 38.2466), (23.7275, 37.9838)
+        self.db.reports.insert_many([
+            self._stored(patras, ""),            # city left empty
+            self._stored(patras, "Patra"),       # misspelled
+            self._stored(patras, "my street"),   # not a city at all
+            self._stored(athens, "Patras"),      # typed Patras, made in Athens
+        ])
+        public = self.app.test_client()
+        listed = public.get("/api/reports?city=Patras").get_json()
+        self.assertEqual(len(listed), 3)
+        # What was typed is not shown either: only the collected city is.
+        self.assertEqual({report["city"] for report in listed}, {"Patras"})
+        self.assertEqual([r["city"] for r in public.get("/api/reports?city=Athens").get_json()],
+                         ["Athens"])
+        for report in listed:
+            self.assertEqual(set(report), {"timestamp", "city", "overall_severity", "symptoms"})
+
+    def test_listing_without_a_city_names_each_reports_city(self):
+        self.db.reports.insert_many([
+            self._stored((21.7346, 38.2466), ""), self._stored((23.7275, 37.9838), "Patras"),
+        ])
+        listed = self.app.test_client().get("/api/reports").get_json()
+        self.assertEqual(sorted(report["city"] for report in listed), ["Athens", "Patras"])
+
+    def test_listing_looks_back_thirty_days_unless_told_otherwise(self):
+        self.db.reports.insert_many([
+            self._stored((21.7346, 38.2466), "", days_ago=5),
+            self._stored((21.7346, 38.2466), "", days_ago=45),
+        ])
+        public = self.app.test_client()
+        self.assertEqual(len(public.get("/api/reports?city=Patras").get_json()), 1)
+        self.assertEqual(len(public.get("/api/reports?city=Patras&days=60").get_json()), 2)
+
+    def test_listing_limit_counts_the_city_s_own_reports_newest_first(self):
+        self.db.reports.insert_many(
+            [self._stored((23.7275, 37.9838), "", days_ago=0.1 * i, severity=1) for i in range(1, 6)]
+            + [self._stored((21.7346, 38.2466), "", days_ago=2 + i, severity=5 + i) for i in range(3)]
+        )
+        listed = self.app.test_client().get("/api/reports?city=Patras&limit=2").get_json()
+        self.assertEqual([report["overall_severity"] for report in listed], [5, 6])
+
+    def test_listing_leaves_out_simulated_reports(self):
+        self.db.reports.insert_many([
+            self._stored((21.7346, 38.2466), "Patras"),
+            self._stored((21.7346, 38.2466), "Patras", synthetic=True),
+        ])
+        self.assertEqual(len(self.app.test_client().get("/api/reports?city=Patras").get_json()), 1)
+
+    def test_listing_refuses_bad_parameters(self):
+        public = self.app.test_client()
+        for url in ("/api/reports?city=Atlantis", "/api/reports?days=0", "/api/reports?days=soon",
+                    "/api/reports?limit=-3"):
+            with self.subTest(url=url):
+                self.assertEqual(public.get(url).status_code, 400)
+
     def test_heatmap_rounds_positions(self):
         self.client.post("/api/reports/", json=REPORT)
         feature = self.app.test_client().get("/api/reports/heatmap").get_json()["features"][0]
@@ -362,6 +427,25 @@ class TestMapEndpoint(unittest.TestCase):
         for value in ("-1", "97", "abc", "1.5"):
             with self.subTest(value=value):
                 self.assertEqual(self.client.get(f"/api/env/map?offset_hours={value}").status_code, 400)
+
+    def test_capabilities_report_the_range_the_collection_holds(self):
+        """The dashboard's date pickers offer what is stored, not what one provider call returns."""
+        self.db.env_snapshots.insert_one({
+            "city": "Athens", "timestamp": datetime(2026, 5, 25, 21, 0, tzinfo=timezone.utc),
+            "pollen": {}, "air_quality": {}, "weather": {},
+        })
+        body = self.client.get("/api/env/capabilities").get_json()
+        self.assertEqual(body["collected"]["from"], "2026-05-25T21:00:00+00:00")
+        last = datetime.fromisoformat(body["collected"]["to"])
+        self.assertGreater(last, datetime.now(timezone.utc), "the last stored hour is a forecast")
+        # The provider limits are still there for whoever needs them.
+        self.assertEqual(body["open_meteo"]["max_past_days"], 92)
+        self.assertEqual(body["google_pollen"]["max_forecast_days"], 5)
+
+    def test_capabilities_of_an_empty_collection(self):
+        self.db.env_snapshots.delete_many({})
+        body = self.client.get("/api/env/capabilities").get_json()
+        self.assertEqual(body["collected"], {"from": None, "to": None})
 
 
 if __name__ == "__main__":

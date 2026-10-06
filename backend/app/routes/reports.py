@@ -1,7 +1,7 @@
 """
 Routes:
   POST /api/reports          — submit a symptom report (signed in)
-  GET  /api/reports          — list recent reports (public; optional ?city=&limit=)
+  GET  /api/reports          — list recent reports (public; optional ?city=&days=&limit=)
   GET  /api/reports/heatmap  — GeoJSON FeatureCollection of recent reports (public)
 
 A submitted report is attributed to the signed-in account (``g.user_id``, see
@@ -36,6 +36,7 @@ from ..models.report import (
     PUBLIC_REPORT_FILTER,
     build_report,
 )
+from ..services.correlation import report_city
 from ..utils.auth import login_required
 from ..utils.geo import GREEK_CITIES, nearest_city
 from ..utils.serialization import serialize_doc
@@ -51,6 +52,14 @@ PUBLIC_REPORT_PROJECTION = {
     "overall_severity": 1,
     "symptoms": 1,
 }
+
+#: What the listing reads: the public fields, plus the position it needs to
+#: tell which city a report belongs to. The position is never sent out.
+LISTING_PROJECTION = {**PUBLIC_REPORT_PROJECTION, "location": 1}
+
+#: How far back the listing looks by default, and at most, in days.
+DEFAULT_LISTING_DAYS = 30
+MAX_LISTING_DAYS = 400
 
 #: Decimal places kept in public report coordinates (0.01° ≈ 1.1 km).
 PUBLIC_COORDINATE_DECIMALS = 2
@@ -157,27 +166,48 @@ def submit_report():
 def list_reports():
     """List recent reports, newest first, without anything identifying.
 
+    A report belongs to the collected city nearest to its coordinates, the
+    way the correlation analysis matches it (`report_city`). The stored `city`
+    field is not used: on reports made before October 2026 it holds whatever a
+    participant typed in the form, often nothing, and filtering on it left
+    those reports out of the dashboard's chart.
+
     Query params:
-        city (str): Only reports from this city.
+        city (str): Only reports made in this city (one of `GREEK_CITIES`).
+        days (int): Only reports of the last N days (default 30, max 400).
         limit (int): At most this many (default 100, max 500).
 
     Returns:
-        200 with a list of ``{timestamp, city, overall_severity, symptoms}``.
+        200 with a list of ``{timestamp, city, overall_severity, symptoms}``,
+        where `city` is the collected city the report belongs to; 400 on a
+        bad parameter, including a city that is not collected.
     """
-    city = request.args.get("city")
+    city = (request.args.get("city") or "").strip() or None
     try:
         limit = parse_positive_int(request.args, "limit", default=100, maximum=500)
+        days = parse_positive_int(request.args, "days", default=DEFAULT_LISTING_DAYS,
+                                  maximum=MAX_LISTING_DAYS)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    query = dict(PUBLIC_REPORT_FILTER)
-    if city:
-        query["city"] = city
-    docs = list(
-        mongo.db.reports.find(query, PUBLIC_REPORT_PROJECTION)
-        .sort("timestamp", -1)
-        .limit(limit)
-    )
-    return jsonify([_serialize(d) for d in docs]), 200
+    if city is not None and city not in GREEK_CITIES:
+        return jsonify({"error": f"city must be one of: {', '.join(GREEK_CITIES)}."}), 400
+
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    cursor = mongo.db.reports.find(
+        {"timestamp": {"$gte": since}, **PUBLIC_REPORT_FILTER}, LISTING_PROJECTION
+    ).sort("timestamp", -1)
+
+    listed = []
+    for doc in cursor:
+        belongs = report_city(doc)
+        if city is not None and belongs != city:
+            continue
+        doc.pop("location", None)
+        doc["city"] = belongs
+        listed.append(_serialize(doc))
+        if len(listed) >= limit:
+            break
+    return jsonify(listed), 200
 
 
 @bp.get("/heatmap")

@@ -23,8 +23,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 });
 
-// Account area: "Sign in" for visitors; the account's email and a
-// "Sign out" button once the server confirms a session.
+// Account area: a "Sign in" link for visitors, replaced by a "Sign out"
+// button once the server confirms a session. The account's email is shown
+// on the profile page, not here.
 document.addEventListener("DOMContentLoaded", async () => {
   const account = document.getElementById("navAccount");
   if (!account || typeof Session === "undefined") return;
@@ -35,11 +36,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   const user = await Session.current();
   if (!user) return;
 
-  account.textContent = user.email;
-  account.title = `Signed in as ${user.email}`;
-  account.href = "profile.html#account";
-  account.classList.add("nav-account");
-
   const signOut = document.createElement("button");
   signOut.type = "button";
   signOut.className = "nav-signout";
@@ -49,7 +45,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     await Session.signOut();
     window.location.href = "index.html";
   });
-  account.insertAdjacentElement("afterend", signOut);
+  account.replaceWith(signOut);
 });
 
 // ── Banners under the navbar ────────────────────────────────────────────────

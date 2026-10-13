@@ -553,10 +553,6 @@ a.btn-primary, a.btn-secondary { display: inline-block; text-decoration: none; }
 .fine-print { font-size: var(--font-xs); color: var(--text-secondary); margin-top: var(--space-2); line-height: 1.5; }
 
 /* ─── Navbar account area ────────────────────────────────────────────────── */
-.navbar a.nav-account {
-  max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  display: block; line-height: var(--navbar-height); padding-top: 0; padding-bottom: 0;
-}
 .nav-signout {
   align-self: center; margin-left: .25rem;
   background: transparent; color: var(--text-on-accent);
@@ -566,7 +562,6 @@ a.btn-primary, a.btn-secondary { display: inline-block; text-decoration: none; }
 .nav-signout:hover { background: var(--accent-dark); border-color: #ffffff; }
 .nav-signout:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
 @media (max-width: 720px) {
-  .navbar a.nav-account { line-height: 1.4; padding: .6rem .7rem; max-width: none; }
   .nav-signout { align-self: flex-start; margin: .2rem .7rem .4rem; }
 }
 

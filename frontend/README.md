@@ -22,7 +22,7 @@ session cookie, which the browser only sends to the address that set it.
 |------------------|--------------------------------------------------------------|
 | `api.js`          | Thin `fetch` wrapper around the backend API (single source of truth for all endpoint URLs) |
 | `session.js`       | Who is signed in: one `GET /api/auth/me` per page, shared; safe `next` redirects |
-| `navbar.js`         | Shared mobile nav toggle, the account area ("Sign in", or the email + "Sign out"), and the banners under the navbar: "Demo account -- simulated reports", and the high-risk alert |
+| `navbar.js`         | Shared mobile nav toggle, the account area ("Sign in", or "Sign out"), and the banners under the navbar: "Demo account -- simulated reports", and the high-risk alert |
 | `map.js`           | The allergen map (Leaflet + Leaflet.heat)                     |
 | `auth.js`           | The sign-in page's views and flows                            |
 | `profile.js`        | Allergy profile form (built from the API's allergen catalogue), password change, erasure |
@@ -285,6 +285,5 @@ city list are counted too.
 Single shared markup block (`<nav class="navbar">`, copied identically across
 the pages -- there is no templating layer) and a single style block in
 `css/style.css`. `.navbar a.active` marks the current page. `navbar.js`
-replaces "Sign in" with the account's email (linking to the account section of
-the profile page) and adds a "Sign out" button once the server confirms a
-session.
+replaces the "Sign in" link with a "Sign out" button once the server confirms a
+session; the account's email is shown on the profile page, not in the navbar.

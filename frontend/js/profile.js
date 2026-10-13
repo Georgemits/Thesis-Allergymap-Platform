@@ -336,9 +336,6 @@
     if (user.created_at) {
       $("accountSince").textContent = `Member since ${formatDate(user.created_at, false)}.`;
     }
-    if (window.location.hash === "#account") {
-      $("account").scrollIntoView();
-    }
     loadProfile();
   }
 

@@ -36,6 +36,7 @@
     "forecast_days": 5,
     "batch_size": 100,
     "min_request_interval_s": 10.5,
+    "hourly_call_limit": 4800,
     "hourly_retention_days": 30,
     "daily_retention_days": 400,
     "call_budget": 6000,

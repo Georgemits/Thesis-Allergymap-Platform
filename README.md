@@ -409,8 +409,9 @@ Europe/Athens day (`env_grid_daily`). The map's months-back view needs daily
 frames from before the collector started:
 
 ```bash
-# Daily grid history for a range of past days, in chunks. Stops at the daily
-# Open-Meteo allowance (exit code 3) and prints the command for the next day.
+# Daily grid history for a range of past days: 13 days per run, within the
+# daily Open-Meteo allowance. Exits with code 3 and prints the command for
+# the next day.
 python scheduler.py --grid-backfill 2026-05-01 2026-10-31
 ```
 

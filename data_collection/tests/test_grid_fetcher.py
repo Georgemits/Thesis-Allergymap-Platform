@@ -149,14 +149,19 @@ class GeometryTests(unittest.TestCase):
 
 
 class WeightAndBudgetTests(unittest.TestCase):
-    def test_small_requests_weigh_one_call(self):
+    def test_a_week_of_up_to_ten_variables_weighs_one_call(self):
         self.assertEqual(gf.request_weight(7, 9), 1.0)
-        self.assertEqual(gf.request_weight(14, 10), 1.0)
+        self.assertEqual(gf.request_weight(3, 10), 1.0)
 
     def test_long_or_wide_requests_weigh_more(self):
-        self.assertEqual(gf.request_weight(28, 9), 2.0)
+        self.assertEqual(gf.request_weight(14, 9), 2.0)      # a backfill chunk
         self.assertEqual(gf.request_weight(7, 20), 2.0)
-        self.assertEqual(gf.request_weight(28, 20), 4.0)
+        self.assertEqual(gf.request_weight(14, 20), 4.0)
+
+    def test_the_request_interval_follows_the_cost(self):
+        self.assertEqual(gf.request_interval(100), 10.5)     # the daily pass
+        self.assertEqual(gf.request_interval(200), 21.0)     # 14-day requests
+        self.assertEqual(gf.request_interval(10), 10.5)      # never below the floor
 
     def test_budget_refuses_the_request_that_would_exceed_it(self):
         budget = gf.CallBudget(limit=250)
@@ -339,6 +344,8 @@ class FetchGridTests(unittest.TestCase):
         self.assertIn("429", logs.records[0].getMessage())
         self.assertEqual(result.batches_failed, 0)
         self.assertIn(gf.RETRY_WAIT_RATE_LIMITED_S, self.sleeps)
+        # The minute-limit refusal slowed the run down without failing the batch.
+        self.assertTrue(any(s > 0 for s in self.sleeps))
         self.assertEqual(result.values["olive_pollen"][0, 0], 1.0)
         self.assertEqual(result.values["olive_pollen"][2, 4], 2.0)
         # A retried batch is charged once.
@@ -393,3 +400,163 @@ class FetchGridTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LimitKindTests(unittest.TestCase):
+    def test_the_three_open_meteo_limits_are_told_apart(self):
+        self.assertEqual(gf.OpenMeteoError(429, "Minutely API request limit exceeded").limit_kind,
+                         "minutely")
+        self.assertEqual(gf.OpenMeteoError(429, "Hourly API request limit exceeded. Please try "
+                                                "again in the next hour.").limit_kind, "hourly")
+        self.assertEqual(gf.OpenMeteoError(429, "Daily API request limit exceeded.").limit_kind,
+                         "daily")
+
+    def test_a_429_without_a_reason_is_the_shortest_wait(self):
+        self.assertEqual(gf.OpenMeteoError(429).limit_kind, "minutely")
+
+    def test_other_errors_have_no_limit_kind(self):
+        self.assertIsNone(gf.OpenMeteoError(500, "server").limit_kind)
+        self.assertIsNone(gf.OpenMeteoError(reason="timeout").limit_kind)
+
+
+class HourlyPacerTests(unittest.TestCase):
+    def setUp(self):
+        self.sleeps = []
+        self.now = [3600 * 100 + 1800.0]       # half past some hour
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now[0] += seconds
+
+    def clock(self):
+        return self.now[0]
+
+    def test_seconds_until_next_hour(self):
+        self.assertEqual(gf.seconds_until_next_hour(3600 * 10 + 3000, margin=5), 605.0)
+        self.assertEqual(gf.seconds_until_next_hour(3600 * 10, margin=0), 3600.0)
+
+    def test_requests_that_fit_the_hour_do_not_wait(self):
+        pacer = gf.HourlyPacer(limit=4800, sleep=self.sleep, wall_clock=self.clock)
+        for _ in range(48):
+            pacer.reserve(100)
+        self.assertEqual(self.sleeps, [])
+
+    def test_the_request_that_would_exceed_the_hour_waits_for_the_next_one(self):
+        pacer = gf.HourlyPacer(limit=4800, sleep=self.sleep, wall_clock=self.clock)
+        for _ in range(48):
+            pacer.reserve(100)
+        slept = pacer.reserve(100)
+        self.assertEqual(slept, 1800.0 + gf.NEXT_HOUR_MARGIN_S)
+        self.assertEqual(self.sleeps, [slept])
+        # The new hour starts with that one request on the clock.
+        for _ in range(47):
+            pacer.reserve(100)
+        self.assertEqual(len(self.sleeps), 1)
+
+    def test_a_single_request_bigger_than_the_limit_is_never_blocked_forever(self):
+        pacer = gf.HourlyPacer(limit=50, sleep=self.sleep, wall_clock=self.clock)
+        self.assertEqual(pacer.reserve(100), 0.0)
+
+    def test_the_counter_resets_when_the_clock_hour_changes(self):
+        pacer = gf.HourlyPacer(limit=4800, sleep=self.sleep, wall_clock=self.clock)
+        for _ in range(48):
+            pacer.reserve(100)
+        self.now[0] += 1800.0 + 1          # into the next hour
+        self.assertEqual(pacer.reserve(100), 0.0)
+
+
+class RateLimitRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.sleeps = []
+        self.mono = [0.0]
+        self.wall = [3600 * 100 + 3000.0]  # ten minutes before the hour
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.mono[0] += seconds
+        self.wall[0] += seconds
+
+    def mono_clock(self):
+        return self.mono[0]
+
+    def wall_clock(self):
+        return self.wall[0]
+
+    def fetch(self, session, budget=None):
+        return gf.fetch_grid(TOY_GRID, ["olive_pollen"], past_days=1, forecast_days=1,
+                             batch_size=5, min_interval_s=0, budget=budget, session=session,
+                             sleep=self.sleep, clock=self.mono_clock, wall_clock=self.wall_clock)
+
+    def good(self):
+        return FakeResponse(200, [answer(38.05, 23.05 + 0.1 * i, olive_pollen=[1, 1, 1])
+                                  for i in range(2)] + [
+                                  answer(38.05, 23.25, olive_pollen=[1, 1, 1]),
+                                  answer(38.15, 23.05, olive_pollen=[1, 1, 1]),
+                                  answer(38.15, 23.25, olive_pollen=[1, 1, 1])])
+
+    def test_an_hourly_refusal_waits_for_the_next_hour_and_does_not_count_as_an_attempt(self):
+        refusal = FakeResponse(429, {"reason": "Hourly API request limit exceeded. "
+                                               "Please try again in the next hour."})
+        session = FakeSession([refusal, self.good()])
+        with self.assertLogs(gf.LOGGER, level="WARNING") as logs:
+            result = self.fetch(session)
+        self.assertEqual(result.batches_failed, 0)
+        self.assertEqual(self.sleeps, [600.0 + gf.NEXT_HOUR_MARGIN_S])
+        self.assertIn("waited", logs.records[0].getMessage())
+
+    def test_a_batch_refused_for_too_many_hours_is_given_up(self):
+        refusal = FakeResponse(429, {"reason": "Hourly API request limit exceeded."})
+        session = FakeSession([refusal] * (gf.MAX_HOUR_WAITS + 1))
+        with self.assertLogs(gf.LOGGER, level="WARNING"), self.assertRaises(gf.OpenMeteoError):
+            self.fetch(session)      # the only batch failed -> every batch failed
+        self.assertEqual(len(self.sleeps), gf.MAX_HOUR_WAITS)
+
+    def test_a_minute_refusal_waits_slows_down_and_does_not_count_as_an_attempt(self):
+        refusal = FakeResponse(429, {"reason": "Minutely API request limit exceeded. "
+                                               "Please try again in one minute."})
+        session = FakeSession([refusal, refusal, self.good()])
+        with self.assertLogs(gf.LOGGER, level="WARNING") as logs:
+            result = gf.fetch_grid(TOY_GRID, ["olive_pollen"], past_days=1, forecast_days=1,
+                                   batch_size=5, min_interval_s=10.5, session=session,
+                                   sleep=self.sleep, clock=self.mono_clock,
+                                   wall_clock=self.wall_clock)
+        self.assertEqual(result.batches_failed, 0)
+        # Two minute-long waits; the 65 s already cover the pacing interval.
+        self.assertEqual(self.sleeps, [gf.RETRY_WAIT_RATE_LIMITED_S] * 2)
+        # 10.5 s -> 15.75 s -> 23.6 s between requests for the rest of the run.
+        self.assertIn("every 15.8 s", logs.records[0].getMessage())
+        self.assertIn("every 23.6 s", logs.records[1].getMessage())
+
+    def test_a_batch_refused_for_too_many_minutes_is_given_up(self):
+        refusal = FakeResponse(429, {"reason": "Minutely API request limit exceeded."})
+        session = FakeSession([refusal] * (gf.MAX_MINUTE_WAITS + 1))
+        with self.assertLogs(gf.LOGGER, level="WARNING"), self.assertRaises(gf.OpenMeteoError):
+            self.fetch(session)
+        self.assertEqual(len(self.sleeps), gf.MAX_MINUTE_WAITS)
+
+    def test_fourteen_day_requests_are_paced_at_twice_the_interval(self):
+        session = echo_batch()
+        gf.fetch_grid(TOY_GRID, ["olive_pollen"], start_date="2026-05-01", end_date="2026-05-14",
+                      batch_size=2, min_interval_s=10.5, session=session, sleep=self.sleep,
+                      clock=self.mono_clock, wall_clock=self.wall_clock)
+        # Two cells x weight 2 = 4 calls per request -> the 10.5 s floor still applies,
+        # so check the interval function directly for the real batch size instead:
+        self.assertEqual(gf.request_interval(100 * gf.request_weight(14, 9)), 21.0)
+
+    def test_a_daily_refusal_ends_the_fetch(self):
+        refusal = FakeResponse(429, {"reason": "Daily API request limit exceeded."})
+        session = FakeSession([refusal])
+        with self.assertRaises(gf.DailyLimitReached):
+            self.fetch(session)
+        self.assertEqual(self.sleeps, [])
+
+    def test_a_shared_pacer_makes_a_second_pass_wait_for_the_next_hour(self):
+        pacer = gf.HourlyPacer(limit=8, sleep=self.sleep, wall_clock=self.wall_clock)
+        gf.fetch_grid(TOY_GRID, ["olive_pollen"], past_days=1, forecast_days=1, batch_size=5,
+                      min_interval_s=0, hourly=pacer, session=FakeSession([self.good()]),
+                      sleep=self.sleep, clock=self.mono_clock, wall_clock=self.wall_clock)
+        self.assertEqual(self.sleeps, [])
+        gf.fetch_grid(TOY_GRID, ["olive_pollen"], past_days=1, forecast_days=1, batch_size=5,
+                      min_interval_s=0, hourly=pacer, session=FakeSession([self.good()]),
+                      sleep=self.sleep, clock=self.mono_clock, wall_clock=self.wall_clock)
+        self.assertEqual(self.sleeps, [600.0 + gf.NEXT_HOUR_MARGIN_S])

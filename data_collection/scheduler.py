@@ -47,8 +47,9 @@ Usage (CLI):
 Exit codes:
     0: success.
     1: configuration error or fatal runtime failure.
-    3: a grid backfill stopped at the daily call budget; rerun it tomorrow
-       from the date printed in the log.
+    3: a grid backfill stopped at the daily call budget, or Open-Meteo
+       refused with its daily limit; rerun it tomorrow from the date printed
+       in the log.
 """
 
 import argparse
@@ -100,6 +101,9 @@ DEFAULT_CONFIG: dict = {
         "forecast_days": 5,
         "batch_size": grid_fetcher.DEFAULT_BATCH_SIZE,
         "min_request_interval_s": grid_fetcher.MIN_REQUEST_INTERVAL_S,
+        # Open-Meteo allows 5,000 calls per clock hour; a run that would go
+        # over waits for the next hour instead.
+        "hourly_call_limit": grid_fetcher.HOURLY_CALL_LIMIT,
         "hourly_retention_days": 30,
         "daily_retention_days": 400,
         # Open-Meteo calls one run may spend. A grid backfill of two chunks
@@ -298,6 +302,7 @@ def validate_grid_config(settings: dict) -> None:
     _check_int(settings, "past_days", 0, 92)
     _check_int(settings, "forecast_days", 0, 7)
     _check_int(settings, "batch_size", 1, 500)
+    _check_int(settings, "hourly_call_limit", 100, 5000)
     _check_int(settings, "hourly_retention_days", 0, 3660)
     _check_int(settings, "daily_retention_days", 0, 3660)
     _check_int(settings, "backfill_chunk_days", 1, 13)
@@ -613,6 +618,7 @@ def run_grid_pass(config: dict, mongo_uri: str, dry_run: bool = False,
         past_days=settings["past_days"], forecast_days=settings["forecast_days"],
         batch_size=settings["batch_size"], min_interval_s=settings["min_request_interval_s"],
         budget=grid_fetcher.CallBudget(settings.get("call_budget")),
+        hourly=grid_fetcher.HourlyPacer(settings["hourly_call_limit"]),
     )
     _log_grid_fetch(label, result)
     if result.empty:
@@ -668,9 +674,11 @@ def run_grid_backfill(config: dict, start: str, end: str, mongo_uri: str,
     Each chunk is requested from the day before its first local day, so every
     local day is complete, and only its own days are stored. Hourly frames
     are stored only inside the hourly retention window; the daily frames are
-    what the map's history view reads. The run shares one call budget across
-    chunks and stops cleanly when it is reached: everything already written
-    stays, and the log names the date to resume from.
+    what the map's history view reads. The run shares one call budget and one
+    hourly pacer across chunks (so a second chunk waits for the next clock
+    hour rather than exceed 5,000 calls in one) and stops cleanly when the
+    budget, or Open-Meteo's daily limit, is reached: everything already
+    written stays, and the log names the date to resume from.
 
     Args:
         config: The effective configuration.
@@ -686,12 +694,15 @@ def run_grid_backfill(config: dict, start: str, end: str, mongo_uri: str,
     Raises:
         grid_fetcher.CallBudgetExceeded: When the budget ran out before the
             range was finished (the message names the resume date).
+        grid_fetcher.DailyLimitReached: When Open-Meteo refused with its
+            daily limit (likewise).
     """
     settings = dict(DEFAULT_CONFIG["grid_pass"], **(config.get("grid_pass") or {}))
     settings.setdefault("timezone", config.get("timezone"))
     now = now or datetime.now(timezone.utc)
     grid = grid_fetcher.load_grid(resolve_grid_path(settings))
     budget = grid_fetcher.CallBudget(settings.get("call_budget"))
+    hourly = grid_fetcher.HourlyPacer(settings["hourly_call_limit"])
     chunks = backfill_chunks(start, end, settings["backfill_chunk_days"])
     LOGGER.info("[grid-backfill] %s..%s in %d chunk(s) of up to %d day(s), budget %s call(s)",
                 start, end, len(chunks), settings["backfill_chunk_days"], settings.get("call_budget"))
@@ -717,9 +728,12 @@ def run_grid_backfill(config: dict, start: str, end: str, mongo_uri: str,
                     grid, settings["variables"], start_date=lead_in, end_date=last,
                     batch_size=settings["batch_size"],
                     min_interval_s=settings["min_request_interval_s"], budget=budget,
+                    hourly=hourly,
                 )
             except grid_fetcher.CallBudgetExceeded as exc:
                 raise grid_fetcher.CallBudgetExceeded(f"{exc}. {resume}") from None
+            except grid_fetcher.DailyLimitReached as exc:
+                raise grid_fetcher.DailyLimitReached(f"{exc}. {resume}") from None
             _log_grid_fetch(label, result)
             if result.empty or dry_run:
                 continue
@@ -1052,8 +1066,8 @@ def main() -> None:
             run_cycle(config, mongo_uri, dry_run=args.dry_run, skip_grid=args.no_grid)
         else:
             run_forever(config, mongo_uri, dry_run=args.dry_run, skip_grid=args.no_grid)
-    except grid_fetcher.CallBudgetExceeded as exc:
-        LOGGER.warning("Call budget reached: %s", exc)
+    except (grid_fetcher.CallBudgetExceeded, grid_fetcher.DailyLimitReached) as exc:
+        LOGGER.warning("Stopping for today: %s", exc)
         sys.exit(EXIT_BUDGET_REACHED)
     except Exception as exc:  # noqa: BLE001 - report and exit non-zero for the supervisor
         LOGGER.exception("Fatal error: %s", exc)

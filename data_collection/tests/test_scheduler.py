@@ -368,6 +368,7 @@ class ValidateGridConfigTests(unittest.TestCase):
 
     def test_out_of_range_values_are_rejected(self):
         for key, bad in (("past_days", 93), ("forecast_days", 8), ("batch_size", 0),
+                         ("hourly_call_limit", 5001), ("hourly_call_limit", 0),
                          ("backfill_chunk_days", 14), ("hourly_retention_days", -1),
                          ("min_request_interval_s", -1), ("call_budget", 0),
                          ("variables", []), ("variables", "dust"), ("past_days", True)):
@@ -486,11 +487,17 @@ class RunGridBackfillTests(unittest.TestCase):
         return _grid_result(first, hours, n_cells=len(grid["cells"]), variables=variables)
 
     def test_chunks_are_requested_with_a_lead_in_day_and_only_their_days_stored(self):
+        self.config["grid_pass"]["call_budget"] = None     # two chunks in one run
         with mock.patch.object(grid_fetcher, "fetch_grid", side_effect=self.fake_fetch) as fetch:
             scheduler.run_grid_backfill(self.config, "2026-05-01", "2026-05-20", "mongodb://x/y",
                                         now=self.now)
         windows = [(c.kwargs["start_date"], c.kwargs["end_date"]) for c in fetch.call_args_list]
         self.assertEqual(windows, [("2026-04-30", "2026-05-13"), ("2026-05-13", "2026-05-20")])
+        # One hourly pacer and one budget are shared by every chunk.
+        pacers = {id(c.kwargs["hourly"]) for c in fetch.call_args_list}
+        budgets = {id(c.kwargs["budget"]) for c in fetch.call_args_list}
+        self.assertEqual((len(pacers), len(budgets)), (1, 1))
+        self.assertEqual(fetch.call_args_list[0].kwargs["hourly"].limit, 4800)
         dates = sorted(self.db[grid_store.DAILY_COLLECTION].distinct("date"))
         self.assertEqual(dates[0], "2026-05-01")
         self.assertEqual(dates[-1], "2026-05-20")
@@ -499,12 +506,15 @@ class RunGridBackfillTests(unittest.TestCase):
         self.assertEqual(self.db[grid_store.HOURLY_COLLECTION].count_documents({}), 0)
 
     def test_the_budget_stops_the_run_and_names_the_resume_date(self):
-        self.config["grid_pass"]["call_budget"] = 3000   # one chunk of ~2,966 cells fits
+        # The shipped budget: one 14-day chunk (2,955 cells x weight 2 = 5,910 calls) fits.
+        self.assertEqual(self.config["grid_pass"]["call_budget"], 6000)
         with mock.patch.object(grid_fetcher, "fetch_grid", side_effect=self.fake_fetch):
             with self.assertRaises(grid_fetcher.CallBudgetExceeded) as caught:
                 scheduler.run_grid_backfill(self.config, "2026-05-01", "2026-05-20", "mongodb://x/y",
                                             now=self.now)
         self.assertIn("--grid-backfill 2026-05-14 2026-05-20", str(caught.exception))
+        # The second chunk (8 days with its lead-in, weight 8/7) does not fit the remainder.
+        self.assertIn("3045 remain of 6000", str(caught.exception))
         dates = sorted(self.db[grid_store.DAILY_COLLECTION].distinct("date"))
         self.assertEqual((dates[0], dates[-1]), ("2026-05-01", "2026-05-13"))
 
@@ -533,6 +543,16 @@ class GridCliTests(unittest.TestCase):
         self.addCleanup(lambda: Path(handle.name).unlink(missing_ok=True))
         with self.assertRaises(ValueError):
             scheduler.validate_and_build(self._args("--config", handle.name, "--grid-only"))
+
+    def test_main_exits_with_code_3_when_open_meteo_refuses_for_the_day(self):
+        args = self._args("--grid-backfill", "2026-05-01", "2026-05-02", "--mongo-uri", "mongodb://x/y")
+        with mock.patch.object(scheduler, "_parse_args", return_value=args), \
+             mock.patch.object(scheduler, "run_grid_backfill",
+                               side_effect=grid_fetcher.DailyLimitReached("daily")), \
+             self.assertLogs(scheduler.LOGGER, level="INFO"):
+            with self.assertRaises(SystemExit) as caught:
+                scheduler.main()
+        self.assertEqual(caught.exception.code, scheduler.EXIT_BUDGET_REACHED)
 
     def test_main_exits_with_code_3_when_the_backfill_budget_is_reached(self):
         args = self._args("--grid-backfill", "2026-05-01", "2026-05-02", "--mongo-uri", "mongodb://x/y")

@@ -10,14 +10,20 @@ Saharan dust, PM10 and PM2.5. The answer is not a DataFrame but one
 ``grid_store.py`` writes to MongoDB frame by frame.
 
 Open-Meteo's free, non-commercial tier counts every coordinate in a request
-as one API call (10,000 a day, 5,000 an hour, 600 a minute) and weights a
-request above one when it asks for more than 10 variables or more than two
-weeks for one location. A pass over the whole grid is therefore ~3,000 calls
-and is paced to stay under the per-minute limit: with 100 cells per request
-and ``MIN_REQUEST_INTERVAL_S`` between requests the pass takes about six
-minutes. A ``CallBudget`` caps what one run may spend, so a historical
-backfill stops cleanly at the daily limit instead of being throttled
-half-way through a day.
+as one API call (10,000 a day, 5,000 an hour, 600 a minute, in clock
+windows) and weights a request above one when it asks for more than 10
+variables or more than two weeks for one location. A pass over the whole
+grid is therefore ~3,000 calls and is paced on all three limits: with 100
+cells per request and ``MIN_REQUEST_INTERVAL_S`` between requests the pass
+stays under 600 a minute and takes about six minutes; an ``HourlyPacer``
+counts the calls of the current clock hour and sleeps until the next one
+rather than exceed ``HOURLY_CALL_LIMIT``; and a ``CallBudget`` caps what one
+run may spend, so a historical backfill stops cleanly instead of being
+throttled half-way through a day. When Open-Meteo still answers 429 (a pass
+run by hand in the same hour as the scheduled one, say), an "hourly" refusal
+is waited out until the next clock hour and a "daily" one ends the run with
+`DailyLimitReached`, so no batch is lost to a limit that will not lift for
+minutes.
 
 All timestamps are UTC: the requests leave ``timezone`` at Open-Meteo's
 default (GMT), so no local-time offset is ever applied, unlike the city
@@ -69,16 +75,36 @@ FREE_TIER_CALLS_PER_MINUTE = 600
 #: 600-a-minute limit with a small margin.
 MIN_REQUEST_INTERVAL_S = 10.5
 
+#: Calls one run allows itself in a clock hour: the free tier's 5,000 with a
+#: margin for the city passes and the odd retry.
+HOURLY_CALL_LIMIT = 4800
+
+#: Seconds added when waiting for the next clock hour, so the request lands
+#: after Open-Meteo has reset its counter.
+NEXT_HOUR_MARGIN_S = 5.0
+
 #: How many times a failed batch is retried, and how long to wait first.
 MAX_ATTEMPTS = 3
 RETRY_WAIT_RATE_LIMITED_S = 65.0
 RETRY_WAIT_OTHER_S = 10.0
+#: How many hour boundaries one batch may wait for before it is given up.
+MAX_HOUR_WAITS = 2
 
 REQUEST_TIMEOUT_S = 90
 
-#: Open-Meteo weights a request as several calls past these sizes.
-WEIGHT_DAYS_PER_CALL = 14
+#: Open-Meteo weights a request as several calls past these sizes. The day
+#: threshold is empirical: a 7-day request for 100 cells every 10.5 s passes
+#: under the 600-a-minute limit, a 14-day one is refused at that rate as if
+#: it cost twice as much.
+WEIGHT_DAYS_PER_CALL = 7
 WEIGHT_VARIABLES_PER_CALL = 10
+
+#: After a 429 naming the minute limit, requests are spread this much
+#: further apart for the rest of the run, up to the cap.
+SLOW_DOWN_FACTOR = 1.5
+MAX_REQUEST_INTERVAL_S = 120.0
+#: How many minute-limit refusals one batch may wait out before it is given up.
+MAX_MINUTE_WAITS = 3
 
 DEFAULT_GRID_PATH = Path(__file__).resolve().parent / "greece_grid.json"
 
@@ -106,9 +132,29 @@ class OpenMeteoError(RuntimeError):
         """True for HTTP 429 (minute, hour or day limit reached)."""
         return self.status_code == 429
 
+    @property
+    def limit_kind(self) -> str | None:
+        """Which limit a 429 names: "minutely", "hourly", "daily", or None.
+
+        Open-Meteo's reasons read "Minutely API request limit exceeded",
+        "Hourly API request limit exceeded. Please try again in the next
+        hour." and "Daily API request limit exceeded. ...".
+        """
+        if not self.rate_limited:
+            return None
+        text = (self.reason or "").lower()
+        for kind in ("minutely", "hourly", "daily"):
+            if kind in text:
+                return kind
+        return "minutely"   # a 429 without a reason is treated as the shortest wait
+
 
 class CallBudgetExceeded(RuntimeError):
     """Raised when the next request would spend more calls than allowed."""
+
+
+class DailyLimitReached(RuntimeError):
+    """Raised when Open-Meteo refuses with its daily limit: nothing more today."""
 
 
 # ---------------------------------------------------------------------------
@@ -194,9 +240,10 @@ def cell_index(grid: dict, lat: float, lon: float) -> int | None:
 def request_weight(days: int, n_variables: int) -> float:
     """Calls Open-Meteo charges per coordinate for a request of this size.
 
-    The published rule is "more than 10 variables or more than two weeks
-    count as multiple calls" with examples such as four weeks = 3.0 calls;
-    this linear estimate reproduces those examples and errs high.
+    Open-Meteo publishes no formula, only that long ranges and many
+    variables count as multiple calls. This linear estimate uses one call
+    per 7 days and per 10 variables, which is what its rate limiter was
+    observed to charge (see `WEIGHT_DAYS_PER_CALL`).
 
     Args:
         days: Days of hourly data requested (past + forecast).
@@ -208,7 +255,9 @@ def request_weight(days: int, n_variables: int) -> float:
     Examples:
         >>> request_weight(7, 9)
         1.0
-        >>> request_weight(28, 9)
+        >>> request_weight(14, 9)
+        2.0
+        >>> request_weight(7, 20)
         2.0
     """
     return max(1.0, days / WEIGHT_DAYS_PER_CALL) * max(1.0, n_variables / WEIGHT_VARIABLES_PER_CALL)
@@ -241,6 +290,81 @@ class CallBudget:
                 f"({self.spent:.0f} spent)"
             )
         self.spent += calls
+
+
+def seconds_until_next_hour(now: float, margin: float = NEXT_HOUR_MARGIN_S) -> float:
+    """Seconds from a wall-clock instant to just after the next clock hour.
+
+    Args:
+        now: Seconds since the epoch (``time.time()``).
+        margin: Seconds added past the boundary.
+
+    Returns:
+        A positive number of seconds.
+
+    Examples:
+        >>> seconds_until_next_hour(3600 * 10 + 3000, margin=5)
+        605.0
+    """
+    return float(3600 - (now % 3600) + margin)
+
+
+class HourlyPacer:
+    """Keeps a run under Open-Meteo's calls-per-clock-hour limit.
+
+    The limit is applied per clock hour (the 429 message says "try again in
+    the next hour"), so the pacer counts what the run has spent since the
+    hour began and, when the next request would go over, sleeps until the
+    next hour starts. Shared across the chunks of a backfill.
+
+    Attributes:
+        limit: Calls allowed per clock hour.
+    """
+
+    def __init__(self, limit: float = HOURLY_CALL_LIMIT, sleep=time.sleep, wall_clock=time.time):
+        self.limit = limit
+        self._sleep = sleep
+        self._clock = wall_clock
+        self._hour = None
+        self._spent = 0.0
+
+    def _roll(self, now: float) -> None:
+        hour = int(now // 3600)
+        if hour != self._hour:
+            self._hour = hour
+            self._spent = 0.0
+
+    def reserve(self, calls: float) -> float:
+        """Account for a request, waiting for the next hour if it would not fit.
+
+        Args:
+            calls: What the request will cost.
+
+        Returns:
+            Seconds slept (0 when the request fit in the current hour).
+        """
+        now = self._clock()
+        self._roll(now)
+        slept = 0.0
+        if self._spent and self._spent + calls > self.limit:
+            slept = seconds_until_next_hour(now)
+            LOGGER.info("Hourly call limit (%.0f) would be exceeded: waiting %.0f s for the next hour.",
+                        self.limit, slept)
+            self._sleep(slept)
+            self._roll(self._clock())
+        self._spent += calls
+        return slept
+
+    def wait_for_next_hour(self) -> float:
+        """Sleep until the next clock hour (after a 429 naming the hourly limit).
+
+        Returns:
+            Seconds slept.
+        """
+        slept = seconds_until_next_hour(self._clock())
+        self._sleep(slept)
+        self._roll(self._clock())
+        return slept
 
 
 # ---------------------------------------------------------------------------
@@ -378,6 +502,11 @@ class _Pacer:
         self._clock = clock
         self._last = None
 
+    def slow_down(self) -> float:
+        """Spread the remaining requests further apart; returns the new interval."""
+        self.interval = min(MAX_REQUEST_INTERVAL_S, max(self.interval, 1.0) * SLOW_DOWN_FACTOR)
+        return self.interval
+
     def wait(self) -> None:
         """Block until the next request may start, then note its start."""
         now = self._clock()
@@ -387,6 +516,19 @@ class _Pacer:
                 self._sleep(remaining)
                 now = self._clock()
         self._last = now
+
+
+def request_interval(cost: float, floor: float = MIN_REQUEST_INTERVAL_S) -> float:
+    """Seconds between request starts that keep `cost` calls per request under
+    the per-minute limit, with a 5 % margin, never below `floor`.
+
+    Examples:
+        >>> request_interval(100)
+        10.5
+        >>> request_interval(200)
+        21.0
+    """
+    return max(floor, round(cost / FREE_TIER_CALLS_PER_MINUTE * 60 * 1.05, 2))
 
 
 def window_params(past_days: int | None = None, forecast_days: int | None = None,
@@ -435,9 +577,11 @@ def fetch_grid(
     batch_size: int = DEFAULT_BATCH_SIZE,
     min_interval_s: float = MIN_REQUEST_INTERVAL_S,
     budget: CallBudget | None = None,
+    hourly: HourlyPacer | None = None,
     session=None,
     sleep=time.sleep,
     clock=time.monotonic,
+    wall_clock=time.time,
 ) -> GridFetchResult:
     """Fetch the hourly variables for every cell of the grid.
 
@@ -451,9 +595,11 @@ def fetch_grid(
         batch_size: Coordinates per request.
         min_interval_s: Seconds between request starts (rate pacing).
         budget: Calls this run may still spend; None for no limit.
+        hourly: The run's `HourlyPacer`; one is created when None.
         session: A `requests.Session`; one is created when None.
         sleep: Injected for tests.
-        clock: Injected for tests.
+        clock: Injected for tests (monotonic seconds).
+        wall_clock: Injected for tests (seconds since the epoch).
 
     Returns:
         A `GridFetchResult`. Cells of a batch that failed every retry are NaN.
@@ -462,6 +608,8 @@ def fetch_grid(
         CallBudgetExceeded: Before the request that would exceed the budget;
             what was fetched so far is lost, so size the budget for a whole
             pass.
+        DailyLimitReached: When Open-Meteo answers with its daily limit;
+            likewise nothing of this fetch is kept.
         OpenMeteoError: When every batch failed.
     """
     params, days = window_params(past_days, forecast_days, start_date, end_date)
@@ -471,7 +619,11 @@ def fetch_grid(
     centres = cell_centres(grid)
     n_cells = len(centres)
     session = session or requests.Session()
-    pacer = _Pacer(min_interval_s, sleep=sleep, clock=clock)
+    pacer = _Pacer(request_interval(batch_size * weight, min_interval_s), sleep=sleep, clock=clock)
+    hourly = hourly or HourlyPacer(sleep=sleep, wall_clock=wall_clock)
+    LOGGER.info("Grid fetch: %d cell(s), %d-day window weighing %.2f call(s) per cell, "
+                "%d per request, one request every %.1f s",
+                n_cells, days, weight, batch_size, pacer.interval)
 
     result = GridFetchResult(n_cells=n_cells)
     pieces = []   # (cell_start, times, {var: array (len(times), batch cells)})
@@ -484,18 +636,9 @@ def fetch_grid(
         cost = len(lats) * weight
         if budget is not None:
             budget.reserve(cost)
-        answers = None
-        for attempt in range(1, MAX_ATTEMPTS + 1):
-            pacer.wait()
-            try:
-                answers = fetch_batch(session, lats, lons, variables, params)
-                break
-            except OpenMeteoError as exc:
-                wait = RETRY_WAIT_RATE_LIMITED_S if exc.rate_limited else RETRY_WAIT_OTHER_S
-                LOGGER.warning("Grid batch %d-%d attempt %d/%d failed: %s",
-                               start, stop, attempt, MAX_ATTEMPTS, exc)
-                if attempt < MAX_ATTEMPTS:
-                    sleep(wait)
+        hourly.reserve(cost)
+        answers = _fetch_with_retries(session, lats, lons, variables, params, start, stop,
+                                      pacer, hourly, sleep)
         result.calls_used += cost
         if answers is None:
             result.batches_failed += 1
@@ -525,6 +668,60 @@ def fetch_grid(
             block = arrays[var]
             result.values[var][rows, start:start + block.shape[1]] = block
     return result
+
+
+def _fetch_with_retries(session, lats, lons, variables, params, start, stop,
+                        pacer, hourly, sleep):
+    """One batch with the retry policy; None when it failed for good.
+
+    A refusal naming the minute limit is waited out for a minute and the
+    rest of the run is paced more slowly (at most `MAX_MINUTE_WAITS` times
+    per batch); one naming the hourly limit is waited out until the next
+    clock hour (at most `MAX_HOUR_WAITS` times); neither counts as an
+    attempt. A refusal naming the daily limit ends the whole fetch. Anything
+    else is retried `MAX_ATTEMPTS` times with a pause.
+
+    Raises:
+        DailyLimitReached: On a 429 that names the daily limit.
+    """
+    attempts = 0
+    hour_waits = 0
+    minute_waits = 0
+    while True:
+        pacer.wait()
+        try:
+            return fetch_batch(session, lats, lons, variables, params)
+        except OpenMeteoError as exc:
+            kind = exc.limit_kind
+            if kind == "daily":
+                raise DailyLimitReached(f"Open-Meteo's daily call limit is reached ({exc})") from None
+            if kind == "hourly":
+                hour_waits += 1
+                if hour_waits > MAX_HOUR_WAITS:
+                    LOGGER.warning("Grid batch %d-%d given up after %d hourly-limit waits.",
+                                   start, stop, MAX_HOUR_WAITS)
+                    return None
+                slept = hourly.wait_for_next_hour()
+                LOGGER.warning("Grid batch %d-%d: %s; waited %.0f s for the next hour.",
+                               start, stop, exc, slept)
+                continue
+            if kind == "minutely":
+                minute_waits += 1
+                if minute_waits > MAX_MINUTE_WAITS:
+                    LOGGER.warning("Grid batch %d-%d given up after %d minute-limit waits.",
+                                   start, stop, MAX_MINUTE_WAITS)
+                    return None
+                interval = pacer.slow_down()
+                LOGGER.warning("Grid batch %d-%d: %s; waiting %.0f s, then one request every %.1f s.",
+                               start, stop, exc, RETRY_WAIT_RATE_LIMITED_S, interval)
+                sleep(RETRY_WAIT_RATE_LIMITED_S)
+                continue
+            attempts += 1
+            LOGGER.warning("Grid batch %d-%d attempt %d/%d failed: %s",
+                           start, stop, attempts, MAX_ATTEMPTS, exc)
+            if attempts >= MAX_ATTEMPTS:
+                return None
+            sleep(RETRY_WAIT_OTHER_S)
 
 
 def _parse_batch(answers: list, variables: list) -> tuple[list, dict]:

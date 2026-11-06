@@ -123,14 +123,18 @@ the correlation and evaluation work a real dataset immediately.
 
 The Greece-wide heatmap has its own history load, `--grid-backfill START END`
 (daily frames for every cell, see `data_collection/README.md`, *Greece-wide
-grid*). It spends up to `grid_pass.call_budget` Open-Meteo calls per run and
-exits with code 3 when that is reached, printing the command to continue with
-the next day; six months take about eight evenings. The regular cycles keep
-the grid current from then on.
+grid*). It loads 13 days per run (one chunk, about an hour and a quarter
+including a pause for Open-Meteo's hourly limit), exits with code 3 and
+prints the command to continue with the next day; six months take about
+fifteen evenings. The regular cycles keep the grid current from then on.
 
 `--grid-only` runs a single grid pass (about six minutes) and is the way to
 check the pass after a change, or to fill today's frames without waiting for
-the next scheduled cycle.
+the next scheduled cycle. Open-Meteo allows 5,000 calls per clock hour and
+10,000 a day; a pass is ~3,000 and a backfill chunk ~5,900, so on a day with
+a backfill run nothing else should be started, and a `--grid-only` belongs
+in a different clock hour from the 18:00 cycle. A run that collides waits
+for the next hour by itself, or stops for the day with exit code 3.
 
 The collector image copies `data_collection/` in at build time
 (`Dockerfile.collector`), so after any change there run

@@ -426,13 +426,35 @@ frame. Change the cells and bump the id; frames of different grids never mix.
 100 coordinates per request (`latitude=a,b,...&longitude=...`), the nine
 variables (`alder_pollen`, `birch_pollen`, `grass_pollen`, `mugwort_pollen`,
 `olive_pollen`, `ragweed_pollen`, `dust`, `pm10`, `pm2_5`), two past days and
-five forecast days. The free tier counts every coordinate as one call (10,000
-a day, 5,000 an hour, 600 a minute), so a pass is ~2,955 calls and requests
-are spaced `min_request_interval_s` apart: about six minutes per pass, once a
-day, ~30 % of the daily allowance. A request that fails is retried
-three times (longer after HTTP 429); a batch that fails every time leaves its
-cells NaN and the pass continues. Timestamps are UTC throughout (the requests
-leave Open-Meteo's `timezone` at its GMT default).
+five forecast days. The free tier counts every coordinate as one call, with
+three limits in clock windows: **10,000 a day, 5,000 an hour, 600 a minute**.
+A request of more than 7 days, or more than 10 variables, counts as several
+calls (`request_weight`: one call per 7 days and per 10 variables, measured
+rather than documented: a 14-day backfill request at the pace of the 7-day
+pass was refused as if it cost twice as much). A pass is therefore ~2,955
+calls, a 14-day backfill chunk ~5,910, so:
+
+- requests are spaced by their cost (`request_interval`, never below
+  `min_request_interval_s`): 100 cells every 10.5 s for the 7-day pass, every
+  21 s for 14-day chunks, which keeps either under 600 a minute. A pass takes
+  about six minutes, once a day, ~30 % of the daily allowance;
+- the run counts what it has spent in the current clock hour and, when the
+  next request would pass `hourly_call_limit` (4,800), sleeps until the next
+  hour begins. Two passes never fit in one hour, so a backfill's second chunk
+  waits, and **a pass started by hand in the same hour as the scheduled one
+  will wait too**;
+- a 429 that names the *minute* limit is waited out for a minute and the
+  rest of the run is paced 1.5 times slower; one that names the *hourly*
+  limit (a pass run by hand after another one in the same hour: the run
+  cannot see calls made by another process) is waited out until the next
+  clock hour; neither counts as an attempt. One that names the *daily* limit
+  ends the run (exit code 3 for a backfill, with the command to continue
+  tomorrow). Any other failure is retried three times with a pause. A batch
+  that fails for good leaves its cells NaN and the pass continues, and a
+  later pass fills them (NaN never overwrites a stored value, see below).
+
+Timestamps are UTC throughout (the requests leave Open-Meteo's `timezone` at
+its GMT default).
 
 **Storage** (`grid_store.py`). One document per variable and hour in
 `env_grid_hourly`: the 2,955 values as a zlib-compressed little-endian
@@ -461,29 +483,34 @@ importer's `$setOnInsert` rule.
 | `variables` | Hourly Open-Meteo variables to store (keep at most 10: more weighs each request as several calls). |
 | `past_days`, `forecast_days` | The rolling window: 2 and 5. Two past days make yesterday a complete local day. |
 | `batch_size` | Coordinates per request (100). |
-| `min_request_interval_s` | Seconds between request starts (10.5 keeps 100-cell requests under 600 calls a minute). |
+| `min_request_interval_s` | Floor for the seconds between request starts; the actual spacing grows with the request's cost (10.5 for the 7-day pass, 21 for 14-day chunks). |
+| `hourly_call_limit` | Calls the run allows itself per clock hour (4,800, under Open-Meteo's 5,000); it sleeps until the next hour rather than exceed it. |
 | `hourly_retention_days` | Hourly frames older than this are deleted after each pass (30). |
 | `daily_retention_days` | The same for daily frames (400). |
-| `call_budget` | Calls one run may spend (6,000: two backfill chunks, which with the daily grid pass stays under 10,000); the fetch stops before exceeding it. |
-| `backfill_chunk_days` | Local days per `--grid-backfill` request (13; with the lead-in day that is 14, the most Open-Meteo counts as one call per location). |
+| `call_budget` | Calls one run may spend (6,000: one 14-day backfill chunk of ~5,910, which with the daily grid pass stays under 10,000); a run stops before the chunk that would exceed it. |
+| `backfill_chunk_days` | Local days per `--grid-backfill` request (13; with the lead-in day a 14-day request, weight 2). |
 
 **History.** The map's "months back" view needs daily frames from before the
 collector started. `--grid-backfill START END` loads them for a range of past
 local days, chunk by chunk: each chunk is requested from the day before its
 first day (so every local day is complete), aggregated to daily frames, and
 written; hourly frames are stored only inside the hourly retention window.
-A range of six months is ~45,000 calls, so the run stops cleanly at
-`call_budget` (two chunks, 26 days, a day), exits with code 3 and logs the
+Six months are ~84,000 calls at the 14-day weight, so a run stops cleanly
+at `call_budget` after one chunk (13 days), exits with code 3 and logs the
 command to rerun the next day:
 
 ```bash
 python scheduler.py --grid-backfill 2026-05-01 2026-10-31
-# ... WARNING Call budget reached: ... rerun tomorrow with --grid-backfill 2026-05-27 2026-10-31
+# ... WARNING Stopping for today: ... rerun tomorrow with --grid-backfill 2026-05-14 2026-10-31
 ```
 
-Every chunk is idempotent, so overlapping reruns are harmless. Six months
-take about eight evenings next to the daily grid pass. Open-Meteo's European
-air-quality archive starts in October 2023.
+Every chunk is idempotent, so overlapping reruns are harmless. A chunk is
+more than the hourly allowance, so the run pauses once until the next clock
+hour and takes about an hour and a quarter in all; six months take about
+fifteen evenings next to the daily grid pass. Do not start it in the same
+clock hour as a `--grid-only` pass or the 18:00 cycle: it would only wait,
+and the daily allowance is shared, so one chunk a day is the ceiling anyway.
+Open-Meteo's European air-quality archive starts in October 2023.
 
 **First run checklist.** After `--grid-only`, read the log: the coverage per
 variable (pollen is 0 % outside its season and ends a day or two earlier

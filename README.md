@@ -128,9 +128,16 @@ thesis-allergymap/
     ├── google_pollen_fetcher.py ← Daily pollen UPI (0-5) from the Google Pollen API (primary source)
     ├── pollen_source.py         ← Normalizes both providers; Google primary, Open-Meteo fallback
     ├── mongo_importer.py        ← Imports combined CSVs into MongoDB
+    ├── scheduler.py             ← The scheduled collector: city passes + the Greece-wide grid pass
+    ├── grid_fetcher.py          ← Open-Meteo for every cell of the Greece grid (the heatmap)
+    ├── grid_store.py            ← Stores the grid as hourly / daily frames in MongoDB
+    ├── greece_grid.json         ← The 0.1° grid over Greece (2,955 cells, generated, committed)
+    ├── make_grid.py             ← Builds the grid and frontend/data/greece.geojson from Natural Earth
+    ├── collector_config.json    ← Schedule, scope, grid settings (no secrets)
     ├── tests/                    ← Unit tests (HTTP mocked)
-    ├── README.md                 ← Data-collection-specific notes (hybrid pollen source, scale mapping)
+    ├── README.md                 ← Data-collection-specific notes (hybrid pollen source, grid, scale mapping)
     ├── requirements.txt
+    ├── requirements-dev.txt      ← pytest, mongomock, shapely
     └── output/                ← CSVs and JSON saved here after each fetch
 ```
 
@@ -394,6 +401,22 @@ nothing extra to run. Google's Pollen API is forecast-only with no historical
 endpoint, so its daily UPI values exist only if something captured them on the
 day; that is the collector's main job. Configuration lives in
 `data_collection/collector_config.json`; see `data_collection/README.md`.
+
+Every cycle also runs the **grid pass**: the heatmap variables (six pollen
+species, dust, PM10, PM2.5) for all 2,955 cells of a 0.1° grid over Greece,
+stored as one frame per variable and hour (`env_grid_hourly`) and per
+Europe/Athens day (`env_grid_daily`). The map's months-back view needs daily
+frames from before the collector started:
+
+```bash
+# Daily grid history for a range of past days, in chunks. Stops at the daily
+# Open-Meteo allowance (exit code 3) and prints the command for the next day.
+python scheduler.py --grid-backfill 2026-05-01 2026-10-31
+```
+
+The grid data is the CAMS European model at its native 0.1° (~10 km); see
+`data_collection/README.md`, *Greece-wide grid*, for what that means for the
+map.
 
 ---
 

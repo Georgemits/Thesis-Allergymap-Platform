@@ -1,0 +1,7 @@
+# Test and tooling dependencies for data_collection (not installed in the
+# collector image). Install with: pip install -r requirements-dev.txt
+pytest==9.1.1
+# In-memory stand-in for MongoDB, used by the tests that apply the write rules.
+mongomock==4.3.0
+# Geometry for make_grid.py and its tests (the Greece grid and land boundary).
+shapely==2.2.0

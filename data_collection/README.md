@@ -1,7 +1,10 @@
 # data_collection
 
 Fetches environmental data (weather, pollen, air quality) for the AllergyMap
-platform and imports it into MongoDB (`env_snapshots` collection).
+platform and imports it into MongoDB: one document per city and hour
+(`env_snapshots`), and, for the Greece-wide heatmap, one frame per variable
+and hour over a 0.1-degree grid of the whole country (`env_grid_hourly`,
+`env_grid_daily`; see *Greece-wide grid* below).
 
 ## Files
 
@@ -11,12 +14,17 @@ platform and imports it into MongoDB (`env_snapshots` collection).
 | `google_pollen_fetcher.py`   | Daily pollen **Universal Pollen Index (UPI, 0-5)** from the Google Maps Platform Pollen API. Forecast only, capped at 5 days. Requires `GOOGLE_POLLEN_API_KEY`. |
 | `pollen_source.py`           | Source-agnostic abstraction: normalizes both providers into the `env_snapshots` pollen schema, with Google as primary and automatic Open-Meteo fallback. |
 | `mongo_importer.py`          | Imports combined Open-Meteo CSVs into MongoDB, attaching pollen fields via `pollen_source.py` (`--pollen-source google\|open_meteo`, default `google`). |
-| `scheduler.py`               | **Scheduled collector.** Runs the fetch -> normalise -> upsert pipeline on a daily schedule (`collector_config.json`). Also does one-off backfills (`--backfill N`) and single cron-style runs (`--once`). |
+| `scheduler.py`               | **Scheduled collector.** Runs the fetch -> normalise -> upsert pipeline on a daily schedule (`collector_config.json`): the city passes and the grid pass. Also does one-off backfills (`--backfill N`, `--grid-backfill START END`) and single cron-style runs (`--once`, `--grid-only`). |
+| `grid_fetcher.py`            | Open-Meteo fetcher for the Greece-wide grid: the heatmap variables (six pollen species, dust, PM10, PM2.5) for every cell of `greece_grid.json`, 100 coordinates per request, paced for the free tier. No API key required. |
+| `grid_store.py`              | Writes the grid as frames in MongoDB (`env_grids`, `env_grid_hourly`, `env_grid_daily`): compressed float32 arrays, NaN-preserving merges, Europe/Athens daily aggregates, retention. |
+| `greece_grid.json`           | The grid itself (committed, generated): 2,955 cells of 0.1 degrees covering Greek land and a one-cell coastal ring. Never edited by hand. |
+| `make_grid.py`               | Generates `greece_grid.json` and `frontend/data/greece.geojson` from Natural Earth (public domain). Development-time tool; needs shapely (`requirements-dev.txt`). |
 | `redaction.py`               | Removes secrets (Google API keys, `key=` query values, MongoDB passwords) from any text before it is logged or stored. |
 | `redact_fallback_reasons.py` | One-off maintenance script: removes the Google API key from `pollen_source_fallback_reason` values stored before October 2026. Idempotent, has `--dry-run`. |
 | `collector_config.json`      | Schedule, city scope, retention, and per-pass pollen source for `scheduler.py`. Contains no secrets and is committed so the stack is clone-and-run. |
-| `requirements.txt`           | The five libraries this code imports, plus numpy under pandas, at exact versions. |
-| `tests/`                     | Unit tests for the fetchers, the normalizer, the write rules, the redaction and the clean-up script (HTTP calls and MongoDB mocked, no network/API key needed). |
+| `requirements.txt`           | The libraries this code imports (numpy is used directly by the grid modules), at exact versions. |
+| `requirements-dev.txt`       | Test and tooling dependencies: pytest, mongomock, shapely. |
+| `tests/`                     | Unit tests for the fetchers, the normalizer, the write rules, the redaction, the clean-up script and the grid modules (HTTP calls and MongoDB mocked, no network/API key needed). |
 | `output/`                    | Generated CSV/JSON files (gitignored, regeneratable). |
 
 ## Hybrid pollen source (Google primary, Open-Meteo fallback)
@@ -169,8 +177,10 @@ python -m unittest discover -s tests -v
 
 All HTTP calls are mocked (`unittest.mock`) — no network access or API key
 is required to run the tests. The tests that apply the write rules to a
-database use mongomock, an in-memory stand-in for MongoDB
-(`pip install mongomock`); without it they are skipped and the rest still run.
+database use mongomock, an in-memory stand-in for MongoDB, and the grid
+generator's tests use shapely; both come from `requirements-dev.txt`
+(`pip install -r requirements-dev.txt`). Without them those tests are skipped
+and the rest still run.
 
 ## The two past windows are not the same length
 
@@ -294,7 +304,8 @@ running service, so the platform accumulates an unbroken observational record.
 
 ### What one cycle does
 
-Each cycle runs two passes, both idempotent (upsert on `(city, timestamp)`):
+Each cycle runs three passes, all idempotent (the city passes upsert on
+`(city, timestamp)`, the grid pass on `(variable, timestamp)`):
 
 1. **Forecast pass** — Open-Meteo forecast window with Google's daily UPI
    attached. Google's Pollen API is forecast-only and has **no historical
@@ -305,6 +316,13 @@ Each cycle runs two passes, both idempotent (upsert on `(city, timestamp)`):
    by Open-Meteo's *analysed* values for the same hours, so the collection
    converges towards observed conditions with no manual correction step. This
    is why the two passes use different pollen sources by default.
+3. **Grid pass** — the heatmap variables for every cell of the Greece-wide
+   grid, two past days and five forecast days, stored as hourly and daily
+   frames. See *Greece-wide grid* below. It runs last, so a failure in it
+   never costs the city data; by default only in the 18:00 cycle
+   (`grid_pass.run_at`), because the CAMS forecast is issued once a day and
+   the morning cycle would only repeat the previous run. `--once` always
+   runs it, `--no-grid` never does.
 
 Intermediate CSV/JSON artefacts older than `retention_days` are pruned at the
 end of every cycle. MongoDB is the system of record; those files are
@@ -325,6 +343,7 @@ built-in defaults in `scheduler.DEFAULT_CONFIG` fill the gaps.
 | `forecast_pass` | `{enabled, pollen_source}` — defaults to `google`. |
 | `reanalysis_pass` | `{enabled, days, pollen_source}` — defaults to 3 days of `open_meteo`. |
 | `backfill` | `{days, pollen_source}` — defaults used by `--backfill`. |
+| `grid_pass` | The Greece-wide grid pass; every key is explained under *Greece-wide grid*. |
 
 `MONGO_URI` and `GOOGLE_POLLEN_API_KEY` are **never** read from this file; they
 come from the environment or `.env` (see above).
@@ -347,10 +366,143 @@ python scheduler.py --once --dry-run
 
 # Override the schedule or scope for one run
 python scheduler.py --run-at 06:00,14:00,22:00 --cities Athens,Patras
+
+# One pass over the Greece-wide grid only (about six minutes), then exit
+python scheduler.py --grid-only
+
+# Daily grid history for a range of past days, in chunks (see below)
+python scheduler.py --grid-backfill 2026-05-01 2026-10-31
 ```
 
 Every parameter is overridable from the command line; run
 `python scheduler.py --help` for the full list.
+
+## Greece-wide grid (the allergen heatmap)
+
+The landing map colours the whole of Greece, not ten cities. Its data is the
+same CAMS European air-quality model that `env_snapshots` holds for the
+cities, sampled by Open-Meteo at every cell of a regular grid.
+
+**Resolution.** The CAMS European model has a native resolution of 0.1
+degrees, about 11 km north-south and 9 km east-west over Greece. That is the
+finest information any pollen source offers for the country: a point sampled
+more densely only repeats the value of its cell, so the grid is 0.1 degrees
+and the map interpolates between cell centres for display only. Two places 3
+km apart (Melissia and Penteli, say) fall in the same cell and share one
+value. Google's Pollen API is nominally 1 km but is a daily 0-5 index per
+plant family, and its billing (5,000 free requests a month, then paid) rules
+it out as a grid source; it stays the per-city index.
+
+**The grid** (`greece_grid.json`, made by `make_grid.py`): a 72 x 105 lattice
+over 34.65-41.85 N, 19.25-29.75 E, keeping the 2,039 cells that touch Greek
+land and a ring of 916 sea cells around the coast so that the on-screen
+interpolation has a value on every side of a shoreline. The extent is offset
+by half a cell on purpose: CAMS grid points lie on multiples of 0.1 degrees,
+so every cell centre (34.7, 34.8, ... N; 19.3, 19.4, ... E) is one of them
+and each cell of ours is one cell of the model. (The first version, with
+centres at x.x5, came back with every model point 7 km, the half diagonal
+of a cell, from where it was asked: a systematic shift.) The land polygon is
+Natural Earth 1:10m admin-0 Greece plus the Greek entries of Natural Earth's
+minor-islands layer (Kastellorizo, Agathonisi, Farmakonisi, Othonoi and the
+like are missing from the admin polygon). The same polygon is written to
+`frontend/data/greece.geojson`, which the map clips the heatmap to.
+
+Regenerating (development only, needs shapely):
+
+```bash
+pip install -r requirements-dev.txt
+# From the two Natural Earth files
+# (https://github.com/nvkelso/natural-earth-vector/tree/master/geojson):
+python make_grid.py --countries ne_10m_admin_0_countries.geojson \
+    --minor-islands ne_10m_minor_islands.geojson
+# Or from the committed boundary alone
+python make_grid.py --boundary ../frontend/data/greece.geojson
+```
+
+The grid is identified by `grid_id` (`greece_0.1deg_v2`), stored with every
+frame. Change the cells and bump the id; frames of different grids never mix.
+
+**The pass.** `grid_fetcher.fetch_grid` asks Open-Meteo's air-quality API for
+100 coordinates per request (`latitude=a,b,...&longitude=...`), the nine
+variables (`alder_pollen`, `birch_pollen`, `grass_pollen`, `mugwort_pollen`,
+`olive_pollen`, `ragweed_pollen`, `dust`, `pm10`, `pm2_5`), two past days and
+five forecast days. The free tier counts every coordinate as one call (10,000
+a day, 5,000 an hour, 600 a minute), so a pass is ~2,955 calls and requests
+are spaced `min_request_interval_s` apart: about six minutes per pass, once a
+day, ~30 % of the daily allowance. A request that fails is retried
+three times (longer after HTTP 429); a batch that fails every time leaves its
+cells NaN and the pass continues. Timestamps are UTC throughout (the requests
+leave Open-Meteo's `timezone` at its GMT default).
+
+**Storage** (`grid_store.py`). One document per variable and hour in
+`env_grid_hourly`: the 2,955 values as a zlib-compressed little-endian
+float32 array (`values`, `encoding: "float32le+zlib"`, a few KB), plus
+`coverage`, `is_forecast`, `fetched_at`. One document per variable and
+Europe/Athens calendar day in `env_grid_daily`: the per-cell `mean` and `max`
+over the day's hours, written only for complete days (23-25 hours, allowing
+for DST changes) and only for cells with at least 18 valid hours. The daily
+collection is what lets the map look back months at a small cost: a year of
+daily frames is ~75 MB, a month of hourly frames ~25 MB. `env_grids` holds
+the grid definition, so the backend never reads `greece_grid.json`.
+
+Writes **merge** and never blank: a NaN in a new frame leaves the stored
+value of that cell alone, so a failed batch, or the pollen series ending two
+days before the particulate series, cannot destroy what an earlier pass
+stored. Passes are therefore order-independent, exactly like the city
+importer's `$setOnInsert` rule.
+
+**Configuration** (`collector_config.json`, `grid_pass`):
+
+| Key | Meaning |
+|-----|---------|
+| `enabled` | Run the pass at all (default `true`). |
+| `run_at` | Cycle times (`HH:MM`, from `run_at` above) whose cycle includes the grid pass; `["18:00"]`. `null` means every cycle. |
+| `grid_file` | The grid, relative to this directory. |
+| `variables` | Hourly Open-Meteo variables to store (keep at most 10: more weighs each request as several calls). |
+| `past_days`, `forecast_days` | The rolling window: 2 and 5. Two past days make yesterday a complete local day. |
+| `batch_size` | Coordinates per request (100). |
+| `min_request_interval_s` | Seconds between request starts (10.5 keeps 100-cell requests under 600 calls a minute). |
+| `hourly_retention_days` | Hourly frames older than this are deleted after each pass (30). |
+| `daily_retention_days` | The same for daily frames (400). |
+| `call_budget` | Calls one run may spend (6,000: two backfill chunks, which with the daily grid pass stays under 10,000); the fetch stops before exceeding it. |
+| `backfill_chunk_days` | Local days per `--grid-backfill` request (13; with the lead-in day that is 14, the most Open-Meteo counts as one call per location). |
+
+**History.** The map's "months back" view needs daily frames from before the
+collector started. `--grid-backfill START END` loads them for a range of past
+local days, chunk by chunk: each chunk is requested from the day before its
+first day (so every local day is complete), aggregated to daily frames, and
+written; hourly frames are stored only inside the hourly retention window.
+A range of six months is ~45,000 calls, so the run stops cleanly at
+`call_budget` (two chunks, 26 days, a day), exits with code 3 and logs the
+command to rerun the next day:
+
+```bash
+python scheduler.py --grid-backfill 2026-05-01 2026-10-31
+# ... WARNING Call budget reached: ... rerun tomorrow with --grid-backfill 2026-05-27 2026-10-31
+```
+
+Every chunk is idempotent, so overlapping reruns are harmless. Six months
+take about eight evenings next to the daily grid pass. Open-Meteo's European
+air-quality archive starts in October 2023.
+
+**First run checklist.** After `--grid-only`, read the log: the coverage per
+variable (pollen is 0 % outside its season and ends a day or two earlier
+than the particulates, both expected), the number of failed batches (should
+be 0), and "model grid point at most N km from a cell centre": Open-Meteo
+answers with the centre of the model cell it used, and since the grid is
+aligned with the model's this should be about 0 km. Several km means the
+model grid moved and the grid needs realigning (`make_grid.py`). Then count
+the frames:
+
+```bash
+docker compose exec mongo mongosh allergymap --quiet --eval '
+print("grids:", db.env_grids.countDocuments());
+print("hourly frames:", db.env_grid_hourly.countDocuments());
+print("daily frames:", db.env_grid_daily.countDocuments());
+printjson(db.env_grid_hourly.aggregate([
+  {$group: {_id: "$variable", frames: {$sum: 1}, coverage: {$avg: "$coverage"},
+            first: {$min: "$timestamp"}, last: {$max: "$timestamp"}}}, {$sort: {_id: 1}}]).toArray());'
+```
 
 ### In Docker
 

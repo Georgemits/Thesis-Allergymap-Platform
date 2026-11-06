@@ -112,9 +112,26 @@ so nothing appears in its log between cycles. Useful commands:
 docker compose logs -f collector          # watch it work
 docker compose run --rm collector python scheduler.py --backfill 92
 docker compose run --rm collector python scheduler.py --once
+docker compose run --rm collector python scheduler.py --grid-only
+docker compose run --rm collector python scheduler.py --grid-backfill 2026-05-01 2026-10-31
 docker compose stop collector             # pause collection
 ```
 
 Run the 92-day backfill once when the stack is first brought up: it is the
 widest retroactive window Open-Meteo serves for pollen and dust, and it gives
 the correlation and evaluation work a real dataset immediately.
+
+The Greece-wide heatmap has its own history load, `--grid-backfill START END`
+(daily frames for every cell, see `data_collection/README.md`, *Greece-wide
+grid*). It spends up to `grid_pass.call_budget` Open-Meteo calls per run and
+exits with code 3 when that is reached, printing the command to continue with
+the next day; six months take about eight evenings. The regular cycles keep
+the grid current from then on.
+
+`--grid-only` runs a single grid pass (about six minutes) and is the way to
+check the pass after a change, or to fill today's frames without waiting for
+the next scheduled cycle.
+
+The collector image copies `data_collection/` in at build time
+(`Dockerfile.collector`), so after any change there run
+`docker compose build collector` first, or the old code keeps running.

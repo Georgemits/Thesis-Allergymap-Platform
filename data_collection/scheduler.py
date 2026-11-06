@@ -5,7 +5,7 @@ Runs the environmental data pipeline on a repeating daily schedule so the
 platform accumulates a continuous observational record instead of depending on
 manual, ad-hoc fetches.
 
-Each scheduled *cycle* executes up to two passes:
+Each scheduled *cycle* executes up to three passes:
 
   1. Forecast pass. Fetches the Open-Meteo forecast window and attaches
      Google's daily Universal Pollen Index (UPI) where available. Google's
@@ -19,7 +19,14 @@ Each scheduled *cycle* executes up to two passes:
      analysed values for the same hours. The collection therefore converges
      towards observed conditions with no manual correction step.
 
-Both passes are idempotent: running a cycle twice on the same day leaves the
+  3. Grid pass. Fetches the heatmap variables (six pollen species, dust,
+     PM10, PM2.5) for every cell of the Greece-wide grid (`greece_grid.json`)
+     over the last two days and the coming five, and stores them as hourly
+     and daily frames (`grid_fetcher.py`, `grid_store.py`). The window
+     overlaps the previous cycle's, so analysed hours replace forecast hours
+     here too, and NaN never overwrites a stored value.
+
+All passes are idempotent: running a cycle twice on the same day leaves the
 database in the same state.
 
 Configuration is read from a JSON file (`collector_config.json`, committed
@@ -31,12 +38,17 @@ Usage (CLI):
     python scheduler.py                        # run forever on the configured schedule
     python scheduler.py --once                 # single cycle, then exit (cron / CI)
     python scheduler.py --backfill 92          # one-off historical load, then exit
+    python scheduler.py --grid-only            # one grid pass, then exit
+    python scheduler.py --grid-backfill 2026-05-01 2026-10-31
+                                               # daily grid history, in chunks
     python scheduler.py --run-at 06:00,18:00   # override the schedule for this run
     python scheduler.py --once --dry-run       # fetch and report, write nothing
 
 Exit codes:
     0: success.
     1: configuration error or fatal runtime failure.
+    3: a grid backfill stopped at the daily call budget; rerun it tomorrow
+       from the date printed in the log.
 """
 
 import argparse
@@ -45,12 +57,14 @@ import logging
 import signal
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
 
+import grid_fetcher
+import grid_store
 from mongo_importer import get_mongo_uri, import_dataframe
 from open_meteo_fetcher import GREEK_LOCATIONS, run_for_location
 
@@ -70,9 +84,38 @@ DEFAULT_CONFIG: dict = {
     "forecast_pass": {"enabled": True, "pollen_source": "google"},
     "reanalysis_pass": {"enabled": True, "days": 3, "pollen_source": "open_meteo"},
     "backfill": {"days": 92, "pollen_source": "open_meteo"},
+    "grid_pass": {
+        "enabled": True,
+        "grid_file": "greece_grid.json",
+        # The CAMS European forecast is issued once a day and reaches
+        # Open-Meteo by mid-morning UTC, so the evening cycle sees a new
+        # run and the morning cycle would only repeat the previous one.
+        # Running the grid once a day halves what it costs in calls.
+        "run_at": ["18:00"],
+        "variables": list(grid_fetcher.GRID_VARIABLES),
+        # Two past days so that yesterday is complete in Athens local time
+        # (the window starts at 00:00 UTC), five forecast days: Open-Meteo's
+        # default and the CAMS horizon (pollen stops after four).
+        "past_days": 2,
+        "forecast_days": 5,
+        "batch_size": grid_fetcher.DEFAULT_BATCH_SIZE,
+        "min_request_interval_s": grid_fetcher.MIN_REQUEST_INTERVAL_S,
+        "hourly_retention_days": 30,
+        "daily_retention_days": 400,
+        # Open-Meteo calls one run may spend. A grid backfill of two chunks
+        # (~5,900 calls) plus the daily grid pass (~3,000) stays under the
+        # free tier's 10,000 a day.
+        "call_budget": 6000,
+        # Local days per backfill request; with the one-day lead-in that is
+        # 14 days, the most Open-Meteo counts as a single call per location.
+        "backfill_chunk_days": 13,
+    },
 }
 
 VALID_POLLEN_SOURCES = ("google", "open_meteo")
+
+#: Exit code of a grid backfill that stopped at the call budget.
+EXIT_BUDGET_REACHED = 3
 
 LOGGER = logging.getLogger("allergymap.scheduler")
 
@@ -209,6 +252,71 @@ def validate_config(config: dict) -> None:
             f"Available: {sorted(GREEK_LOCATIONS)}"
         )
 
+    grid = config.get("grid_pass") or {}
+    validate_grid_config(grid)
+    if grid.get("enabled", True) and grid.get("run_at"):
+        cycle_times = {_parse_clock_time(value) for value in run_at}
+        missing = [value for value in grid["run_at"] if _parse_clock_time(value) not in cycle_times]
+        if missing:
+            raise ValueError(f"grid_pass.run_at {missing} are not cycle times in run_at {run_at}.")
+
+
+def _check_int(settings: dict, key: str, low: int, high: int) -> None:
+    """Raise ValueError unless ``settings[key]`` is an int in ``[low, high]``."""
+    value = settings.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ValueError(f"grid_pass.{key} must be an integer between {low} and {high}, got {value!r}")
+
+
+def validate_grid_config(settings: dict) -> None:
+    """Fail fast on a grid pass configuration the collector cannot honour.
+
+    Args:
+        settings: The ``grid_pass`` block of the configuration.
+
+    Raises:
+        ValueError: If any value is malformed or out of range, or the grid
+            file is missing while the pass is enabled.
+    """
+    if not settings.get("enabled", True):
+        return
+    if not resolve_grid_path(settings).exists():
+        raise ValueError(f"grid_pass.grid_file not found: {resolve_grid_path(settings)}")
+
+    run_at = settings.get("run_at")
+    if run_at is not None:
+        if not isinstance(run_at, list) or not run_at:
+            raise ValueError("grid_pass.run_at must be a non-empty list of 'HH:MM' strings, or null.")
+        for value in run_at:
+            _parse_clock_time(value)
+
+    variables = settings.get("variables")
+    if not isinstance(variables, list) or not variables or \
+            not all(isinstance(name, str) and name for name in variables):
+        raise ValueError("grid_pass.variables must be a non-empty list of variable names.")
+
+    _check_int(settings, "past_days", 0, 92)
+    _check_int(settings, "forecast_days", 0, 7)
+    _check_int(settings, "batch_size", 1, 500)
+    _check_int(settings, "hourly_retention_days", 0, 3660)
+    _check_int(settings, "daily_retention_days", 0, 3660)
+    _check_int(settings, "backfill_chunk_days", 1, 13)
+
+    interval = settings.get("min_request_interval_s")
+    if isinstance(interval, bool) or not isinstance(interval, (int, float)) or interval < 0:
+        raise ValueError("grid_pass.min_request_interval_s must be a number >= 0.")
+
+    budget = settings.get("call_budget")
+    if budget is not None and (isinstance(budget, bool) or not isinstance(budget, (int, float))
+                               or budget <= 0):
+        raise ValueError("grid_pass.call_budget must be a positive number, or null for no limit.")
+
+
+def resolve_grid_path(settings: dict) -> Path:
+    """Absolute path of the grid file named in the ``grid_pass`` settings."""
+    configured = Path(settings.get("grid_file") or "greece_grid.json")
+    return configured if configured.is_absolute() else MODULE_DIR / configured
+
 
 def resolve_locations(config: dict) -> dict:
     """Return the {city: coordinates} mapping this run should cover.
@@ -343,13 +451,19 @@ def run_pass(
     return affected
 
 
-def run_cycle(config: dict, mongo_uri: str, dry_run: bool = False) -> int:
-    """Run one full collection cycle: forecast pass, then reanalysis pass.
+def run_cycle(config: dict, mongo_uri: str, dry_run: bool = False,
+              skip_grid: bool = False, slot: str | None = None) -> int:
+    """Run one full collection cycle: forecast, reanalysis, then grid pass.
 
     Args:
         config: The effective configuration.
         mongo_uri: MongoDB connection string.
         dry_run: When true, write nothing to MongoDB.
+        skip_grid: When true, leave the grid pass out of this cycle.
+        slot: The scheduled time ('HH:MM') that triggered this cycle, or
+            None for a cycle started by hand (`--once`). The grid pass runs
+            only in the slots listed in ``grid_pass.run_at``; a cycle
+            started by hand always runs it.
 
     Returns:
         The total number of documents inserted or modified.
@@ -388,7 +502,237 @@ def run_cycle(config: dict, mongo_uri: str, dry_run: bool = False) -> int:
         LOGGER.info("Pruned %d intermediate file(s) older than %s day(s).",
                     pruned, config.get("retention_days"))
 
+    grid = config.get("grid_pass", {})
+    if grid.get("enabled", True) and not skip_grid and grid_runs_in_slot(grid, slot):
+        try:
+            total += run_grid_pass(config, mongo_uri, dry_run=dry_run)
+        except Exception as exc:  # noqa: BLE001 - the city data is already stored
+            LOGGER.exception("Grid pass failed: %s", exc)
+
     LOGGER.info("Cycle complete — %d document(s) affected in total.", total)
+    return total
+
+
+# ---------------------------------------------------------------------------
+# Grid pass (Greece-wide heatmap)
+# ---------------------------------------------------------------------------
+
+def grid_runs_in_slot(settings: dict, slot: str | None) -> bool:
+    """Whether the grid pass belongs to a cycle.
+
+    Args:
+        settings: The ``grid_pass`` configuration block.
+        slot: The cycle's scheduled time, or None for a cycle run by hand.
+
+    Returns:
+        True for a cycle run by hand, for a configuration without
+        ``run_at``, and for a slot that ``run_at`` lists.
+
+    Examples:
+        >>> grid_runs_in_slot({"run_at": ["18:00"]}, "06:00")
+        False
+        >>> grid_runs_in_slot({"run_at": ["18:00"]}, None)
+        True
+    """
+    wanted = settings.get("run_at")
+    if slot is None or not wanted:
+        return True
+    return _parse_clock_time(slot) in {_parse_clock_time(value) for value in wanted}
+
+
+def _log_grid_fetch(label: str, result) -> None:
+    """Log what a grid fetch brought back, variable by variable."""
+    LOGGER.info("[%s] %d hour(s) x %d cell(s), %.0f call(s), %d failed batch(es), "
+                "model grid point at most %.1f km from a cell centre",
+                label, len(result.times), result.n_cells, result.calls_used,
+                result.batches_failed, result.max_offset_km)
+    for variable in result.values:
+        LOGGER.info("[%s] %-15s coverage %5.1f%%", label, variable,
+                    100 * result.coverage(variable))
+
+
+def store_grid_result(db, grid: dict, result, settings: dict, now: datetime, label: str,
+                      daily_dates: tuple | None = None) -> int:
+    """Write a fetch result as hourly and daily frames.
+
+    Args:
+        db: Database.
+        grid: The grid definition.
+        result: A `grid_fetcher.GridFetchResult`.
+        settings: The ``grid_pass`` configuration block.
+        now: Current instant (aware UTC).
+        label: Pass name for the log.
+        daily_dates: ``(first, last)`` ``YYYY-MM-DD`` bounds for the daily
+            frames, or None to store every complete day in the result.
+
+    Returns:
+        Documents inserted or modified.
+    """
+    grid_store.upsert_grid_definition(db, grid, settings["variables"], now)
+    inserted, modified = grid_store.upsert_hourly_frames(
+        db, grid["grid_id"], result.times, result.values, now,
+        not_before=grid_store.hourly_not_before(now, settings.get("hourly_retention_days")),
+    )
+    LOGGER.info("[%s] hourly frames: %d inserted, %d updated", label, inserted, modified)
+
+    frames = grid_store.daily_aggregates(result.times, result.values, settings.get("timezone")
+                                         or grid_store.LOCAL_TIMEZONE)
+    if daily_dates is not None:
+        first, last = daily_dates
+        frames = [frame for frame in frames if first <= frame.date <= last]
+    added, changed = grid_store.upsert_daily_frames(db, grid["grid_id"], frames, now)
+    LOGGER.info("[%s] daily frames: %d inserted, %d updated (%d day(s))",
+                label, added, changed, len({frame.date for frame in frames}))
+    return inserted + modified + added + changed
+
+
+def run_grid_pass(config: dict, mongo_uri: str, dry_run: bool = False,
+                  now: datetime | None = None) -> int:
+    """Fetch the rolling window for every grid cell and store it.
+
+    Args:
+        config: The effective configuration.
+        mongo_uri: MongoDB connection string.
+        dry_run: When true, fetch and report but write nothing.
+        now: Current instant, for tests.
+
+    Returns:
+        Documents inserted or modified (0 on a dry run).
+    """
+    settings = dict(DEFAULT_CONFIG["grid_pass"], **(config.get("grid_pass") or {}))
+    settings.setdefault("timezone", config.get("timezone"))
+    now = now or datetime.now(timezone.utc)
+    grid = grid_fetcher.load_grid(resolve_grid_path(settings))
+    label = "grid"
+    LOGGER.info("[%s] fetching %d variable(s) for %d cell(s): past %d day(s), forecast %d day(s)",
+                label, len(settings["variables"]), len(grid["cells"]),
+                settings["past_days"], settings["forecast_days"])
+
+    result = grid_fetcher.fetch_grid(
+        grid, settings["variables"],
+        past_days=settings["past_days"], forecast_days=settings["forecast_days"],
+        batch_size=settings["batch_size"], min_interval_s=settings["min_request_interval_s"],
+        budget=grid_fetcher.CallBudget(settings.get("call_budget")),
+    )
+    _log_grid_fetch(label, result)
+    if result.empty:
+        LOGGER.warning("[%s] nothing fetched — skipping import.", label)
+        return 0
+    if dry_run:
+        LOGGER.info("[%s] dry run — not writing to MongoDB.", label)
+        return 0
+
+    client, db = grid_store.connect(mongo_uri)
+    try:
+        grid_store.ensure_indexes(db)
+        affected = store_grid_result(db, grid, result, settings, now, label)
+        hourly_gone, daily_gone = grid_store.prune_frames(
+            db, grid["grid_id"], now,
+            settings.get("hourly_retention_days"), settings.get("daily_retention_days"))
+        if hourly_gone or daily_gone:
+            LOGGER.info("[%s] pruned %d hourly and %d daily frame(s).", label, hourly_gone, daily_gone)
+    finally:
+        client.close()
+    return affected
+
+
+def backfill_chunks(start: str, end: str, chunk_days: int) -> list:
+    """Split a date range into consecutive chunks of local days.
+
+    Args:
+        start: First day, ``YYYY-MM-DD``.
+        end: Last day, inclusive.
+        chunk_days: Days per chunk.
+
+    Returns:
+        ``[(first, last), ...]`` as ``YYYY-MM-DD`` strings.
+
+    Examples:
+        >>> backfill_chunks("2026-05-01", "2026-05-20", 13)
+        [('2026-05-01', '2026-05-13'), ('2026-05-14', '2026-05-20')]
+    """
+    first = date.fromisoformat(start)
+    last = date.fromisoformat(end)
+    chunks = []
+    while first <= last:
+        stop = min(first + timedelta(days=chunk_days - 1), last)
+        chunks.append((first.isoformat(), stop.isoformat()))
+        first = stop + timedelta(days=1)
+    return chunks
+
+
+def run_grid_backfill(config: dict, start: str, end: str, mongo_uri: str,
+                      dry_run: bool = False, now: datetime | None = None) -> int:
+    """Load the daily grid history for a date range, chunk by chunk.
+
+    Each chunk is requested from the day before its first local day, so every
+    local day is complete, and only its own days are stored. Hourly frames
+    are stored only inside the hourly retention window; the daily frames are
+    what the map's history view reads. The run shares one call budget across
+    chunks and stops cleanly when it is reached: everything already written
+    stays, and the log names the date to resume from.
+
+    Args:
+        config: The effective configuration.
+        start: First local day, ``YYYY-MM-DD``.
+        end: Last local day, inclusive.
+        mongo_uri: MongoDB connection string.
+        dry_run: When true, fetch and report but write nothing.
+        now: Current instant, for tests.
+
+    Returns:
+        Documents inserted or modified.
+
+    Raises:
+        grid_fetcher.CallBudgetExceeded: When the budget ran out before the
+            range was finished (the message names the resume date).
+    """
+    settings = dict(DEFAULT_CONFIG["grid_pass"], **(config.get("grid_pass") or {}))
+    settings.setdefault("timezone", config.get("timezone"))
+    now = now or datetime.now(timezone.utc)
+    grid = grid_fetcher.load_grid(resolve_grid_path(settings))
+    budget = grid_fetcher.CallBudget(settings.get("call_budget"))
+    chunks = backfill_chunks(start, end, settings["backfill_chunk_days"])
+    LOGGER.info("[grid-backfill] %s..%s in %d chunk(s) of up to %d day(s), budget %s call(s)",
+                start, end, len(chunks), settings["backfill_chunk_days"], settings.get("call_budget"))
+
+    total = 0
+    client = db = None
+    try:
+        for first, last in chunks:
+            label = f"grid-backfill {first}..{last}"
+            lead_in = (date.fromisoformat(first) - timedelta(days=1)).isoformat()
+            resume = (f"Stored up to {lead_in}; rerun tomorrow with "
+                      f"--grid-backfill {first} {end}")
+            # Stop before a chunk the budget cannot cover whole: a chunk that
+            # is cut off half-way is fetched for nothing.
+            _, days = grid_fetcher.window_params(start_date=lead_in, end_date=last)
+            cost = len(grid["cells"]) * grid_fetcher.request_weight(days, len(settings["variables"]))
+            if budget.limit is not None and budget.spent + cost > budget.limit:
+                raise grid_fetcher.CallBudgetExceeded(
+                    f"the next chunk needs {cost:.0f} calls, {budget.limit - budget.spent:.0f} "
+                    f"remain of {budget.limit:.0f}. {resume}")
+            try:
+                result = grid_fetcher.fetch_grid(
+                    grid, settings["variables"], start_date=lead_in, end_date=last,
+                    batch_size=settings["batch_size"],
+                    min_interval_s=settings["min_request_interval_s"], budget=budget,
+                )
+            except grid_fetcher.CallBudgetExceeded as exc:
+                raise grid_fetcher.CallBudgetExceeded(f"{exc}. {resume}") from None
+            _log_grid_fetch(label, result)
+            if result.empty or dry_run:
+                continue
+            if db is None:
+                client, db = grid_store.connect(mongo_uri)
+                grid_store.ensure_indexes(db)
+            total += store_grid_result(db, grid, result, settings, now, label,
+                                       daily_dates=(first, last))
+    finally:
+        if client is not None:
+            client.close()
+    LOGGER.info("[grid-backfill] done — %d document(s) affected, %.0f call(s) spent.",
+                total, budget.spent)
     return total
 
 
@@ -576,13 +920,15 @@ def _handle_stop(signum, _frame) -> None:
     LOGGER.info("Received signal %s — finishing up and exiting.", signum)
 
 
-def run_forever(config: dict, mongo_uri: str, dry_run: bool = False) -> None:
+def run_forever(config: dict, mongo_uri: str, dry_run: bool = False,
+                skip_grid: bool = False) -> None:
     """Run collection cycles on the configured schedule until stopped.
 
     Args:
         config: The effective configuration.
         mongo_uri: MongoDB connection string.
         dry_run: When true, write nothing to MongoDB.
+        skip_grid: When true, cycles leave out the grid pass.
     """
     tz = ZoneInfo(config["timezone"])
     LOGGER.info("Scheduler started — run_at=%s (%s)", config["run_at"], config["timezone"])
@@ -594,7 +940,8 @@ def run_forever(config: dict, mongo_uri: str, dry_run: bool = False) -> None:
         if _STOP_REQUESTED:
             break
         try:
-            run_cycle(config, mongo_uri, dry_run=dry_run)
+            run_cycle(config, mongo_uri, dry_run=dry_run, skip_grid=skip_grid,
+                      slot=upcoming.strftime("%H:%M"))
         except Exception as exc:  # noqa: BLE001 - a bad cycle must not kill the collector
             LOGGER.exception("Cycle failed: %s", exc)
 
@@ -618,6 +965,11 @@ Examples:
   python scheduler.py --fill-weather 2026-05-25 2026-06-19
                                              close the weather-only gap the
                                              92-day backfill leaves behind
+  python scheduler.py --grid-only            one pass over the Greece-wide grid, then exit
+  python scheduler.py --grid-backfill 2026-05-01 2026-10-31
+                                             daily grid history for a date range,
+                                             in chunks, stopping at the call budget
+  python scheduler.py --no-grid              cycles without the grid pass
   python scheduler.py --run-at 06:00,18:00   override the schedule for this run
   python scheduler.py --once --dry-run       fetch and report, write nothing
         """,
@@ -633,6 +985,15 @@ Examples:
                              "'YYYY-MM-DD YYYY-MM-DD' range, then exit. Use this after "
                              "--backfill: the weather endpoint reaches back ~70 days "
                              "while air quality reaches 92")
+    parser.add_argument("--grid-only", action="store_true",
+                        help="Run one grid pass (the Greece-wide heatmap frames) and exit")
+    parser.add_argument("--grid-backfill", nargs=2, metavar=("START", "END"),
+                        help="Load the daily grid history over the 'YYYY-MM-DD YYYY-MM-DD' "
+                             "range of local days, then exit. Spends up to "
+                             "grid_pass.call_budget Open-Meteo calls and exits with code 3 "
+                             "when the budget is reached; rerun from the date it prints")
+    parser.add_argument("--no-grid", action="store_true",
+                        help="Leave the grid pass out of the cycles of this run")
     parser.add_argument("--run-at", metavar="HH:MM[,HH:MM...]",
                         help="Override the daily run times")
     parser.add_argument("--timezone", metavar="TZ",
@@ -683,10 +1044,17 @@ def main() -> None:
             run_weather_fill(config, *args.fill_weather, mongo_uri, dry_run=args.dry_run)
         elif args.backfill:
             run_backfill(config, args.backfill, mongo_uri, dry_run=args.dry_run)
+        elif args.grid_backfill:
+            run_grid_backfill(config, *args.grid_backfill, mongo_uri, dry_run=args.dry_run)
+        elif args.grid_only:
+            run_grid_pass(config, mongo_uri, dry_run=args.dry_run)
         elif args.once:
-            run_cycle(config, mongo_uri, dry_run=args.dry_run)
+            run_cycle(config, mongo_uri, dry_run=args.dry_run, skip_grid=args.no_grid)
         else:
-            run_forever(config, mongo_uri, dry_run=args.dry_run)
+            run_forever(config, mongo_uri, dry_run=args.dry_run, skip_grid=args.no_grid)
+    except grid_fetcher.CallBudgetExceeded as exc:
+        LOGGER.warning("Call budget reached: %s", exc)
+        sys.exit(EXIT_BUDGET_REACHED)
     except Exception as exc:  # noqa: BLE001 - report and exit non-zero for the supervisor
         LOGGER.exception("Fatal error: %s", exc)
         sys.exit(1)
@@ -711,6 +1079,15 @@ def validate_and_build(args: argparse.Namespace) -> dict:
         start, end = (parse_iso_date(value) for value in args.fill_weather)
         if start > end:
             raise ValueError("--fill-weather START must not be after END.")
+    if args.grid_backfill:
+        start, end = (parse_iso_date(value) for value in args.grid_backfill)
+        if start > end:
+            raise ValueError("--grid-backfill START must not be after END.")
+        if end >= datetime.now(timezone.utc).date().isoformat():
+            raise ValueError("--grid-backfill END must be before today; the regular grid "
+                             "pass covers the current days.")
+    if (args.grid_only or args.grid_backfill) and not config.get("grid_pass", {}).get("enabled", True):
+        raise ValueError("grid_pass.enabled is false in the configuration.")
     validate_config(config)
     return config
 

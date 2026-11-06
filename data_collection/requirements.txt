@@ -4,8 +4,8 @@
 # tests pass on exactly these.
 requests==2.34.2
 pandas==3.0.6
-# Not imported by this code. Pinned because pandas is built on it and would
-# otherwise take whatever is newest on the day an image is built.
+# Imported directly by grid_fetcher.py and grid_store.py (the heatmap frames
+# are float32 arrays), and the library pandas is built on.
 numpy==2.4.6
 pymongo==4.18.2
 python-dotenv==1.2.4

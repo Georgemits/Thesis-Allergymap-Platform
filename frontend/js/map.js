@@ -1,404 +1,499 @@
 /**
- * map.js — the landing map (index.html).
+ * map.js — the landing map (index.html): the whole of Greece as a heatmap.
  *
- * Ten Greek cities, coloured by how much of one allergen is estimated to be
- * in the air, for now or for the next two days. Clicking a coloured area (or
- * a city marker, or a row in the ranking) shows the numbers behind the colour.
- *
- * Data: one request, GET /api/env/map?offset_hours=N, which returns every
- * allergen for every city at that hour (backend/app/services/map_snapshot.py).
- * Switching allergen redraws from that response; switching time fetches the
- * other hour once and keeps it.
+ * Data: the Greece-wide grid (backend/app/routes/grid.py). One request gives
+ * the grid and the variables (GET /api/env/grid), one the hours or days
+ * stored for a variable (/times), and one per frame (/hourly, /daily): a
+ * value for every 0.1° cell. js/heatlayer.js paints a frame; this file is
+ * the page around it: the allergen and time controls, the legend, the
+ * readout under the pointer, the details for a clicked point (/point), and
+ * the ten collected cities as markers (GET /api/env/map, for their Google
+ * pollen index).
  *
  * Honesty rules the page keeps:
- * - A value belongs to a city, never to the clicked point. The details say
- *   which city and how far away it is.
- * - Colour intensity uses a fixed scale per allergen (the server's
- *   `reference`), so the same colour means the same amount every day.
+ * - Every value shown belongs to a grid cell (about 11 × 9 km), never to
+ *   the pixel under the pointer; the colour between cell centres is
+ *   interpolation and the legend says so.
+ * - Colours follow published thresholds (the backend sends each variable's
+ *   scale: AAAAI/NAB bands for pollen, European AQI bands for particulates),
+ *   so the same colour means the same level every day, and "high" is only
+ *   ever a published word.
  * - "0" (estimated, none in the air) and "no data" are different things and
- *   are shown differently.
- * - Words like "High" appear only from published scales: Google's pollen
- *   index categories and the European Air Quality Index bands.
+ *   are shown differently; forecast hours are labelled as forecasts.
  */
 (() => {
   const TIME_ZONE = "Europe/Athens";
-  const GREECE_BOUNDS = [[34.7, 19.3], [41.8, 29.7]];
-
-  // Single-hue ramp, light -> dark, ending in the brand blue. Validated as an
-  // ordered scale: monotone lightness, visible steps, light end >= 2:1 on white.
-  const HEAT_GRADIENT = { 0.2: "#8fb9e1", 0.4: "#5a93cc", 0.6: "#2f73b5", 0.8: "#145796", 1.0: "#004380" };
-  const HIT_RADIUS_MAX_M = 80000;
+  const GREECE_BOUNDS = [[34.6, 19.2], [41.9, 29.8]];
+  const BOUNDARY_URL = "data/greece.geojson";
+  const PLAY_INTERVAL_MS = 900;
+  const PREFETCH_FRAMES = 3;
+  const FRAME_CACHE_LIMIT = 240;
 
   const GROUP_LABELS = { pollen: "Pollen", particles: "Dust and particles" };
-
-  // Status tones for the published category scales (text label always shown).
+  const LEVEL_TONES = { none: "neutral", low: "good", moderate: "warn", high: "bad", "very high": "bad" };
   const UPI_TONES = {
     "None": "neutral", "Very Low": "good", "Low": "good",
     "Moderate": "warn", "High": "bad", "Very High": "bad",
   };
-  const AQI_TONES = {
-    "Good": "good", "Fair": "good", "Moderate": "warn",
-    "Poor": "bad", "Very poor": "bad", "Extremely poor": "bad",
+  //: Allergy-profile keys -> the grid variable that measures them.
+  const PROFILE_TO_VARIABLE = {
+    olive_pollen: "olive_pollen", grass_pollen: "grass_pollen", birch_pollen: "birch_pollen",
+    alder_pollen: "alder_pollen", ragweed_pollen: "ragweed_pollen", mugwort_pollen: "mugwort_pollen",
+    saharan_dust: "dust", particulates: "pm10",
   };
 
   const $ = (id) => document.getElementById(id);
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const state = {
-    offset: 0,
-    allergen: null,
-    payloads: {},        // offset -> response
-    profile: {},         // allergen key -> severity, when signed in
-    selectedCity: null,
-    lastDistanceKm: null,
+    def: null,
+    scales: {},             // variable -> GridHeat.scale(...)
+    variable: null,
+    mode: "hourly",         // "hourly" | "daily"
+    stat: "mean",
+    times: { hourly: {}, daily: {} },   // kind -> variable -> items
+    hourIndex: 0,
+    date: null,
+    frames: new Map(),      // key -> frame payload
+    frame: null,            // the frame on screen
+    cities: {},             // offset hours -> /api/env/map payload
+    cityPayload: null,
+    profile: {},
+    point: null,            // {latlng, city?, payload?}
     popup: null,
-    requestId: 0,
+    playing: false,
+    timer: null,
+    requestId: 0,           // frame loads
+    pointRequestId: 0,      // point-details loads
   };
 
   // ── Formatting ───────────────────────────────────────────────────────────
   const timeFormat = new Intl.DateTimeFormat("en-GB", {
-    timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short",
-    hour: "2-digit", minute: "2-digit",
+    timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  });
+  const shortDateFormat = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, day: "numeric", month: "short" });
+  const dayFormat = new Intl.DateTimeFormat("en-GB", {
+    timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short", year: "numeric",
   });
 
-  function formatTime(iso) {
-    const when = new Date(iso);
-    // Newer ICU data abbreviates September as "Sept" in en-GB.
-    return isNaN(when) ? "" : timeFormat.format(when).replace("Sept", "Sep");
+  const fixSept = (text) => text.replace("Sept", "Sep");
+  const formatTime = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : fixSept(timeFormat.format(d)); };
+  const formatShortDate = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : fixSept(shortDateFormat.format(d)); };
+  function formatDay(dateText) {
+    // Noon UTC of that date is the same calendar day in Athens.
+    const d = new Date(`${dateText}T12:00:00Z`);
+    return isNaN(d) ? dateText : fixSept(dayFormat.format(d));
   }
-
   function formatValue(value) {
     if (value === null || value === undefined) return "—";
     const digits = Math.abs(value) < 10 ? 1 : 0;
-    return new Intl.NumberFormat("en-GB", {
-      maximumFractionDigits: digits, minimumFractionDigits: 0,
-    }).format(value);
+    return new Intl.NumberFormat("en-GB", { maximumFractionDigits: digits, minimumFractionDigits: 0 }).format(value);
   }
-
+  function formatCoord(lat, lng) {
+    return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"} ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? "E" : "W"}`;
+  }
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
     if (text !== undefined && text !== null) node.textContent = text;
     return node;
   }
-
-  function badge(text, tone) {
-    return el("span", `badge badge-${tone || "neutral"}`, text);
+  const badge = (text, tone) => el("span", `badge badge-${tone || "neutral"}`, text);
+  function todayInAthens() {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" })
+      .formatToParts(new Date());
+    const get = (type) => parts.find((p) => p.type === type).value;
+    return `${get("year")}-${get("month")}-${get("day")}`;
+  }
+  function shiftDay(dateText, days) {
+    const d = new Date(`${dateText}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
   }
 
   // ── Map ──────────────────────────────────────────────────────────────────
-  const map = L.map("map", {
-    zoomControl: false,
-    minZoom: 5,
-    maxZoom: 12,
-    zoomSnap: 0.5,
-  });
+  const map = L.map("map", { zoomControl: false, minZoom: 5, maxZoom: 13, zoomSnap: 0.5 });
   map.fitBounds(GREECE_BOUNDS);
   L.control.zoom({ position: "topright" }).addTo(map);
   L.control.scale({ position: "bottomright", imperial: false }).addTo(map);
 
+  // OpenStreetMap's standard tiles, in greyscale (CSS on this layer only) so
+  // the green-to-red scale is the only colour on the map. The heat canvas is
+  // blended with "multiply", so place names, roads and coastlines stay
+  // readable through the colour instead of being painted over. (CARTO's
+  // label-free basemaps would be quieter, but their raster tiles need an API
+  // key since September 2026; a free research key could switch to them later.)
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    className: "basemap-tiles",
+    maxZoom: 19, className: "basemap-tiles",
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   }).addTo(map);
-  map.attributionControl.addAttribution("Data: CAMS via Open-Meteo, Google Pollen API");
+  map.attributionControl.addAttribution("Data: CAMS via Open-Meteo");
 
-  /**
-   * Blob size in pixels. Smaller on a narrow map, where the same pixel radius
-   * would merge neighbouring cities into one large, misleading area.
-   */
-  function heatSize() {
-    const scale = Math.max(0, Math.min(1, (map.getSize().x - 360) / 540));
-    return { radius: Math.round(24 + 20 * scale), blur: Math.round(14 + 12 * scale) };
-  }
-
-  // maxZoom: 0 keeps colour intensity the same at every zoom level
-  // (Leaflet.heat otherwise dims points below its maxZoom).
-  const heatLayer = L.heatLayer([], {
-    ...heatSize(),
-    max: 1,
-    maxZoom: 0,
-    minOpacity: 0.12,
-    gradient: HEAT_GRADIENT,
-  }).addTo(map);
-  map.on("resize", () => heatLayer.setOptions(heatSize()));
-
+  let heat = null;                                  // L.GridHeatLayer, once the grid is known
   const markerLayer = L.layerGroup().addTo(map);
   const pointerLayer = L.layerGroup().addTo(map);
   const markers = {};
 
   // ── Data helpers ─────────────────────────────────────────────────────────
-  const payload = () => state.payloads[state.offset];
+  const variableMeta = (key = state.variable) => (state.def?.variables || []).find((v) => v.key === key);
+  const scaleOf = (key = state.variable) => state.scales[key];
+  const hourlyItems = () => state.times.hourly[state.variable] || [];
+  const dailyItems = () => state.times.daily[state.variable] || [];
+  const currentHour = () => hourlyItems()[state.hourIndex] || null;
 
-  function allergenMeta(key = state.allergen) {
-    return (payload()?.allergens || []).find((a) => a.key === key);
+  function levelOf(value, key = state.variable) {
+    const scale = scaleOf(key);
+    if (!scale || value === null || value === undefined) return null;
+    const index = GridHeat.level(scale.edges, value);
+    return { index, name: scale.levels[index] };
   }
 
-  function readingOf(city, key = state.allergen) {
-    return city.readings?.[key] || { value: null };
+  /** Index of the latest stored hour at or before now (or the first one). */
+  function indexOfNow(items) {
+    const now = Date.now();
+    let best = 0;
+    items.forEach((item, i) => { if (new Date(item.timestamp).getTime() <= now) best = i; });
+    return best;
   }
 
-  /** Share of the colour scale a value reaches, 0..1. */
-  function intensity(value, reference) {
-    if (value === null || value === undefined || !reference) return 0;
-    return Math.max(0, Math.min(1, value / reference));
+  function frameKey(kind = state.mode) {
+    if (kind === "hourly") {
+      const item = currentHour();
+      return item ? `h|${state.variable}|${item.timestamp}` : null;
+    }
+    return state.date ? `d|${state.variable}|${state.date}|${state.stat}` : null;
+  }
+
+  async function fetchFrame(key) {
+    if (state.frames.has(key)) return state.frames.get(key);
+    const [kind, variable, when, stat] = key.split("|");
+    const payload = kind === "h"
+      ? await API.getGridHourly(variable, when)
+      : await API.getGridDaily(variable, when, stat);
+    if (state.frames.size >= FRAME_CACHE_LIMIT) state.frames.delete(state.frames.keys().next().value);
+    state.frames.set(key, payload);
+    return payload;
+  }
+
+  /** Fetch the next few hourly frames quietly, so play and the slider feel instant. */
+  function prefetch(count = PREFETCH_FRAMES) {
+    if (state.mode !== "hourly") return;
+    const items = hourlyItems();
+    for (let step = 1; step <= count; step += 1) {
+      const item = items[state.hourIndex + step];
+      if (!item) break;
+      const key = `h|${state.variable}|${item.timestamp}`;
+      if (!state.frames.has(key)) fetchFrame(key).catch(() => {});
+    }
   }
 
   /**
-   * The allergen to open the map on: the pollen that is most pronounced right
-   * now (relative to its own scale), or, out of pollen season, whichever
-   * allergen is most pronounced.
+   * The variable to open the map on: the pollen that is most pronounced in
+   * the cities right now, relative to its published scale, or, out of
+   * pollen season, whichever variable is.
    */
-  function mostPronouncedAllergen(data) {
-    const best = (allergens) => {
+  function mostPronouncedVariable(cityPayload) {
+    const def = state.def;
+    const best = (variables) => {
       let key = null;
       let score = 0;
-      allergens.forEach((a) => {
-        data.cities.forEach((city) => {
-          const s = intensity(readingOf(city, a.key).value, a.reference);
-          if (s > score) {
-            score = s;
-            key = a.key;
-          }
+      variables.forEach((v) => {
+        const high = scaleOf(v.key).edges[2];
+        (cityPayload?.cities || []).forEach((city) => {
+          const value = city.readings?.[v.allergen]?.value;
+          if (value === null || value === undefined) return;
+          const s = value / high;
+          if (s > score) { score = s; key = v.key; }
         });
       });
       return { key, score };
     };
-    const pollen = best(data.allergens.filter((a) => a.group === "pollen"));
+    const pollen = best(def.variables.filter((v) => v.group === "pollen"));
     if (pollen.key && pollen.score >= 0.1) return pollen.key;
-    return best(data.allergens).key || pollen.key || data.allergens[0]?.key || null;
+    return best(def.variables).key || "olive_pollen";
   }
 
-  // ── Rendering ────────────────────────────────────────────────────────────
-  function renderSelect(data) {
+  // ── Rendering: controls ──────────────────────────────────────────────────
+  function renderSelect() {
     const select = $("allergenSelect");
     select.textContent = "";
     const groups = {};
-    data.allergens.forEach((a) => { (groups[a.group] = groups[a.group] || []).push(a); });
+    state.def.variables.forEach((v) => { (groups[v.group] = groups[v.group] || []).push(v); });
     Object.entries(groups).forEach(([group, items]) => {
       const optgroup = el("optgroup");
       optgroup.label = GROUP_LABELS[group] || group;
-      items.forEach((a) => {
-        const mine = state.profile[a.key] ? " · in your profile" : "";
-        const option = el("option", null, `${a.label} (${a.unit})${mine}`);
-        option.value = a.key;
+      items.forEach((v) => {
+        const mine = state.profile[v.allergen] ? " · in your profile" : "";
+        const option = el("option", null, `${v.label} (${v.unit})${mine}`);
+        option.value = v.key;
         optgroup.appendChild(option);
       });
       select.appendChild(optgroup);
     });
-    select.value = state.allergen;
+    select.value = state.variable;
     select.disabled = false;
   }
 
-  function renderTimeControl(data) {
-    const now = new Date(data.now);
-    $("timeControl").querySelectorAll("button").forEach((button) => {
-      const offset = Number(button.dataset.offset);
-      const meta = allergenMeta();
-      const until = meta?.available_until ? new Date(meta.available_until) : null;
-      const reachable = offset === 0 || (until && until >= new Date(now.getTime() + offset * 3600e3 - 3 * 3600e3));
-      button.disabled = !reachable;
-      button.title = reachable ? "" : "No forecast that far ahead for this allergen";
-      button.setAttribute("aria-pressed", String(offset === state.offset));
+  function renderModeControls() {
+    $("modeControl").querySelectorAll("button").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode));
+    });
+    $("hourlyControls").hidden = state.mode !== "hourly";
+    $("dailyControls").hidden = state.mode !== "daily";
+    $("statControl").querySelectorAll("button").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.stat === state.stat));
     });
   }
 
-  function renderLegend(data) {
-    const meta = allergenMeta();
-    const ref = meta?.reference;
-    const unit = meta?.unit || "";
-    $("legendMid").textContent = ref ? `${formatValue(ref / 2)}` : "";
-    $("legendMax").textContent = ref ? `${formatValue(ref)}+ ${unit}` : unit;
-    $("legendNote").textContent = ref
-      ? `Colour reaches full strength at ${formatValue(ref)} ${unit}: the 95th percentile of all non-zero ${meta.label.toLowerCase()} values recorded.`
-      : `No non-zero ${meta ? meta.label.toLowerCase() : "allergen"} values have been recorded yet, so there is no colour scale.`;
+  function renderSlider() {
+    const items = hourlyItems();
+    const slider = $("hourSlider");
+    slider.max = String(Math.max(0, items.length - 1));
+    slider.value = String(state.hourIndex);
+    slider.disabled = items.length < 2;
+    $("playBtn").disabled = items.length < 2;
+    $("nowBtn").disabled = items.length < 2;
+    $("sliderStart").textContent = items.length ? formatShortDate(items[0].timestamp) : "";
+    $("sliderEnd").textContent = items.length ? formatShortDate(items[items.length - 1].timestamp) : "";
+    const item = currentHour();
+    const readout = $("timeReadout");
+    readout.textContent = "";
+    if (item) {
+      readout.append(formatTime(item.timestamp));
+      if (item.is_forecast) readout.append(" ", badge("forecast", "neutral"));
+    } else {
+      readout.textContent = "no hours stored";
+    }
+  }
 
-    const values = data.cities.map((c) => readingOf(c).value);
-    const known = values.filter((v) => v !== null && v !== undefined);
+  function renderDayControls() {
+    const items = dailyItems();
+    const input = $("dayInput");
+    if (items.length) {
+      input.min = items[0].date;
+      input.max = items[items.length - 1].date;
+    }
+    input.value = state.date || "";
+    input.disabled = !items.length;
+    $("dayPrev").disabled = !items.length || state.date <= input.min;
+    $("dayNext").disabled = !items.length || state.date >= input.max;
+  }
+
+  function renderHeader() {
+    const frame = state.frame;
+    const target = $("dataAsOf");
+    target.textContent = "";
+    if (!frame) {
+      target.textContent = state.mode === "hourly"
+        ? "No estimates are stored for this hour." : "No estimates are stored for this day.";
+      return;
+    }
+    if (state.mode === "hourly") {
+      target.append(`${frame.is_forecast ? "Forecast" : "Estimates"} for ${formatTime(frame.timestamp)} (Athens time)`);
+    } else {
+      target.append(`Daily ${frame.stat === "max" ? "maximum" : "mean"} for ${formatDay(frame.date)}`);
+      if (frame.is_forecast) target.append(" ", badge("forecast", "neutral"));
+    }
+  }
+
+  function renderLegend() {
+    const meta = variableMeta();
+    const scale = scaleOf();
+    const bands = $("legendBands");
+    bands.textContent = "";
+    if (!meta || !scale) return;
+    const edges = scale.edges;
+    const ranges = [
+      [0, edges[0]], [edges[0], edges[1]], [edges[1], edges[2]], [edges[2], edges[3]], [edges[3], edges[3] * 2],
+    ];
+    ranges.forEach(([from, to], i) => {
+      const band = el("div", "legend-band");
+      const swatch = el("div", "legend-swatch");
+      swatch.style.background = `linear-gradient(to right, ${scale.css(from)}, ${scale.css(Math.max(from, to - 1e-6))})`;
+      band.appendChild(swatch);
+      band.appendChild(el("span", "legend-level", scale.levels[i]));
+      const tick = i === 0 ? `< ${formatValue(edges[0])}` : i === 4 ? `≥ ${formatValue(edges[3])}` : `${formatValue(from)} – ${formatValue(to)}`;
+      band.appendChild(el("span", "legend-tick", tick));
+      bands.appendChild(band);
+    });
+    bands.setAttribute("aria-label", `Colour scale for ${meta.label}: ${scale.levels.join(", ")}, in ${meta.unit}`);
+    $("legendSource").textContent = `${meta.unit}. Bands: ${meta.scale.source}.`;
+    $("legendNote").textContent = "Each cell of the grid is about 11 × 9 km (the model's resolution); the colour between cell centres is interpolated, not finer data.";
+  }
+
+  function renderStatus() {
     const status = $("mapStatus");
+    const meta = variableMeta();
     let text = "";
-    if (!known.length) {
-      text = `No ${meta?.label.toLowerCase() || "allergen"} estimates for this hour.`;
-    } else if (known.every((v) => v === 0)) {
-      text = `All cities with data report 0 ${unit} of ${meta.label.toLowerCase()} for this hour, so there is nothing to colour.`;
+    if (!state.frame) {
+      text = "Nothing to colour: no frame is stored for this time. Move the slider or pick another day.";
+    } else {
+      const values = state.frame.values.filter((v) => v !== null);
+      if (!values.length) {
+        text = `No ${meta.label.toLowerCase()} estimates in this frame.`;
+      } else if (values.every((v) => v === 0)) {
+        text = `The model estimates 0 ${meta.unit} of ${meta.label.toLowerCase()} everywhere at this time, so the land is shown in the "none" wash.`;
+      } else if (Math.max(...values) < scaleOf().edges[0]) {
+        text = `${meta.label} is below the "low" threshold everywhere at this time.`;
+      }
     }
     status.textContent = text;
     status.hidden = !text;
   }
 
-  function renderHeat(data) {
-    const ref = allergenMeta()?.reference;
-    const points = data.cities
-      .map((city) => [city.lat, city.lon, intensity(readingOf(city).value, ref)])
-      .filter((p) => p[2] > 0);
-    heatLayer.setLatLngs(points);
+  function renderMeta() {
+    const def = state.def;
+    $("estimateNote").textContent = def.note;
+    const sources = $("sourceList");
+    sources.textContent = "";
+    def.sources.forEach((s) => sources.appendChild(el("li", null, s)));
   }
 
-  function markerLabel(city) {
-    const meta = allergenMeta();
-    const reading = readingOf(city);
-    const value = reading.value === null ? "no data" : `${formatValue(reading.value)} ${meta.unit}`;
-    return `${city.city}: ${value}`;
+  // ── Rendering: cities ────────────────────────────────────────────────────
+  /** Hours from now to the frame on screen, clamped to what /api/env/map serves. */
+  function cityOffset() {
+    if (state.mode !== "hourly" || !state.frame) return 0;
+    const hours = Math.round((new Date(state.frame.timestamp).getTime() - Date.now()) / 3600e3);
+    return Math.max(0, Math.min(96, hours));
   }
 
-  function renderMarkers(data) {
-    data.cities.forEach((city) => {
+  async function loadCities() {
+    const offset = cityOffset();
+    if (!state.cities[offset]) {
+      try {
+        state.cities[offset] = await API.getMapReadings(offset);
+      } catch (err) {
+        state.cities[offset] = null;
+      }
+    }
+    state.cityPayload = state.cities[offset];
+  }
+
+  function cityValue(city) {
+    if (!heat || !state.frame) return null;
+    const cell = heat.cellAt(city.lat, city.lon);
+    return cell ? cell.value : null;
+  }
+
+  function renderCities() {
+    const meta = variableMeta();
+    const list = $("cityList");
+    list.textContent = "";
+    list.removeAttribute("aria-busy");
+    const cities = state.cityPayload?.cities || [];
+    const rows = cities.map((city) => ({ city, value: cityValue(city) }))
+      .sort((a, b) => {
+        if (a.value === null && b.value === null) return a.city.city.localeCompare(b.city.city);
+        if (a.value === null) return 1;
+        if (b.value === null) return -1;
+        return b.value - a.value || a.city.city.localeCompare(b.city.city);
+      });
+    const top = scaleOf()?.edges[3] || 1;
+
+    rows.forEach(({ city, value }) => {
+      // Marker
       let marker = markers[city.city];
       if (!marker) {
         marker = L.marker([city.lat, city.lon], {
           keyboard: true,
-          icon: L.divIcon({
-            className: "station-marker",
-            html: '<span class="station-dot"></span>',
-            iconSize: [26, 26],
-            iconAnchor: [13, 13],
-          }),
+          icon: L.divIcon({ className: "station-marker", html: '<span class="station-dot"></span>', iconSize: [26, 26], iconAnchor: [13, 13] }),
         });
-        marker.on("click", () => openCity(city.city, { via: "marker" }));
-        // Leaflet makes the marker focusable, but only turns Enter into a
-        // click for markers with a bound popup; these open their own.
+        marker.on("click", () => openPoint(L.latLng(city.lat, city.lon), { city }));
         marker.on("keydown", (event) => {
           const key = event.originalEvent.key;
-          if (key === "Enter" || key === " ") {
-            event.originalEvent.preventDefault();
-            openCity(city.city, { via: "marker" });
-          }
+          if (key === "Enter" || key === " ") { event.originalEvent.preventDefault(); openPoint(L.latLng(city.lat, city.lon), { city }); }
         });
         marker.addTo(markerLayer);
         markers[city.city] = marker;
       }
-      const label = markerLabel(city);
+      const label = `${city.city}: ${value === null ? "no data" : `${formatValue(value)} ${meta.unit}`}`;
       marker.unbindTooltip();
-      // An element, not a string: Leaflet would insert a string as HTML.
-      marker.bindTooltip(el("span", null, label),
-        { direction: "top", offset: [0, -12], className: "station-tooltip" });
+      marker.bindTooltip(el("span", null, label), { direction: "top", offset: [0, -12], className: "station-tooltip" });
       marker.getElement()?.setAttribute("aria-label", `${label}. Show details.`);
-      marker.getElement()?.classList.toggle("is-selected", city.city === state.selectedCity);
-      marker.getElement()?.classList.toggle("no-data", readingOf(city).value === null);
-    });
-  }
+      marker.getElement()?.classList.toggle("no-data", value === null);
+      marker.getElement()?.classList.toggle("is-selected", state.point?.city?.city === city.city);
 
-  function renderRanking(data) {
-    const meta = allergenMeta();
-    const list = $("cityList");
-    list.textContent = "";
-    list.removeAttribute("aria-busy");
-
-    const rows = [...data.cities].sort((a, b) => {
-      const va = readingOf(a).value;
-      const vb = readingOf(b).value;
-      if (va === null && vb === null) return a.city.localeCompare(b.city);
-      if (va === null) return 1;
-      if (vb === null) return -1;
-      return vb - va || a.city.localeCompare(b.city);
-    });
-
-    rows.forEach((city) => {
-      const reading = readingOf(city);
+      // Ranking row
       const li = el("li");
       const button = el("button", "city-row");
       button.type = "button";
-      button.setAttribute("aria-pressed", String(city.city === state.selectedCity));
-
-      const name = el("span", "city-name", city.city);
+      button.setAttribute("aria-pressed", String(state.point?.city?.city === city.city));
       const bar = el("span", "city-bar");
       bar.setAttribute("aria-hidden", "true");
       const fill = el("span", "city-bar-fill");
-      fill.style.width = `${Math.round(intensity(reading.value, meta?.reference) * 100)}%`;
+      fill.style.width = `${Math.round(Math.max(0, Math.min(1, (value || 0) / top)) * 100)}%`;
+      fill.style.background = value === null ? "transparent" : scaleOf().css(value).replace(/, [\d.]+\)$/, ", 1)");
       bar.appendChild(fill);
-
-      const value = el("span", "city-value");
-      if (reading.value === null) {
-        value.textContent = "no data";
-        value.classList.add("is-missing");
-      } else {
-        value.append(formatValue(reading.value), " ", el("small", null, meta.unit));
-      }
-
-      button.append(name, bar, value);
-      button.addEventListener("click", () => openCity(city.city, { via: "list", fly: true }));
+      const valueCell = el("span", "city-value");
+      if (value === null) { valueCell.textContent = "no data"; valueCell.classList.add("is-missing"); }
+      else valueCell.append(formatValue(value), " ", el("small", null, meta.unit));
+      button.append(el("span", "city-name", city.city), bar, valueCell);
+      button.addEventListener("click", () => openPoint(L.latLng(city.lat, city.lon), { city, fly: true }));
       li.appendChild(button);
       list.appendChild(li);
     });
   }
 
-  function renderMeta(data) {
-    const offsetText = state.offset === 0 ? "Estimates for now" : `Forecast, ${state.offset} h ahead`;
-    $("dataAsOf").textContent = `${offsetText}: ${formatTime(data.at)} (Athens time)`;
-    $("estimateNote").textContent = data.note;
-    const sources = $("sourceList");
-    sources.textContent = "";
-    data.sources.forEach((source) => sources.appendChild(el("li", null, source)));
-  }
-
-  function renderAll() {
-    const data = payload();
-    if (!data) return;
-    renderMeta(data);
-    renderTimeControl(data);
-    renderLegend(data);
-    renderHeat(data);
-    renderMarkers(data);
-    renderRanking(data);
-    if (state.selectedCity) openCity(state.selectedCity, { via: "refresh", keepPopup: true });
-  }
-
-  // ── Details ──────────────────────────────────────────────────────────────
-  /** A published category when there is one (Google's pollen index), else a dash. */
-  function levelCell(reading) {
-    if (reading.upi && reading.upi.category) {
-      return badge(reading.upi.category, UPI_TONES[reading.upi.category]);
+  // ── Hover readout ────────────────────────────────────────────────────────
+  let hoverPending = false;
+  let hoverLatLng = null;
+  function updateHover() {
+    hoverPending = false;
+    const box = $("hoverReadout");
+    if (!heat || !hoverLatLng) { box.hidden = true; return; }
+    const cell = heat.cellAt(hoverLatLng.lat, hoverLatLng.lng);
+    if (!cell || !state.frame) { box.hidden = true; return; }
+    const meta = variableMeta();
+    box.textContent = "";
+    const value = el("span", "hover-value");
+    if (cell.value === null) {
+      value.textContent = "no data";
+    } else {
+      value.append(el("strong", null, formatValue(cell.value)), ` ${meta.unit}`);
+      const level = levelOf(cell.value);
+      if (level) value.append(" ", badge(level.name, LEVEL_TONES[level.name]));
     }
-    const dash = el("span", "muted", "—");
-    dash.title = "No published category for this value";
-    return dash;
+    box.append(el("span", "hover-label", meta.label), value,
+      el("span", "hover-cell", `cell centre ${formatCoord(cell.centre.lat, cell.centre.lng)}`));
+    box.hidden = false;
+  }
+  map.on("mousemove", (event) => {
+    hoverLatLng = event.latlng;
+    if (!hoverPending) { hoverPending = true; requestAnimationFrame(updateHover); }
+  });
+  map.on("mouseout", () => { hoverLatLng = null; $("hoverReadout").hidden = true; });
+
+  // ── Details for a point ──────────────────────────────────────────────────
+  function detailsAllergenRow(variable, reading) {
+    const row = el("tr");
+    if (variable.key === state.variable) row.classList.add("is-selected");
+    const label = el("th", null, variable.label);
+    label.scope = "row";
+    if (state.profile[variable.allergen]) label.appendChild(el("span", "mine-tag", "yours"));
+    const value = el("td", "num");
+    if (!reading || reading.value === null) { value.textContent = "no data"; value.classList.add("muted"); }
+    else value.append(formatValue(reading.value), " ", el("small", null, variable.unit));
+    const level = el("td");
+    if (reading?.level) level.appendChild(badge(reading.level.name, LEVEL_TONES[reading.level.name]));
+    else { const dash = el("span", "muted", "—"); level.appendChild(dash); }
+    row.append(label, value, level);
+    return row;
   }
 
-  function renderDetails(city, distanceKm) {
-    const data = payload();
-    const section = $("cityDetails");
-    $("detailsTitle").textContent = city.city;
-    $("detailsKicker").textContent = distanceKm === null
-      ? "Data point"
-      : `Nearest data point · ${formatValue(distanceKm)} km away`;
-    $("detailsTime").textContent = city.has_data
-      ? `${state.offset === 0 ? "Model estimates" : "Forecast"} for ${formatTime(data.at)} (Athens time).`
-      : "No estimates are stored for this city and hour.";
+  function renderDetails() {
+    const point = state.point;
+    const section = $("pointDetails");
+    if (!point) { section.hidden = true; return; }
+    const meta = variableMeta();
+    const cell = heat ? heat.cellAt(point.latlng.lat, point.latlng.lng) : null;
+
+    $("detailsKicker").textContent = point.city
+      ? "Collected city"
+      : (cell ? `${cell.land ? "Grid cell" : "Coastal sea cell"} · centre ${formatCoord(cell.centre.lat, cell.centre.lng)}` : "Point");
+    $("detailsTitle").textContent = point.city ? point.city.city : formatCoord(point.latlng.lat, point.latlng.lng);
 
     const tbody = $("detailsRows");
     tbody.textContent = "";
-    let lastGroup = null;
-    data.allergens.forEach((meta) => {
-      if (meta.group !== lastGroup) {
-        const groupRow = el("tr", "group-row");
-        const th = el("th", null, GROUP_LABELS[meta.group] || meta.group);
-        th.colSpan = 3;
-        th.scope = "colgroup";
-        groupRow.appendChild(th);
-        tbody.appendChild(groupRow);
-        lastGroup = meta.group;
-      }
-      const reading = readingOf(city, meta.key);
-      const row = el("tr");
-      if (meta.key === state.allergen) row.classList.add("is-selected");
-      const label = el("th", null, meta.label);
-      label.scope = "row";
-      if (state.profile[meta.key]) label.appendChild(el("span", "mine-tag", "yours"));
-      const value = el("td", "num");
-      if (reading.value === null) {
-        value.textContent = "no data";
-        value.classList.add("muted");
-      } else {
-        value.append(formatValue(reading.value), " ", el("small", null, meta.unit));
-        if (reading.path === "air_quality.pm2_5") value.append(el("small", "muted", " (PM2.5)"));
-      }
-      const level = el("td");
-      level.appendChild(levelCell(reading));
-      row.append(label, value, level);
-      tbody.appendChild(row);
-    });
-
     const context = $("detailsContext");
     context.textContent = "";
     const add = (term, ...content) => {
@@ -407,221 +502,351 @@
       dd.append(...content);
       context.appendChild(dd);
     };
-    const aqi = city.air_quality || {};
-    if (aqi.european_aqi !== null && aqi.european_aqi !== undefined) {
-      add("Air quality (European AQI)", `${aqi.european_aqi} `, badge(aqi.band, AQI_TONES[aqi.band]));
+
+    if (!cell) {
+      $("detailsTime").textContent = "This point is outside the grid (open sea or outside Greece): no estimates.";
+      section.hidden = false;
+      return;
     }
-    const weather = city.weather || {};
-    if (weather.temperature_2m !== null && weather.temperature_2m !== undefined) {
-      add("Temperature", `${formatValue(weather.temperature_2m)} °C`);
+
+    if (state.mode === "hourly") {
+      const payload = point.payload;
+      if (!payload) {
+        $("detailsTime").textContent = "Loading…";
+      } else {
+        const stamps = Object.values(payload.readings).map((r) => r.timestamp).filter(Boolean);
+        const when = stamps[0] ? formatTime(stamps[0]) : (currentHour() ? formatTime(currentHour().timestamp) : "");
+        const forecast = Object.values(payload.readings).some((r) => r.is_forecast);
+        $("detailsTime").textContent = `${forecast ? "Forecast" : "Model estimates"} for ${when} (Athens time), for the grid cell containing this point.`;
+        let lastGroup = null;
+        state.def.variables.forEach((variable) => {
+          if (variable.group !== lastGroup) {
+            const groupRow = el("tr", "group-row");
+            const th = el("th", null, GROUP_LABELS[variable.group] || variable.group);
+            th.colSpan = 3; th.scope = "colgroup";
+            groupRow.appendChild(th);
+            tbody.appendChild(groupRow);
+            lastGroup = variable.group;
+          }
+          tbody.appendChild(detailsAllergenRow(variable, payload.readings[variable.key]));
+        });
+        if (payload.nearest_city && !point.city) {
+          add("Nearest collected city", `${payload.nearest_city.name}, ${formatValue(payload.nearest_city.distance_km)} km`);
+        }
+      }
+    } else {
+      const frame = state.frame;
+      $("detailsTime").textContent = frame
+        ? `Daily ${frame.stat === "max" ? "maximum" : "mean"} for ${formatDay(frame.date)}, for the grid cell containing this point. Switch to "Hour by hour" for every allergen at one hour.`
+        : "No frame is stored for this day.";
+      tbody.appendChild(detailsAllergenRow(meta, cell.value === null ? null : { value: cell.value, level: levelOf(cell.value) }));
     }
-    if (weather.relative_humidity_2m !== null && weather.relative_humidity_2m !== undefined) {
-      add("Humidity", `${Math.round(weather.relative_humidity_2m)} %`);
+
+    // Google's pollen index for a collected city (daily, per plant).
+    if (point.city && meta.group === "pollen") {
+      const reading = point.city.readings?.[meta.allergen];
+      if (reading?.upi?.category) {
+        add("Google pollen index", `${meta.label}: `, badge(reading.upi.category, UPI_TONES[reading.upi.category]));
+      } else if (point.city.pollen_source) {
+        add("Google pollen index", point.city.pollen_source === "google" ? "no index for this plant" : "not available");
+      }
     }
-    if (city.pollen_source) {
-      add("Pollen index", city.pollen_source === "google"
-        ? "Google Pollen API" : "not available (Open-Meteo only)");
+    if (!cell.land) {
+      add("Coastal cell", "the centre of this cell lies at sea; it is sampled so that coasts and small islands are covered, and the map colours only the land inside it");
     }
+    add("Resolution", "one value per 0.1° cell (about 11 × 9 km), a model estimate, not a measurement");
     section.hidden = false;
   }
 
-  function popupContent(city, distanceKm) {
-    const meta = allergenMeta();
-    const reading = readingOf(city);
+  function popupContent(latlng, cell) {
+    const meta = variableMeta();
     const box = el("div", "map-popup");
-    box.appendChild(el("p", "popup-kicker", distanceKm === null
-      ? "Data point"
-      : `Nearest data point · ${formatValue(distanceKm)} km away`));
-    box.appendChild(el("h3", "popup-city", city.city));
-
+    box.appendChild(el("p", "popup-kicker", state.point?.city ? "Collected city" : (cell && !cell.land ? "Coastal sea cell" : "Grid cell")));
+    box.appendChild(el("h3", "popup-city", state.point?.city ? state.point.city.city : formatCoord(latlng.lat, latlng.lng)));
     const value = el("p", "popup-value");
-    if (reading.value === null) {
-      value.textContent = "No data";
+    if (!cell || cell.value === null) {
+      value.textContent = cell ? "No data" : "Outside the grid";
       value.classList.add("is-missing");
     } else {
-      value.append(el("span", "popup-number", formatValue(reading.value)), " ",
-        el("span", "popup-unit", meta.unit));
+      value.append(el("span", "popup-number", formatValue(cell.value)), " ", el("span", "popup-unit", meta.unit));
     }
     box.appendChild(value);
-
-    const when = state.offset === 0 ? "estimate" : "forecast";
-    box.appendChild(el("p", "popup-label", `${meta.label} · ${formatTime(payload().at)} · ${when}`));
-    if (reading.upi && reading.upi.category) {
-      box.appendChild(badge(`Pollen index: ${reading.upi.category}`, UPI_TONES[reading.upi.category]));
-    } else if (reading.value === 0) {
-      box.appendChild(badge("None estimated", "neutral"));
-    }
-
-    const more = el("button", "popup-more", "All readings for this city");
+    const when = state.mode === "hourly"
+      ? (state.frame ? `${formatTime(state.frame.timestamp)} · ${state.frame.is_forecast ? "forecast" : "estimate"}` : "")
+      : (state.frame ? `${formatDay(state.frame.date)} · daily ${state.frame.stat}` : "");
+    box.appendChild(el("p", "popup-label", `${meta.label} · ${when}`));
+    const level = cell && cell.value !== null ? levelOf(cell.value) : null;
+    if (level) box.appendChild(badge(level.name, LEVEL_TONES[level.name]));
+    const more = el("button", "popup-more", "All readings here");
     more.type = "button";
     more.addEventListener("click", () => {
-      $("cityDetails").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+      $("pointDetails").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
       $("detailsClose").focus({ preventScroll: true });
     });
     box.appendChild(more);
     return box;
   }
 
-  function findCity(name) {
-    return payload()?.cities.find((c) => c.city === name) || null;
+  /**
+   * Bring the open point up to date with the frame on screen: the popup's
+   * value, and (hour by hour) every variable's reading from the backend.
+   */
+  async function refreshPoint() {
+    const point = state.point;
+    if (!point) return;
+    const cell = heat ? heat.cellAt(point.latlng.lat, point.latlng.lng) : null;
+    if (state.popup && state.popup.isOpen()) state.popup.setContent(popupContent(point.latlng, cell));
+    renderDetails();
+    if (state.mode !== "hourly" || !cell) return;
+    const requestId = ++state.pointRequestId;
+    try {
+      const at = currentHour()?.timestamp || null;
+      const payload = await API.getGridPoint(point.latlng.lat, point.latlng.lng, at);
+      if (requestId !== state.pointRequestId || state.point !== point) return;
+      point.payload = payload;
+    } catch (err) {
+      if (requestId !== state.pointRequestId || state.point !== point) return;
+      $("detailsTime").textContent = `Could not load the readings: ${err.message}`;
+      return;
+    }
+    renderDetails();
   }
 
   /**
-   * Show a city's values in a popup and in the panel.
-   * @param {string} name city
-   * @param {{via?: string, clickLatLng?: L.LatLng, fly?: boolean, keepPopup?: boolean}} options
+   * Show a point's values in a popup and in the panel.
+   * @param {L.LatLng} latlng
+   * @param {{city?: Object, fly?: boolean}} [options]
    */
-  function openCity(name, options = {}) {
-    const city = findCity(name);
-    if (!city) return;
+  function openPoint(latlng, options = {}) {
     $("mapHint").hidden = true;
-    state.selectedCity = name;
-    const cityLatLng = L.latLng(city.lat, city.lon);
+    state.point = { latlng, city: options.city || null, payload: null };
+    const cell = heat ? heat.cellAt(latlng.lat, latlng.lng) : null;
 
-    let distanceKm = null;
-    if (!options.keepPopup) {
-      pointerLayer.clearLayers();
-      if (options.clickLatLng) {
-        distanceKm = map.distance(options.clickLatLng, cityLatLng) / 1000;
-        L.polyline([options.clickLatLng, cityLatLng], {
-          className: "leader-line", interactive: false, weight: 1.5,
-        }).addTo(pointerLayer);
-        L.circleMarker(options.clickLatLng, {
-          className: "click-ring", radius: 5, interactive: false, weight: 2,
-        }).addTo(pointerLayer);
-      }
-      state.popup = L.popup({ autoPanPadding: [24, 24], maxWidth: 280, className: "allergen-popup" })
-        .setLatLng(cityLatLng)
-        .setContent(popupContent(city, distanceKm))
-        .openOn(map);
-      if (options.fly) {
-        const zoom = Math.max(map.getZoom(), 7);
-        if (reduceMotion) map.setView(cityLatLng, zoom);
-        else map.flyTo(cityLatLng, zoom, { duration: 0.6 });
-      }
-    } else {
-      distanceKm = state.lastDistanceKm;
-      if (state.popup && state.popup.isOpen()) {
-        state.popup.setContent(popupContent(city, distanceKm));
-      }
+    pointerLayer.clearLayers();
+    L.circleMarker(latlng, { className: "click-ring", radius: 6, interactive: false, weight: 2 }).addTo(pointerLayer);
+    if (options.fly) {
+      const zoom = Math.max(map.getZoom(), 8);
+      if (reduceMotion) map.setView(latlng, zoom); else map.flyTo(latlng, zoom, { duration: 0.6 });
     }
-    state.lastDistanceKm = distanceKm;
+    state.popup = L.popup({ autoPanPadding: [24, 24], maxWidth: 280, className: "allergen-popup" })
+      .setLatLng(latlng).setContent(popupContent(latlng, cell)).openOn(map);
 
-    renderDetails(city, distanceKm);
-    Object.entries(markers).forEach(([cityName, marker]) => {
-      marker.getElement()?.classList.toggle("is-selected", cityName === name);
-    });
-    $("cityList").querySelectorAll(".city-row").forEach((row) => {
-      row.setAttribute("aria-pressed", String(row.querySelector(".city-name").textContent === name));
-    });
+    renderCities();
+    refreshPoint();
   }
 
   function closeDetails() {
-    state.selectedCity = null;
-    state.lastDistanceKm = null;
-    $("cityDetails").hidden = true;
+    state.point = null;
+    state.popup = null;
+    $("pointDetails").hidden = true;
     pointerLayer.clearLayers();
     map.closePopup();
-    Object.values(markers).forEach((m) => m.getElement()?.classList.remove("is-selected"));
-    $("cityList").querySelectorAll(".city-row").forEach((row) => row.setAttribute("aria-pressed", "false"));
+    renderCities();
   }
 
-  /** How far from a city a click still counts as "on its colour". */
-  function hitRadiusMetres(latlng) {
-    const { radius, blur } = heatSize();
-    const reach = Math.max(24, (radius + blur) * 0.8);
-    const point = map.latLngToContainerPoint(latlng);
-    const edge = map.containerPointToLatLng([point.x + reach, point.y]);
-    return Math.min(HIT_RADIUS_MAX_M, map.distance(latlng, edge));
-  }
-
-  map.on("click", (event) => {
-    const data = payload();
-    if (!data) return;
-    let nearest = null;
-    let nearestDistance = Infinity;
-    data.cities.forEach((city) => {
-      const distance = map.distance(event.latlng, [city.lat, city.lon]);
-      if (distance < nearestDistance) {
-        nearest = city;
-        nearestDistance = distance;
-      }
-    });
-    if (nearest && nearestDistance <= hitRadiusMetres(event.latlng)) {
-      openCity(nearest.city, { via: "map", clickLatLng: event.latlng });
-      return;
-    }
-    closeDetails();
-    state.popup = L.popup({ className: "allergen-popup", maxWidth: 240 })
-      .setLatLng(event.latlng)
-      .setContent(el("p", "popup-empty",
-        "No data point near here. AllergyMap has estimates for 10 Greek cities: pick a coloured area or a city marker."))
-      .openOn(map);
-  });
-
+  map.on("click", (event) => openPoint(event.latlng));
   $("detailsClose").addEventListener("click", closeDetails);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && state.selectedCity) closeDetails();
+    if (event.key === "Escape" && state.point) closeDetails();
   });
 
-  // ── Controls ─────────────────────────────────────────────────────────────
-  function syncUrl() {
-    const params = new URLSearchParams(window.location.search);
-    params.set("allergen", state.allergen);
-    if (state.offset) params.set("t", String(state.offset));
-    else params.delete("t");
-    history.replaceState(null, "", `${window.location.pathname}?${params}`);
-  }
-
-  $("allergenSelect").addEventListener("change", (event) => {
-    state.allergen = event.target.value;
-    syncUrl();
-    renderAll();
-  });
-
-  $("timeControl").addEventListener("click", async (event) => {
-    const button = event.target.closest("button[data-offset]");
-    if (!button || button.disabled) return;
-    const offset = Number(button.dataset.offset);
-    if (offset === state.offset) return;
-    await load(offset);
-  });
-
-  $("retryBtn").addEventListener("click", () => load(state.offset));
-
+  // ── Loading frames ───────────────────────────────────────────────────────
   function setError(message) {
     $("mapError").hidden = !message;
     $("mapErrorText").textContent = message || "";
   }
 
-  async function load(offset) {
+  function renderAll() {
+    renderModeControls();
+    renderSlider();
+    renderDayControls();
+    renderHeader();
+    renderLegend();
+    renderStatus();
+    renderCities();
+    refreshPoint();
+  }
+
+  async function showFrame() {
+    const key = frameKey();
     const requestId = ++state.requestId;
     const panel = $("mapPanel");
     panel.classList.add("is-refreshing");
     setError("");
     try {
-      if (!state.payloads[offset]) {
-        state.payloads[offset] = await API.getMapReadings(offset);
+      let frame = null;
+      if (key) {
+        try {
+          frame = await fetchFrame(key);
+        } catch (err) {
+          if (err.status !== 404) throw err;
+        }
       }
-      if (requestId !== state.requestId) return;   // a newer request won
-      state.offset = offset;
-      const data = payload();
-      if (!state.allergen || !data.allergens.some((a) => a.key === state.allergen)) {
-        state.allergen = mostPronouncedAllergen(data);
+      if (requestId !== state.requestId) return;
+      state.frame = frame;
+      if (heat) {
+        if (frame) heat.setFrame(frame.values, scaleOf()); else heat.clearFrame();
       }
-      renderSelect(data);
       syncUrl();
+      await loadCities();
+      if (requestId !== state.requestId) return;
       renderAll();
+      prefetch();
     } catch (err) {
       if (requestId !== state.requestId) return;
+      state.frame = null;
+      if (heat) heat.clearFrame();
       setError(`Could not load the map data: ${err.message}`);
-      $("cityList").removeAttribute("aria-busy");
+      renderAll();
     } finally {
       if (requestId === state.requestId) panel.classList.remove("is-refreshing");
     }
   }
 
-  /** Signed in with a profile: remember which allergens affect them. */
+  async function loadTimes(kind, variable) {
+    if (!state.times[kind][variable]) {
+      const body = await API.getGridTimes(variable, kind);
+      state.times[kind][variable] = body.items || [];
+    }
+    return state.times[kind][variable];
+  }
+
+  /** After the variable or the mode changed: align the time axis, then show. */
+  async function reposition({ keepTime = true } = {}) {
+    try {
+      if (state.mode === "hourly") {
+        const previous = currentHour()?.timestamp;
+        const items = await loadTimes("hourly", state.variable);
+        let index = indexOfNow(items);
+        if (keepTime && previous) {
+          const found = items.findIndex((item) => item.timestamp === previous);
+          if (found >= 0) index = found;
+        }
+        state.hourIndex = Math.max(0, Math.min(index, items.length - 1));
+      } else {
+        const items = await loadTimes("daily", state.variable);
+        const dates = items.map((item) => item.date);
+        if (!dates.length) state.date = null;
+        else if (!state.date || !dates.includes(state.date)) {
+          // The last day that is not a forecast, else the last day there is.
+          const past = items.filter((item) => !item.is_forecast);
+          state.date = (past.length ? past[past.length - 1] : items[items.length - 1]).date;
+        }
+      }
+    } catch (err) {
+      setError(`Could not load the stored times: ${err.message}`);
+      return;
+    }
+    await showFrame();
+  }
+
+  // ── Controls ─────────────────────────────────────────────────────────────
+  function syncUrl() {
+    const params = new URLSearchParams(window.location.search);
+    params.set("v", state.variable);
+    params.set("mode", state.mode);
+    params.delete("t"); params.delete("d"); params.delete("stat");
+    if (state.mode === "hourly" && currentHour()) params.set("t", currentHour().timestamp);
+    if (state.mode === "daily" && state.date) { params.set("d", state.date); params.set("stat", state.stat); }
+    history.replaceState(null, "", `${window.location.pathname}?${params}`);
+  }
+
+  $("allergenSelect").addEventListener("change", (event) => {
+    state.variable = event.target.value;
+    reposition({ keepTime: true });
+  });
+
+  $("modeControl").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-mode]");
+    if (!button || button.dataset.mode === state.mode) return;
+    stopPlaying();
+    state.mode = button.dataset.mode;
+    renderModeControls();
+    reposition({ keepTime: true });
+  });
+
+  $("statControl").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-stat]");
+    if (!button || button.dataset.stat === state.stat) return;
+    state.stat = button.dataset.stat;
+    renderModeControls();
+    showFrame();
+  });
+
+  let sliderTimer = null;
+  $("hourSlider").addEventListener("input", (event) => {
+    state.hourIndex = Number(event.target.value);
+    renderSlider();
+    clearTimeout(sliderTimer);
+    sliderTimer = setTimeout(showFrame, 120);
+  });
+
+  $("nowBtn").addEventListener("click", () => {
+    stopPlaying();
+    state.hourIndex = indexOfNow(hourlyItems());
+    showFrame();
+  });
+
+  function stopPlaying() {
+    state.playing = false;
+    clearInterval(state.timer);
+    state.timer = null;
+    const button = $("playBtn");
+    button.textContent = "▶";
+    button.setAttribute("aria-pressed", "false");
+    button.setAttribute("aria-label", "Play through the hours");
+  }
+
+  function startPlaying() {
+    const items = hourlyItems();
+    if (items.length < 2) return;
+    state.playing = true;
+    const button = $("playBtn");
+    button.textContent = "❚❚";
+    button.setAttribute("aria-pressed", "true");
+    button.setAttribute("aria-label", "Pause");
+    if (state.hourIndex >= items.length - 1) state.hourIndex = 0;
+    state.timer = setInterval(async () => {
+      if (state.hourIndex >= hourlyItems().length - 1) { stopPlaying(); return; }
+      state.hourIndex += 1;
+      renderSlider();
+      await showFrame();
+    }, PLAY_INTERVAL_MS);
+  }
+
+  $("playBtn").addEventListener("click", () => (state.playing ? stopPlaying() : startPlaying()));
+
+  $("dayInput").addEventListener("change", (event) => {
+    if (!event.target.value) return;
+    state.date = event.target.value;
+    showFrame();
+  });
+  $("dayPrev").addEventListener("click", () => { state.date = shiftDay(state.date, -1); renderDayControls(); showFrame(); });
+  $("dayNext").addEventListener("click", () => { state.date = shiftDay(state.date, 1); renderDayControls(); showFrame(); });
+
+  $("retryBtn").addEventListener("click", () => (state.def ? showFrame() : init()));
+
+  $("locateBtn").addEventListener("click", () => {
+    if (!navigator.geolocation) { setError("Your browser does not share your location."); return; }
+    const button = $("locateBtn");
+    button.disabled = true;
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        button.disabled = false;
+        const latlng = L.latLng(position.coords.latitude, position.coords.longitude);
+        if (heat && !heat.covers(latlng.lat, latlng.lng)) {
+          setError("Your location is outside the grid (the map covers Greece).");
+          return;
+        }
+        if (reduceMotion) map.setView(latlng, 10); else map.flyTo(latlng, 10, { duration: 0.8 });
+        openPoint(latlng);
+      },
+      () => { button.disabled = false; setError("Location access was refused or failed."); },
+      { timeout: 10000, maximumAge: 300000 },
+    );
+  });
+
+  // ── Start ────────────────────────────────────────────────────────────────
   async function loadProfile() {
     const user = await Session.current();
     if (!user) return;
@@ -636,28 +861,50 @@
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   async function init() {
+    setError("");
     const params = new URLSearchParams(window.location.search);
-    const requested = params.get("allergen");
-    const offset = [0, 24, 48].includes(Number(params.get("t"))) ? Number(params.get("t")) : 0;
-
-    // The map is public and must not wait long for the account: the profile
-    // gets a short head start so the first view can already be the
-    // participant's own allergen, and is applied later if it is slower.
     const profile = loadProfile();
-    const prefetch = API.getMapReadings(offset)
-      .then((data) => { state.payloads[offset] = data; })
-      .catch(() => {});   // load() below retries and reports the error
-    await Promise.all([Promise.race([profile, delay(1500)]), prefetch]);
+    let def;
+    try {
+      def = await API.getGridDefinition();
+    } catch (err) {
+      setError(err.status === 503
+        ? "The Greece-wide grid has not been collected yet. The collector's first pass fills it."
+        : `Could not load the grid: ${err.message}`);
+      $("cityList").removeAttribute("aria-busy");
+      return;
+    }
+    state.def = def;
+    def.variables.forEach((v) => { state.scales[v.key] = GridHeat.scale(v.scale.edges); });
+    heat = L.gridHeatLayer(def).addTo(map);
+    fetch(BOUNDARY_URL).then((r) => (r.ok ? r.json() : null)).then((geo) => { if (geo) heat.setMask(geo); }).catch(() => {});
+    renderMeta();
 
-    const mine = () => Object.entries(state.profile).sort((a, b) => b[1] - a[1])[0]?.[0];
-    state.allergen = requested || mine() || null;
-    await load(offset);
+    // Which variable to open on: the URL, the profile, else what is most
+    // pronounced in the cities right now.
+    state.cities[0] = await API.getMapReadings(0).catch(() => null);
+    await Promise.race([profile, delay(1500)]);
+    const mine = Object.entries(state.profile).sort((a, b) => b[1] - a[1]).map(([key]) => PROFILE_TO_VARIABLE[key]).find(Boolean);
+    const requested = params.get("v");
+    state.variable = (def.variables.some((v) => v.key === requested) && requested) || mine || mostPronouncedVariable(state.cities[0]);
+    state.mode = params.get("mode") === "daily" ? "daily" : "hourly";
+    state.stat = params.get("stat") === "max" ? "max" : "mean";
+    state.date = params.get("d") || null;
+    renderSelect();
+    renderModeControls();
+
+    if (state.mode === "hourly") {
+      const items = await loadTimes("hourly", state.variable).catch(() => []);
+      const wanted = params.get("t");
+      const found = wanted ? items.findIndex((item) => item.timestamp === wanted) : -1;
+      state.hourIndex = found >= 0 ? found : indexOfNow(items);
+      await showFrame();
+    } else {
+      await reposition({ keepTime: false });
+    }
 
     await profile;
-    if (payload() && Object.keys(state.profile).length) {
-      renderSelect(payload());
-      renderAll();
-    }
+    if (Object.keys(state.profile).length) { renderSelect(); renderDetails(); }
   }
 
   init();

@@ -136,11 +136,54 @@ const API = (() => {
     getAllergens: () => request("/api/profiles/allergens"),
 
     /**
-     * One reading per city and allergen for the landing map.
-     * @param {number} [offsetHours=0] 0 for now, 24 / 48 for the forecast.
+     * One reading per city and allergen for the landing map's city markers.
+     * @param {number} [offsetHours=0] 0 for now, up to 96 for the forecast.
      */
     getMapReadings: (offsetHours = 0) =>
       request(`/api/env/map?offset_hours=${encodeURIComponent(offsetHours)}`),
+
+    // ── Greece-wide grid (the heatmap) ─────────────────────────────────────
+    /**
+     * The grid definition: cells, variables with their published colour
+     * scales, and which hours and days are stored for each variable.
+     */
+    getGridDefinition: () => request("/api/env/grid"),
+
+    /**
+     * The hours (or days) stored for one variable, oldest first.
+     * @param {string} variable e.g. "olive_pollen"
+     * @param {"hourly"|"daily"} [kind="hourly"]
+     */
+    getGridTimes: (variable, kind = "hourly") =>
+      request(`/api/env/grid/times${query({ variable, kind })}`),
+
+    /**
+     * One hourly frame: the variable's value in every cell at one hour.
+     * @param {string} variable
+     * @param {?string} [at] ISO-8601 instant; the latest frame at or before it
+     *   (within 3 hours) is served. Omit for now.
+     */
+    getGridHourly: (variable, at = null) =>
+      request(`/api/env/grid/hourly${query({ variable, at })}`),
+
+    /**
+     * One daily frame: the day's mean or maximum in every cell.
+     * @param {string} variable
+     * @param {?string} [date] "YYYY-MM-DD" in Europe/Athens; omit for today.
+     * @param {"mean"|"max"} [stat="mean"]
+     */
+    getGridDaily: (variable, date = null, stat = "mean") =>
+      request(`/api/env/grid/daily${query({ variable, date, stat })}`),
+
+    /**
+     * Every variable at one point (the cell it falls in), with the published
+     * level of each value and the nearest collected city.
+     * @param {number} lat
+     * @param {number} lon
+     * @param {?string} [at] ISO-8601 instant; omit for now.
+     */
+    getGridPoint: (lat, lon, at = null) =>
+      request(`/api/env/grid/point${query({ lat, lon, at })}`),
 
     /** Fetch time series for a city over a relative window (last `days` days). */
     getCityTimeseries: (city, days = 7) =>

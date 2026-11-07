@@ -68,4 +68,27 @@ db.createCollection("rate_limits");
 
 db.rate_limits.createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 });
 
+// ── Collection: env_grids / env_grid_hourly / env_grid_daily ──────────────
+// The Greece-wide grid behind the heatmap, written by the collector
+// (data_collection/grid_store.py). env_grids holds the grid definition, keyed
+// by its grid_id as _id. A frame is one document per (grid, variable, hour)
+// or (grid, variable, Europe/Athens day) holding every cell's value as a
+// compressed float32 array. Same keys and directions as the collector's own
+// INDEXES, so the names MongoDB generates match on both sides.
+db.createCollection("env_grids");
+db.createCollection("env_grid_hourly");
+db.createCollection("env_grid_daily");
+
+db.env_grid_hourly.createIndex(
+  { grid_id: 1, variable: 1, timestamp: -1 },
+  { unique: true }
+);
+db.env_grid_hourly.createIndex({ timestamp: -1 });
+
+db.env_grid_daily.createIndex(
+  { grid_id: 1, variable: 1, date: -1 },
+  { unique: true }
+);
+db.env_grid_daily.createIndex({ day_start: -1 });
+
 print("AllergyMap DB initialized with indexes.");

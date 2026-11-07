@@ -14,8 +14,8 @@ dust, temperature) to produce live heatmaps and dashboards.
 Everything runs in Docker. On a machine with Docker Desktop installed:
 
 ```bash
-git clone https://github.com/AIoT-Group-UoP/thesis-allergymap.git
-cd thesis-allergymap/docker
+git clone https://github.com/AIoT-Group-UoP/th-allergymap.git
+cd th-allergymap/docker
 cp .env.example .env          # defaults are fine, no API key needed
 docker compose up --build
 ```
@@ -56,7 +56,7 @@ docker compose logs -f backend
 ## What's Inside
 
 ```
-thesis-allergymap/
+th-allergymap/
 │
 ├── backend/                   ← Flask REST API (Python)
 │   ├── run.py                 ← Start the server with: python run.py
@@ -86,9 +86,10 @@ thesis-allergymap/
 │       │   ├── profiles.py    ← /api/profiles/... (allergy profile)
 │       │   ├── correlations.py ← GET /api/correlations   (symptoms vs environment)
 │       │   ├── reports.py     ← POST/GET /api/reports  (user symptom reports)
-│       │   └── env_data.py    ← GET /api/env/...       (environmental data, landing map)
+│       │   ├── env_data.py    ← GET /api/env/...       (environmental data, landing map)
+│       │   └── grid.py        ← GET /api/env/grid/...  (the Greece-wide heatmap frames)
 │       ├── services/          ← Pure logic: correlation, statistics, time series, risk score,
-│       │                        personal model (ML), map readings,
+│       │                        personal model (ML), map readings, grid frames,
 │       │                        email codes, sessions, mailer
 │       └── utils/
 │           ├── auth.py        ← Sessions and @login_required
@@ -96,18 +97,20 @@ thesis-allergymap/
 │           └── geo.py         ← Location helper functions
 │
 ├── frontend/                  ← The website (plain HTML + JavaScript)
-│   ├── index.html             ← Main page: interactive allergen map (click for values)
+│   ├── index.html             ← Main page: the whole of Greece coloured by allergen, hour by hour or day by day
 │   ├── report.html            ← Form where signed-in users submit their symptoms (VAS tool)
 │   ├── dashboard.html         ← Personal forecast, symptom-environment correlations, charts, date-range picker
 │   ├── login.html             ← Sign in, create an account, reset a password
 │   ├── profile.html           ← Allergy profile and account settings
 │   ├── css/style.css          ← Light clinical theme (WCAG AA contrast-checked, see frontend/README.md)
-│   ├── vendor/                ← Leaflet + Leaflet.heat, copied in (see vendor/README.md)
+│   ├── data/greece.geojson    ← Land boundary the heatmap is clipped to (from make_grid.py)
+│   ├── vendor/                ← Leaflet, copied in (see vendor/README.md)
 │   ├── README.md               ← Frontend-specific notes (design system, contrast notes)
 │   └── js/
 │       ├── api.js             ← Handles all communication with the backend
 │       ├── session.js         ← Who is signed in (asks the server once per page)
-│       ├── map.js             ← The allergen map: colours, click details, city ranking
+│       ├── heatlayer.js       ← Leaflet canvas layer: the grid as a continuous field, clipped to land
+│       ├── map.js             ← The allergen map page: controls, frames, hover/click details, city ranking
 │       ├── auth.js            ← The sign-in page
 │       ├── profile.js         ← Allergy profile, password change, account deletion
 │       ├── navbar.js           ← Shared mobile nav toggle + account menu + alert / demo banners
@@ -166,12 +169,12 @@ whale icon in your taskbar). You don't need to create an account.
 Open PowerShell (or Windows Terminal) and navigate to the `docker` folder:
 
 ```powershell
-cd path\to\thesis-allergymap\docker
+cd path\to\th-allergymap\docker
 ```
 
 For example, if your project is on the Desktop:
 ```powershell
-cd C:\Users\YourName\Desktop\thesis-allergymap\docker
+cd C:\Users\YourName\Desktop\th-allergymap\docker
 ```
 
 **Step 3 — Start everything**
@@ -220,7 +223,7 @@ Open PowerShell and run these commands one by one:
 
 ```powershell
 # Go to the backend folder
-cd path\to\thesis-allergymap\backend
+cd path\to\th-allergymap\backend
 
 # Create a virtual environment (an isolated Python workspace)
 python -m venv .venv
@@ -350,7 +353,7 @@ are kept side by side instead of converted.
 **Run it:**
 
 ```powershell
-cd path\to\thesis-allergymap\data_collection
+cd path\to\th-allergymap\data_collection
 
 # Install dependencies (only needed once)
 pip install -r requirements.txt
@@ -449,6 +452,11 @@ Once the backend is running, you can test these in your browser or with a tool l
 | GET    | `/api/env/latest`                | Latest environmental data for each city       |
 | GET    | `/api/env/city/Athens`           | Time series for Athens (`?days=7`, or `?start_date=&end_date=YYYY-MM-DD`) |
 | GET    | `/api/env/capabilities`          | The range of hours the collection holds (for the dashboard's date pickers), plus the providers' own limits |
+| GET    | `/api/env/grid`                  | The Greece-wide grid behind the heatmap: its cells, the nine variables with their colour scales, and which hours and days are stored for each |
+| GET    | `/api/env/grid/times`            | The hours (or days) stored for one variable (`?variable=olive_pollen&kind=hourly`, or `daily`) |
+| GET    | `/api/env/grid/hourly`           | One hourly frame: a value per grid cell (`?variable=olive_pollen&at=2026-11-06T17:00:00Z`; default now) |
+| GET    | `/api/env/grid/daily`            | One daily frame, the day's mean or maximum per cell (`?variable=dust&date=2026-11-05&stat=mean`, or `max`) |
+| GET    | `/api/env/grid/point`            | Every variable at one point, with its level on the published scale and the nearest city (`?lat=38.05&lon=23.83&at=...`) |
 | GET    | `/api/correlations`              | Symptoms vs environment: every variable against one symptom (`?city=` keeps the reports made in that city, judged from their coordinates) |
 | GET    | `/api/correlations/lags`         | The same analysis at 0/3/6/12/24-hour exposure lags |
 | GET    | `/api/correlations/combinations` | Mean severity per allergen band × temperature or humidity band |

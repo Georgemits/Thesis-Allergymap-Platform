@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AllergyMap — Allergen Map</title>
-  <meta name="description" content="Pollen and Saharan dust across Greece: estimated levels for ten cities, now and for the next two days." />
+  <meta name="description" content="Pollen, Saharan dust and particulates across the whole of Greece: a heatmap of model estimates for every 10 km cell, hour by hour for the coming days and day by day for the past months." />
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -31,7 +31,7 @@
       <header class="panel-head">
         <p class="panel-kicker">Allergen map</p>
         <h1 class="panel-title">Pollen and dust across Greece</h1>
-        <p class="panel-sub" id="dataAsOf">Loading estimates…</p>
+        <p class="panel-sub" id="dataAsOf">Loading the grid…</p>
       </header>
 
       <div class="panel-controls">
@@ -41,12 +41,41 @@
             <option>Loading…</option>
           </select>
         </div>
+
         <div class="control">
-          <span class="control-label" id="timeLabel">Time</span>
-          <div class="segmented" role="group" aria-labelledby="timeLabel" id="timeControl">
-            <button type="button" data-offset="0" aria-pressed="true">Now</button>
-            <button type="button" data-offset="24" aria-pressed="false">+24 h</button>
-            <button type="button" data-offset="48" aria-pressed="false">+48 h</button>
+          <span class="control-label" id="modeLabel">View</span>
+          <div class="segmented segmented-2" role="group" aria-labelledby="modeLabel" id="modeControl">
+            <button type="button" data-mode="hourly" aria-pressed="true">Hour by hour</button>
+            <button type="button" data-mode="daily" aria-pressed="false">Past days</button>
+          </div>
+        </div>
+
+        <div class="control" id="hourlyControls">
+          <div class="time-head">
+            <span class="control-label" id="hourLabel">Hour</span>
+            <span class="time-readout" id="timeReadout" aria-live="polite">—</span>
+          </div>
+          <div class="slider-row">
+            <button type="button" id="playBtn" class="icon-button play-button" aria-label="Play through the hours" aria-pressed="false" disabled>▶</button>
+            <input type="range" id="hourSlider" class="hour-slider" min="0" max="0" value="0" step="1"
+                   aria-labelledby="hourLabel" disabled />
+            <button type="button" id="nowBtn" class="btn-secondary btn-small" disabled>Now</button>
+          </div>
+          <div class="slider-ends" aria-hidden="true">
+            <span id="sliderStart"></span><span id="sliderEnd"></span>
+          </div>
+        </div>
+
+        <div class="control" id="dailyControls" hidden>
+          <label class="control-label" for="dayInput">Day (Athens time)</label>
+          <div class="day-row">
+            <button type="button" id="dayPrev" class="icon-button" aria-label="Previous day">‹</button>
+            <input type="date" id="dayInput" class="control-select" />
+            <button type="button" id="dayNext" class="icon-button" aria-label="Next day">›</button>
+          </div>
+          <div class="segmented segmented-2" role="group" aria-label="Daily statistic" id="statControl">
+            <button type="button" data-stat="mean" aria-pressed="true">Daily mean</button>
+            <button type="button" data-stat="max" aria-pressed="false">Daily maximum</button>
           </div>
         </div>
       </div>
@@ -58,18 +87,16 @@
 
       <section class="panel-section legend-block" aria-labelledby="legendTitle">
         <h2 id="legendTitle" class="section-title">Colour scale</h2>
-        <div class="legend-ramp" aria-hidden="true"></div>
-        <div class="legend-ticks" aria-hidden="true">
-          <span>0</span><span id="legendMid"></span><span id="legendMax"></span>
-        </div>
+        <div class="legend-bands" id="legendBands" role="img" aria-label="Colour scale"></div>
+        <p id="legendSource" class="panel-note"></p>
         <p id="legendNote" class="panel-note"></p>
         <p id="mapStatus" class="panel-status" role="status" hidden></p>
       </section>
 
-      <section id="cityDetails" class="panel-section city-details" aria-labelledby="detailsTitle" hidden>
+      <section id="pointDetails" class="panel-section city-details" aria-labelledby="detailsTitle" hidden>
         <div class="details-head">
           <div>
-            <p class="panel-kicker" id="detailsKicker">Data point</p>
+            <p class="panel-kicker" id="detailsKicker">Point</p>
             <h2 id="detailsTitle" class="details-title"></h2>
           </div>
           <button type="button" id="detailsClose" class="icon-button" aria-label="Close details">×</button>
@@ -77,7 +104,7 @@
         <p id="detailsTime" class="panel-note"></p>
         <div class="table-scroll">
           <table class="readings-table">
-            <caption class="visually-hidden">Estimated allergen levels</caption>
+            <caption class="visually-hidden">Estimated allergen levels at this point</caption>
             <thead>
               <tr><th scope="col">Allergen</th><th scope="col" class="num">Value</th><th scope="col">Level</th></tr>
             </thead>
@@ -104,16 +131,20 @@
 
     <div class="map-stage">
       <div id="map" role="region"
-           aria-label="Map of Greece, coloured by the selected allergen. Select a city marker or a coloured area for its values."></div>
-      <p class="map-hint" id="mapHint">Click a coloured area or a city to see its values.</p>
+           aria-label="Map of Greece, coloured by the selected allergen. Move over the map for values, select a point or a city for details."></div>
+      <p class="map-hint" id="mapHint">Move over the map for values, click a point for details.</p>
+      <button type="button" id="locateBtn" class="map-locate" aria-label="Show my location">
+        <span aria-hidden="true">⌖</span> My location
+      </button>
+      <div id="hoverReadout" class="hover-readout" aria-live="off" hidden></div>
     </div>
   </main>
 
   <script src="vendor/leaflet/leaflet.js"></script>
-  <script src="vendor/leaflet-heat/leaflet-heat.js"></script>
   <script src="js/navbar.js"></script>
   <script src="js/api.js"></script>
   <script src="js/session.js"></script>
+  <script src="js/heatlayer.js"></script>
   <script src="js/map.js"></script>
 </body>
 </html>

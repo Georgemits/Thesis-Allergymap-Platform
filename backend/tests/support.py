@@ -37,6 +37,7 @@ def make_app():
     from app.db_indexes import ensure_indexes
     from app.extensions import mongo
     from app.routes.env_data import clear_map_cache
+    from app.routes.grid import clear_grid_cache
     from app.services import mailer
 
     app = create_app("testing")
@@ -45,6 +46,7 @@ def make_app():
     ensure_indexes(mongo.db)
     mailer.OUTBOX.clear()
     clear_map_cache()
+    clear_grid_cache()
     return app, mongo.db
 
 

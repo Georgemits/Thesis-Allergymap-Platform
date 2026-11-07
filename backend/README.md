@@ -34,6 +34,7 @@ backend/
     │   ├── correlations.py   ← GET /api/correlations[/lags|/combinations|/me|/me/lags|/me/combinations]
     │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/heatmap
     │   ├── env_data.py       ← GET /api/env/latest, /city/<city>, /capabilities, /map
+    │   ├── grid.py           ← GET /api/env/grid[/times|/hourly|/daily|/point] (the Greece-wide heatmap frames)
     │   └── site.py           ← serves frontend/ from the same origin
     ├── services/             ← no Flask, no MongoDB, directly testable
     │   ├── statistics.py      ← Pearson, Spearman, p-values (no SciPy at runtime)
@@ -41,7 +42,8 @@ backend/
     │   ├── timeseries.py      ← hourly snapshots → local days; lag / 3-day / weekly-change features
     │   ├── risk.py            ← risk score: published pollen / air-quality scales × declared severity
     │   ├── personal_model.py  ← per-participant logistic regression learned from their reports, blended with the risk score
-    │   ├── map_snapshot.py    ← what the landing map shows for a given hour
+    │   ├── map_snapshot.py    ← what the landing map shows for a given hour (the ten cities)
+    │   ├── grid_frames.py     ← the grid frames: decoding, the colour scales, cell lookup, payloads
     │   ├── otp.py             ← 6-digit email codes: generation, keyed hashing, expiry rules
     │   ├── sessions.py        ← session tokens and their stored form
     │   └── mailer.py          ← email texts + console / SMTP / Resend / memory backends
@@ -481,6 +483,59 @@ draw and explain it. The logic is `app/services/map_snapshot.py`:
 - Values are model estimates at each city's coordinates, and the response says
   so (`note`, `sources`).
 
+## Greece-wide grid (heatmap frames)
+
+The heatmap reads what the collector's grid pass stores
+(`data_collection/grid_store.py`): for every cell of a 0.1° grid over Greece
+(2,955 cells, `env_grids`), one *frame* per variable and hour
+(`env_grid_hourly`) and one per variable and Europe/Athens day
+(`env_grid_daily`), each a zlib-compressed float32 array in the order of the
+grid's cells. `app/routes/grid.py` serves them; everything that turns a stored
+frame into what the page draws is `app/services/grid_frames.py`, which holds
+no Flask and no MongoDB code. Three decisions there:
+
+- **The colour scales are the risk score's.** A cell is coloured on the same
+  published thresholds the risk score reads a day on (`app/services/risk.py`:
+  the AAAAI National Allergy Bureau bands for pollen, the European Air Quality
+  Index bands for dust and particulates), so the map and a participant's score
+  can never disagree about what "high" means. Every response carries the band
+  edges and names (`scale`); the page paints the gradient between them.
+- **A frame is served as it was stored.** Values are rounded to one decimal
+  (the providers' own precision) and a cell without a value is `null`, never
+  zero. Nothing is interpolated here: smoothing between cell centres is the
+  page's doing, and the page labels it as such.
+- **The hour served is the hour asked for**, taken from the latest stored
+  frame at or before it and never from more than 3 hours earlier -- the same
+  rule as the city map. The response says which hour was stored
+  (`timestamp`) and which was asked for (`requested_at`).
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/env/grid` | The grid (`cells` as `[row, col, land]`, origin and cell size), the nine variables with their labels, units and scales, and `availability`: per variable, the first and last stored hour and day and how many frames there are. The page loads this once. |
+| `GET /api/env/grid/times` | The hours or days stored for one variable, oldest first. `?variable=` (required) and `?kind=hourly` (default) or `daily`. Hourly items carry `timestamp` and `is_forecast`; daily items `date`, `is_forecast` and `hours`. |
+| `GET /api/env/grid/hourly` | One hourly frame. `?variable=` and `?at=` (ISO-8601 date-time, e.g. `2026-11-06T17:00:00Z`; minutes are dropped; default now). Returns `values` (one number or null per cell, in cell order), `timestamp`, `requested_at`, `is_forecast` (the hour is after now), `coverage`, `fetched_at`, `unit` and `scale`. 404 when nothing is stored within 3 hours before that hour. |
+| `GET /api/env/grid/daily` | One daily frame. `?variable=`, `?date=YYYY-MM-DD` (a Europe/Athens calendar day; default today) and `?stat=mean` (default; the pollen scales are defined on daily values) or `max`. Same shape as the hourly frame plus `date`, `day_start`, `hours` and `timezone`. 404 when that day is not stored. |
+| `GET /api/env/grid/point` | Every variable at one point, for the details panel. `?lat=&lon=` and `?at=` as above. Returns the `cell` the point falls in (`index`, `row`, `col`, `land`, `centre`; `null` off the grid), the `nearest_city` of the ten with its distance, and `readings[variable]`: `value`, `unit`, `level` (`index` 0-4 and name on the variable's scale), `timestamp` and `is_forecast`, all null where nothing is stored. |
+
+Bad parameters are a 400 with a message. Before the collector's first grid
+pass there is no grid definition, and every one of these answers 503.
+
+**Caching.** Frames do not change once stored (the next pass replaces a
+forecast hour with an analysed one), so each worker keeps a served frame for
+five minutes and the grid definition with it, and sends a matching
+`Cache-Control: public, max-age=300`. The lists that grow with every pass --
+the stored times and the frames behind a point -- are kept for one minute
+(`max-age=60`). A miss (no grid yet, no frame for that hour or day, nothing at
+a point) is never remembered, so a pass that lands is seen by the next
+request. `clear_grid_cache()` empties the cache; the tests call it through
+`make_app()`.
+
+**Indexes.** The backend creates the same four indexes the collector does
+(`env_grid_hourly`: unique on `grid_id, variable, timestamp`, and
+`timestamp`; `env_grid_daily`: unique on `grid_id, variable, date`, and
+`day_start`), with the same key order and directions, so the two sides never
+build two indexes for one job.
+
 ## Custom date ranges
 
 `GET /api/env/city/<city>` accepts
@@ -508,15 +563,19 @@ python -m unittest discover -s tests -v
 
 Pure-function tests cover `parse_date_range()`, the timestamp serialisation helpers, email/password validation, the
 `public_user` whitelist, email codes, session tokens, the mailer (texts, the
-Resend request and the SMTP exchange, no network), the map readings, the allergy-profile validation,
-the correlation statistics (against reference values from SciPy) and the
-correlation engine's joining, lagging and banding.
+Resend request and the SMTP exchange, no network), the map readings, the grid
+frames (`test_grid_frames.py`: decoding, the scales and band edges, the cell
+lookup on the synthetic and the real grid, `at=` parsing, the payloads), the
+allergy-profile validation, the correlation statistics (against reference
+values from SciPy) and the correlation engine's joining, lagging and banding.
 
 Route-level tests (`test_auth_routes.py`, `test_app_routes.py`,
-`test_correlation_routes.py`, `test_throttle.py`) run the real app against
-**mongomock**, an in-memory MongoDB stand-in: the whole sign-up / sign-in /
-reset / erase cycle, the enumeration and limit rules, the cross-site check, the
-public report fields, the map endpoint, the correlation routes' city scope
+`test_correlation_routes.py`, `test_grid_routes.py`, `test_throttle.py`) run
+the real app against **mongomock**, an in-memory MongoDB stand-in: the whole
+sign-up / sign-in / reset / erase cycle, the enumeration and limit rules, the
+cross-site check, the public report fields, the map endpoint, the grid
+endpoints (frames seeded as the collector writes them, the 3-hour rule, the
+cache and the 503 before the first pass), the correlation routes' city scope
 (judged from the coordinates) and the cleanup script. Install it with
 `pip install -r requirements-dev.txt`; without it those tests are skipped.
 mongomock does not apply `partialFilterExpression` while building an index, so

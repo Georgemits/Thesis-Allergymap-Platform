@@ -24,6 +24,8 @@ from pymongo.errors import OperationFailure, PyMongoError
 
 from .models.allergy_profile import COLLECTION_NAME as PROFILES
 from .models.user import COLLECTION_NAME as USERS
+from .services.grid_frames import DAILY_COLLECTION as GRID_DAILY
+from .services.grid_frames import HOURLY_COLLECTION as GRID_HOURLY
 from .services.otp import COLLECTION_NAME as EMAIL_CODES
 from .services.sessions import COLLECTION_NAME as SESSIONS
 from .utils.throttle import COLLECTION_NAME as RATE_LIMITS
@@ -65,6 +67,18 @@ INDEXES = (
     (EMAIL_CODES, [("email", ASCENDING), ("purpose", ASCENDING)], {"unique": True}),
     (EMAIL_CODES, [("expires_at", ASCENDING)], {"expireAfterSeconds": 0}),
     (RATE_LIMITS, [("expires_at", ASCENDING)], {"expireAfterSeconds": 0}),
+
+    # Greece-wide grid frames (the heatmap). The collector creates the same
+    # four (data_collection/grid_store.py, INDEXES), with the same key order
+    # and directions, so both sides land on one index each and MongoDB's
+    # default names match. One frame per (grid, variable, hour or day); the
+    # single-key ones serve the retention deletes.
+    (GRID_HOURLY, [("grid_id", ASCENDING), ("variable", ASCENDING), ("timestamp", DESCENDING)],
+     {"unique": True}),
+    (GRID_HOURLY, [("timestamp", DESCENDING)], {}),
+    (GRID_DAILY, [("grid_id", ASCENDING), ("variable", ASCENDING), ("date", DESCENDING)],
+     {"unique": True}),
+    (GRID_DAILY, [("day_start", DESCENDING)], {}),
 )
 
 

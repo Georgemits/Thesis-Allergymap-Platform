@@ -10,7 +10,7 @@ session cookie, which the browser only sends to the address that set it.
 
 | Page             | Purpose                                             |
 |-------------------|------------------------------------------------------|
-| `index.html`       | The allergen map: colour by allergen, click for values, city ranking, now / +24 h / +48 h |
+| `index.html`       | The allergen map: the whole of Greece coloured by one allergen (a value per 0.1° cell), hour by hour for the stored days and the forecast, or day by day for the past months; hover for values, click for every allergen at that point; city markers and ranking |
 | `report.html`       | Symptom report form (VAS 0-10 sliders; placed by the browser's location or by a chosen city). Needs sign-in |
 | `dashboard.html`     | "Your forecast" (personal risk for today + 3 days), "Symptoms and environment" (the correlation results, the delays side by side, combinations with temperature or humidity), then the environmental charts (Chart.js) with a relative "Days" window or a custom date-range picker |
 | `profile.html`       | Allergy profile, account (password change, sign out) and data deletion. Needs sign-in |
@@ -23,7 +23,8 @@ session cookie, which the browser only sends to the address that set it.
 | `api.js`          | Thin `fetch` wrapper around the backend API (single source of truth for all endpoint URLs) |
 | `session.js`       | Who is signed in: one `GET /api/auth/me` per page, shared; safe `next` redirects |
 | `navbar.js`         | Shared mobile nav toggle, the account area ("Sign in", or "Sign out"), and the banners under the navbar: "Demo account -- simulated reports", and the high-risk alert |
-| `map.js`           | The allergen map (Leaflet + Leaflet.heat)                     |
+| `heatlayer.js`      | `L.GridHeatLayer`: a Leaflet canvas layer that paints one value per grid cell as a continuous field (bilinear interpolation between cell centres), clipped to the land polygon, with the green-to-red colour scale (`GridHeat.scale`) |
+| `map.js`           | The allergen map page (Leaflet + `heatlayer.js`): controls, frames, hover readout, point details, city markers and ranking |
 | `auth.js`           | The sign-in page's views and flows                            |
 | `profile.js`        | Allergy profile form (built from the API's allergen catalogue), password change, erasure |
 | `report.js`         | Form sliders, where the report was made (browser location, or a city from the list), submission, sign-in gate |
@@ -32,7 +33,9 @@ session cookie, which the browser only sends to the address that set it.
 | `dashboard.js`      | Chart.js charts (pollen, air quality, temperature, humidity, report severity) and date-range picker wiring |
 
 Load order on every page: `navbar.js`, `api.js`, `session.js`, then the page
-script. `vendor/` holds Leaflet and Leaflet.heat (see `vendor/README.md`).
+script (the map loads `heatlayer.js` before `map.js`). `vendor/` holds Leaflet
+(see `vendor/README.md`); `data/greece.geojson` is the land boundary the heat
+layer is clipped to (written by `data_collection/make_grid.py`).
 
 ## Accounts (`js/session.js`, `js/auth.js`)
 
@@ -151,62 +154,87 @@ Until September 2026 the frontend kept an anonymous device id in
 `localStorage` and offered it as a "transfer code" to copy to another device.
 That model, `identity.js`, and the `env.local.js` API-address override are gone.
 
-## The map (`index.html`, `js/map.js`)
+## The map (`index.html`, `js/heatlayer.js`, `js/map.js`)
 
-One request, `GET /api/env/map?offset_hours=0|24|48`, returns every allergen
-for every city at that hour (`backend/app/services/map_snapshot.py`). Switching
-allergen redraws from that response; switching time fetches the other hour
-once and keeps it. The URL records the view (`?allergen=ragweed_pollen&t=24`),
-so a view can be shared.
+Since November 2026 the landing map colours the whole of Greece, not ten
+cities. The colour is one value per cell of a 0.1° grid (about 11 × 9 km;
+2,955 cells, 2,039 of them on land) sampled from the CAMS European air-quality
+model by the collector (`data_collection/README.md`, "Greece-wide grid"). The
+page reads it through `GET /api/env/grid*` (`backend/README.md`, "Greece-wide
+grid (heatmap frames)"):
 
-**Reading a value.** Click a coloured area: the nearest city's values open in a
-popup (anchored on the city, with a thin line back to where you clicked) and in
-the side panel, which lists every allergen, the European AQI band,
-temperature and humidity. A click counts only within the area a city's colour
-covers at the current zoom (at most 80 km); further away the map says there is
-no data point there. City markers are keyboard-focusable (Enter or Space opens
-them, Escape closes), and the ranking list in the panel reaches every value
-without the map at all -- it is the table view of the map.
+| Request | When |
+|---|---|
+| `GET /api/env/grid` | Once: the cells, the land flag per cell, the variables with their colour scales, and what is stored |
+| `GET /api/env/grid/times?variable=&kind=hourly|daily` | Per variable: the stored hours (slider range) or days (date picker range) |
+| `GET /api/env/grid/hourly?variable=&at=` | One frame per slider position (about 15 KB); frames are kept in memory (up to 240) and the next and previous hours are prefetched |
+| `GET /api/env/grid/daily?variable=&date=&stat=mean|max` | One frame per day in "Past days" |
+| `GET /api/env/grid/point?lat=&lon=&at=` | On click: every variable in the clicked cell, with its level and the nearest collected city |
+| `GET /api/env/map?offset_hours=` | The ten cities' own snapshots (markers, Google's pollen index in the details) |
+
+**Two views.** *Hour by hour* is a slider over every stored hour of the
+selected allergen — the recent days and the forecast (up to five days ahead) —
+with a play button (one frame every 0.9 s) and "Now". *Past days* is a date
+picker over the stored daily frames (up to six months back once the backfill
+has run), showing the day's mean or maximum. The URL records the view
+(`?v=olive_pollen&mode=hourly&t=2026-11-06T15:00:00Z`,
+`?v=dust&mode=daily&d=2026-10-20&stat=max`), so a view can be shared.
+
+**Drawing (`heatlayer.js`).** `L.GridHeatLayer` is a canvas layer. For every
+screen pixel it finds the four surrounding cell centres and interpolates
+their values bilinearly (cells without a value are left out of the weights,
+so missing data never reads as zero); the result is clipped to the land
+polygon (`data/greece.geojson`), so the sea stays uncoloured; coastal cells
+whose centre lies at sea are still sampled, so coasts and small islands get a
+colour. Above about 900,000 pixels it paints in 2-pixel steps to keep the
+frame rate. The interpolation is visual only — the legend and the footer say
+that the resolution is the cell, and the hover readout names the cell centre.
+
+**Colour scale.** Five fixed bands per allergen — none, low, moderate, high,
+very high — anchored on published thresholds and shared with the risk model:
+AAAAI National Allergy Bureau for pollen (trees 1/15/90/1500, grasses
+1/5/20/200, weeds 1/10/50/500 grains/m³), the European Air Quality Index for
+PM₁₀ (15/45/120/195 µg/m³) and PM₂.₅ (5/15/50/90), and the PM₁₀ bands for
+Saharan dust. Green → yellow → orange → red (`#2e9e44`, `#f2c200`, `#f28c00`,
+`#d7301f`), a pale grey-green for "none" at lower opacity, and a dark red
+above twice the top edge. The colour is continuous inside a band (so a value
+near a threshold looks near it) and the legend repeats the band edges. The
+same scale colours the ranking bars and the badges.
+
+**Reading a value.** Moving over the map shows the value, its level and the
+cell centre in a readout at the bottom left (desktop only; touch screens tap).
+A click opens a popup on the clicked point and the details panel: in *Hour by
+hour*, every allergen in that cell at the slider's hour with its level; in
+*Past days*, the selected allergen's daily statistic. Clicking a city marker
+does the same for the city and adds Google's pollen index where there is one.
+Markers are keyboard-focusable (Enter or Space opens them, Escape closes), and
+the ranking list reaches every city's value without the map at all.
 
 **What the page will not do.**
 
-- Present a city's value as a measurement at the clicked point. The popup says
-  "nearest data point · 12 km away", and the panel notes that values are model
-  estimates for the city coordinates.
-- Scale colour to the day's highest value. The colour reaches full strength at
-  the allergen's `reference` (the 95th percentile of its stored non-zero
-  values), so a trivial amount never looks severe. The legend states the
-  number.
-- Invent levels. A category badge appears only when the Google Pollen API
-  supplied one (pollen) or for the European AQI band; otherwise the number and
-  its unit stand alone.
-- Blur "no data" into "zero". Zero is a value; missing is "no data", and the
-  legend says which one it is when nothing is coloured.
+- Present an interpolated colour as finer data. The footer, the legend and
+  the details panel all say one value per 0.1° cell, a model estimate.
+- Invent levels: the bands are the published ones, and a missing value is
+  "no data", never "none".
+- Colour the sea, or anywhere outside the grid: a click there says so.
+- Guess at the time range: slider and date picker are bounded by what the
+  backend says is stored, so a fresh installation (one collector pass) simply
+  shows fewer hours.
 
-**Default view.** A signed-in participant with a profile starts on the allergen
-that affects them most (and sees their allergens marked). Otherwise the map
-opens on the pollen that is most pronounced right now relative to its scale,
-or, out of pollen season, whichever allergen is. The map never waits more than
-1.5 s for the account before drawing.
+**Default view.** A signed-in participant with a profile starts on the
+allergen that affects them most (and sees their allergens marked). Otherwise
+the map opens on the pollen that is most pronounced right now relative to its
+scale, or, out of pollen season, whichever allergen is. The map never waits
+more than 1.5 s for the account before drawing.
 
-**Leaflet.heat details.** `maxZoom: 0` keeps intensity the same at every zoom
-(the plugin otherwise dims points below its `maxZoom`). Cities with a zero or
-missing value are left out of the layer, because the plugin paints every point
-at least at `minOpacity`. The blob radius shrinks on narrow maps so neighbouring
-cities do not merge into one misleading area.
-
-**Basemap.** OpenStreetMap's standard tiles, shown in greyscale (CSS filter on
-the tile layer only) so the blue scale is the only colour on the map. CARTO's
-lighter basemaps were considered, but since late August 2026 they show an
-"API key required" watermark without a key. OSM's tile policy requires a
-Referer header, which is why the backend sets
+**Basemap.** OpenStreetMap's standard tiles in greyscale (CSS filter on the
+tile layer only), with the heat canvas blended by `mix-blend-mode: multiply`,
+so place names, roads and coastlines show through the colour instead of being
+covered. CARTO's label-free basemaps would be quieter, but their raster tiles
+have needed an API key since September 2026 (free for research use); the
+switch is a one-line change in `map.js` once a key exists. OSM's tile policy
+requires a Referer header, which is why the backend sets
 `Referrer-Policy: strict-origin-when-cross-origin` and nothing stricter.
-
-**Colour scale.** One hue, light to dark, ending in the brand blue
-(`#8fb9e1 → #5a93cc → #2f73b5 → #145796 → #004380`), validated as an ordered
-ramp: monotone lightness, visible steps, light end at 2.06:1 on white. The
-legend repeats the same stops. The ranking bars use one colour (`#2f73b5`, 4.2:1
-against its track) with the value in text ink beside it.
 
 ## Design system (`css/style.css`)
 

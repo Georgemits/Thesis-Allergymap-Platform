@@ -653,6 +653,7 @@ form[aria-busy="true"] { cursor: progress; }
   display: grid; grid-template-columns: repeat(3, 1fr);
   background: var(--bg-elevated); border-radius: var(--radius-pill); padding: .2rem; gap: .2rem;
 }
+.segmented-2 { grid-template-columns: repeat(2, 1fr); }
 .segmented button {
   border: none; background: transparent; border-radius: var(--radius-pill);
   padding: .4rem .5rem; font: inherit; font-size: var(--font-sm); font-weight: 600;
@@ -674,17 +675,53 @@ form[aria-busy="true"] { cursor: progress; }
   background: var(--bg-elevated); border-radius: var(--radius-sm); padding: .45rem .6rem;
 }
 
-/* Legend: the same single-hue ramp as the map (js/map.js HEAT_GRADIENT);
-   the left end fades out because low values fade out on the map too. */
-.legend-ramp {
-  height: 12px; border-radius: 4px;
-  background: linear-gradient(to right,
-    rgba(143, 185, 225, .15) 0%, #8fb9e1 20%, #5a93cc 40%, #2f73b5 60%, #145796 80%, #004380 100%);
+/* Time controls: the hour slider with play / now, and the day picker. */
+.time-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
+.time-readout { font-size: var(--font-sm); font-weight: 600; color: var(--text-primary); text-align: right; }
+.time-readout .badge { margin-left: .2rem; vertical-align: middle; }
+.slider-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .5rem; }
+.play-button { width: 2rem; height: 2rem; font-size: .8rem; }
+.hour-slider { width: 100%; accent-color: var(--accent); cursor: pointer; margin: 0; }
+.hour-slider:disabled { cursor: not-allowed; opacity: .5; }
+.hour-slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.slider-ends { display: flex; justify-content: space-between; padding: 0 2.6rem 0 2.5rem; font-size: var(--font-xs); color: var(--text-secondary); }
+.day-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .4rem; }
+.day-row .icon-button { width: 2rem; height: 2rem; }
+.day-row input[type="date"] { min-width: 0; }
+
+/* Legend: one band per published level (js/heatlayer.js colours), each
+   showing its own gradient, the level name and the value range. */
+.legend-bands { display: grid; grid-template-columns: repeat(5, 1fr); gap: .25rem; }
+.legend-band { display: grid; gap: .2rem; min-width: 0; }
+.legend-swatch { height: 12px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .06); }
+.legend-level { font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.legend-tick { font-family: var(--font-mono); font-size: .66rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The value under the pointer, pinned to the map's bottom-left corner. */
+.hover-readout {
+  position: absolute; left: .75rem; bottom: 1.6rem; z-index: 500; pointer-events: none;
+  display: grid; gap: .1rem; max-width: calc(100% - 1.5rem);
+  background: rgba(255, 255, 255, .95); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: .45rem .7rem; box-shadow: var(--shadow); font-size: var(--font-xs); color: var(--text-secondary);
 }
-.legend-ticks {
-  display: flex; justify-content: space-between; margin-top: .3rem;
-  font-size: var(--font-xs); color: var(--text-secondary);
+.hover-label { font-weight: 600; text-transform: uppercase; letter-spacing: .06em; font-size: .66rem; }
+.hover-value { font-size: var(--font-sm); color: var(--text-primary); }
+.hover-value strong { font-family: var(--font-mono); font-size: var(--font-lg); font-weight: 600; }
+.hover-value .badge { margin-left: .2rem; vertical-align: middle; }
+.hover-cell { font-family: var(--font-mono); font-size: .66rem; }
+
+.map-locate {
+  position: absolute; right: .75rem; bottom: 2.4rem; z-index: 500;
+  background: rgba(255, 255, 255, .96); border: 1px solid var(--border-firm); border-radius: var(--radius-pill);
+  padding: .4rem .9rem; font: inherit; font-size: var(--font-xs); font-weight: 600; color: var(--accent);
+  box-shadow: var(--shadow); cursor: pointer;
 }
+.map-locate:hover { background: var(--accent-tint); }
+.map-locate:disabled { opacity: .6; cursor: progress; }
+.map-locate:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The heat field multiplies with the greyscale basemap underneath, so labels,
+   roads and coastlines show through the colour rather than being covered. */
+.grid-heat-canvas { image-rendering: auto; mix-blend-mode: multiply; }
 
 /* Ranking: one series, one colour; the value sits at the bar's end in text ink. */
 .city-list { list-style: none; display: grid; gap: .15rem; }
@@ -761,8 +798,9 @@ form[aria-busy="true"] { cursor: progress; }
   box-shadow: var(--shadow); pointer-events: none;
 }
 
-/* Leaflet, restyled to the clinical theme. The OpenStreetMap tiles are shown
-   in greyscale so the blue scale is the only colour on the map. */
+/* Leaflet, restyled to the clinical theme. The basemap is CARTO's light
+   style without labels, slightly desaturated so the heatmap carries the
+   colour; the labels are a separate tile layer drawn above the heatmap. */
 .basemap-tiles { filter: grayscale(1) contrast(.92) brightness(1.04); }
 .leaflet-container { font-family: var(--font-sans); }
 .leaflet-bar a { color: var(--accent); }
@@ -808,6 +846,8 @@ form[aria-busy="true"] { cursor: progress; }
   .map-layout { grid-template-columns: 1fr; height: auto; }
   .map-stage { order: -1; height: 60vh; min-height: 22rem; }
   .map-panel { border-right: none; border-top: 1px solid var(--border); overflow: visible; }
+  .hover-readout { display: none; }   /* touch screens have no hover; tap for details */
+  .legend-level { font-size: .6rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

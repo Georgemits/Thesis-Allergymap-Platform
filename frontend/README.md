@@ -10,7 +10,7 @@ session cookie, which the browser only sends to the address that set it.
 
 | Page             | Purpose                                             |
 |-------------------|------------------------------------------------------|
-| `index.html`       | The allergen map: the whole of Greece coloured by one allergen (a value per 0.1° cell), hour by hour for the stored days and the forecast, or day by day for the past months; hover for values, click for every allergen at that point; city markers and ranking |
+| `index.html`       | The allergen map: the whole of Greece coloured by one allergen (a value per 0.1° cell), hour by hour for the stored days and the forecast, or day by day for the past months; hover for values, click for every allergen at that point; city markers and ranking; measured values from the monitoring stations on request |
 | `report.html`       | Symptom report form (VAS 0-10 sliders; placed by the browser's location or by a chosen city). Needs sign-in |
 | `dashboard.html`     | "Your forecast" (personal risk for today + 3 days), "Symptoms and environment" (the correlation results, the delays side by side, combinations with temperature or humidity), then the environmental charts (Chart.js) with a relative "Days" window or a custom date-range picker |
 | `profile.html`       | Allergy profile, account (password change, sign out) and data deletion. Needs sign-in |
@@ -24,7 +24,7 @@ session cookie, which the browser only sends to the address that set it.
 | `session.js`       | Who is signed in: one `GET /api/auth/me` per page, shared; safe `next` redirects |
 | `navbar.js`         | Shared mobile nav toggle, the account area ("Sign in", or "Sign out"), and the banners under the navbar: "Demo account -- simulated reports", and the high-risk alert |
 | `heatlayer.js`      | `L.GridHeatLayer`: a Leaflet canvas layer that paints one value per grid cell as a continuous field (bilinear interpolation between cell centres), clipped to the land polygon, with the green-to-red colour scale (`GridHeat.scale`) |
-| `map.js`           | The allergen map page (Leaflet + `heatlayer.js`): controls, frames, hover readout, point details, city markers and ranking |
+| `map.js`           | The allergen map page (Leaflet + `heatlayer.js`): controls, frames, hover readout, point details, city markers and ranking, and the measuring-station squares |
 | `auth.js`           | The sign-in page's views and flows                            |
 | `profile.js`        | Allergy profile form (built from the API's allergen catalogue), password change, erasure |
 | `report.js`         | Form sliders, where the report was made (browser location, or a city from the list), submission, sign-in gate |
@@ -171,6 +171,8 @@ grid (heatmap frames)"):
 | `GET /api/env/grid/daily?variable=&date=&stat=mean|max` | One frame per day in "Past days" |
 | `GET /api/env/grid/point?lat=&lon=&at=` | On click: every variable in the clicked cell, with its level and the nearest collected city |
 | `GET /api/env/map?offset_hours=` | The ten cities' own snapshots (markers, Google's pollen index in the details) |
+| `GET /api/env/stations?variable=&at=` | With "Measuring stations" on: every station measuring the variable, its hourly mean at the slider's hour and the model's value for its cell |
+| `GET /api/env/stations/<id>?variable=&hours=48` | On clicking a station: its last 48 h, summarised in one line of the details |
 
 **Two views.** *Hour by hour* is a slider over every stored hour of the
 selected allergen — the recent days and the forecast (up to five days ahead) —
@@ -210,10 +212,44 @@ does the same for the city and adds Google's pollen index where there is one.
 Markers are keyboard-focusable (Enter or Space opens them, Escape closes), and
 the ranking list reaches every city's value without the map at all.
 
+**Measuring stations.** The field is a model; the squares are measurements.
+With the "Measuring stations" box ticked (under the time controls; `&st=1`
+in the URL), the page asks `GET /api/env/stations?variable=&at=` for the
+slider's hour, every time the hour or the allergen changes (debounced, and
+guarded by a request id like the frames), and draws one 12 px square per
+station that reported a value within 3 hours of that hour — the hourly means
+of the Greek national air-quality network (ΕΔΠΑΡ, Ministry of Environment),
+as redistributed by OpenAQ from the EEA feed. A square is filled with the
+*measured* value's colour on the same scale as the field (opaque, with a
+dark border and a white halo, so it reads on any field colour and is a
+different shape from the round city dots, which shrink while squares are
+on), and where squares overlap at the national zoom the higher value is on
+top. Hovering names the station and its value; a click, or Enter on a
+focused square, opens a popup — "Measured 31.0 µg/m³ at 14:00 · Model (cell)
+24.0 µg/m³ · Difference +7.0" with the measured level's badge — and the
+details panel ("Measuring station": measured, model and difference rows, the
+network, the observed hour, the station id, and one line summarising its
+last 48 h from `GET /api/env/stations/<id>`). The model value is the CAMS
+estimate for the 0.1° cell containing the station, from the frame nearest to
+the measurement; the difference is measured minus model. The box is enabled
+only in *Hour by hour* (stations report hourly means; *Past days* shows no
+squares) and only for allergens that stations measure: when the API answers
+400 for a variable — every pollen, and Saharan dust — the box goes off and
+grey with the note "No stations measure this allergen in real time; pollen
+is not measured hourly anywhere in Greece". In the forecast hours the squares
+disappear and the note says so, because a station has no future. While
+squares are shown the legend gains the line "■ measured values at monitoring
+stations (hourly means)" and the map attribution "Stations: ΕΔΠΑΡ / EEA via
+OpenAQ"; the footer always names the source ("Measurements: Greek national
+air-quality network (ΕΔΠΑΡ) via EEA / OpenAQ").
+
 **What the page will not do.**
 
 - Present an interpolated colour as finer data. The footer, the legend and
   the details panel all say one value per 0.1° cell, a model estimate.
+- Pass a measurement off as the model or the other way round: a square is a
+  different shape, its popup says "measured" and "model (cell)" side by
+  side, and squares exist only where and when a monitor reported.
 - Invent levels: the bands are the published ones, and a missing value is
   "no data", never "none".
 - Colour the sea, or anywhere outside the grid: a click there says so.

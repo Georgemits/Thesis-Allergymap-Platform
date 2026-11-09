@@ -185,6 +185,38 @@ const API = (() => {
     getGridPoint: (lat, lon, at = null) =>
       request(`/api/env/grid/point${query({ lat, lon, at })}`),
 
+    // ── Measuring stations (measured values beside the model field) ────────
+    /**
+     * Every station that measures one variable, with its latest hourly mean
+     * at or before `at` (within 3 hours) and the model's value for the grid
+     * cell the station stands in. 400 when no station measures the
+     * variable (pollen is not measured hourly anywhere in Greece), 503
+     * before the first station has been collected.
+     * @param {string} variable e.g. "pm10"
+     * @param {?string} [at] ISO-8601 instant; omit for the current hour.
+     */
+    getStations: (variable, at = null) =>
+      request(`/api/env/stations${query({ variable, at })}`),
+
+    /**
+     * One station: its metadata and an hourly series of measured and model
+     * values, oldest first.
+     * @param {string} id e.g. "openaq:2162"
+     * @param {string} variable
+     * @param {number} [hours=168] 24 to 720
+     */
+    getStation: (id, variable, hours = 168) =>
+      request(`/api/env/stations/${encodeURIComponent(id)}${query({ variable, hours })}`),
+
+    /**
+     * How the model compares with the stations over the last `days` days:
+     * bias, MAE, RMSE and Pearson r per station and overall.
+     * @param {string} variable
+     * @param {number} [days=30] 1 to 180
+     */
+    getStationEvaluation: (variable, days = 30) =>
+      request(`/api/env/stations/evaluation${query({ variable, days })}`),
+
     /** Fetch time series for a city over a relative window (last `days` days). */
     getCityTimeseries: (city, days = 7) =>
       request(`/api/env/city/${encodeURIComponent(city)}?days=${days}`),

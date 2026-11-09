@@ -108,6 +108,7 @@ def create_app(config_name: str = None) -> Flask:
     from .routes.auth import bp as auth_bp
     from .routes.correlations import bp as correlations_bp
     from .routes.grid import bp as grid_bp
+    from .routes.stations import bp as stations_bp
     from .routes.site import bp as site_bp, frontend_dir
 
     app.register_blueprint(health_bp)
@@ -118,6 +119,7 @@ def create_app(config_name: str = None) -> Flask:
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
     app.register_blueprint(correlations_bp, url_prefix="/api/correlations")
     app.register_blueprint(grid_bp, url_prefix="/api/env/grid")
+    app.register_blueprint(stations_bp, url_prefix="/api/env/stations")
 
     # Single-service deployment: when the frontend ships alongside the API,
     # serve it from the same origin. Registered last so it can claim "/" and

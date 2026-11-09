@@ -35,6 +35,7 @@ backend/
     │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/heatmap
     │   ├── env_data.py       ← GET /api/env/latest, /city/<city>, /capabilities, /map
     │   ├── grid.py           ← GET /api/env/grid[/times|/hourly|/daily|/point] (the Greece-wide heatmap frames)
+    │   ├── stations.py       ← GET /api/env/stations[/<id>|/evaluation] (measured values at the monitoring stations)
     │   └── site.py           ← serves frontend/ from the same origin
     ├── services/             ← no Flask, no MongoDB, directly testable
     │   ├── statistics.py      ← Pearson, Spearman, p-values (no SciPy at runtime)
@@ -44,6 +45,7 @@ backend/
     │   ├── personal_model.py  ← per-participant logistic regression learned from their reports, blended with the risk score
     │   ├── map_snapshot.py    ← what the landing map shows for a given hour (the ten cities)
     │   ├── grid_frames.py     ← the grid frames: decoding, the colour scales, cell lookup, payloads
+    │   ├── station_frames.py  ← station observations: the hour's measurement, the model value of the station's cell, agreement statistics
     │   ├── otp.py             ← 6-digit email codes: generation, keyed hashing, expiry rules
     │   ├── sessions.py        ← session tokens and their stored form
     │   └── mailer.py          ← email texts + console / SMTP / Resend / memory backends
@@ -536,6 +538,130 @@ request. `clear_grid_cache()` empties the cache; the tests call it through
 `day_start`), with the same key order and directions, so the two sides never
 build two indexes for one job.
 
+## Station observations (measured PM at the monitoring stations)
+
+The heatmap is a model field. The 2018 Allergymap paper set crowd inputs
+beside *objective inputs* from fixed stations, and this subsystem does the
+same for the grid: the measured hourly means of the Greek national
+air-quality monitoring network (ΕΔΠΑΡ, Ministry of Environment and Energy;
+~30-40 reference-grade stations reporting PM10 and PM2.5 to the European
+Environment Agency, redistributed by OpenAQ under CC BY 4.0). The collector's
+stations pass (`data_collection/station_fetcher.py`, `station_store.py`) keeps
+one document per station in `env_stations` -- provider, name, position as a
+GeoJSON point, the variables it measures and the cell of the Greece grid that
+contains it (`grid.cell_index`, null outside the grid) -- and one per station
+and UTC hour in `env_station_obs` (`values.pm10`, `values.pm2_5`: the hour's
+mean; a re-fetched hour overwrites the stored value, a missing variable never
+deletes one). The provider interface is generic; OpenAQ is the first
+implementation and an adapter for the National Observatory of Athens network
+(humidity, wind, the paper's own station source) is the documented next slot.
+`app/routes/stations.py` serves the documents; everything that turns them into
+what the map shows is `app/services/station_frames.py`, which holds no Flask
+and no MongoDB code. Variable names are the grid's (`pm10`, `pm2_5`), so a
+station and the cell under it are coloured on the same published scale
+(`grid_frames.scale_for`).
+
+Three decisions there:
+
+- **A measurement stands for an hour the way a frame does.** The value shown
+  for a requested hour is each station's latest measurement at or before it,
+  and never from more than 3 hours earlier -- the rule of the grid and of the
+  city map. Stations publish an hour's mean one or two hours after it ends,
+  so the newest value usually carries the previous hour's stamp; the stamp is
+  sent with it (`observed_at`).
+- **The model value is the cell containing the station**, read from the
+  hourly frame nearest to the measurement's hour within the same 3-hour
+  window (the earlier frame when two are equally near). The frame's own
+  timestamp goes out beside the value (`model.frame_at`), so a borrowed hour
+  is visible, not silent. A station outside the grid, or whose cell was
+  computed on another grid than the stored one, has measurements but no
+  model value.
+- **A correlation coefficient needs ten pairs.** The evaluation's means,
+  bias, MAE and RMSE are descriptive and are reported from the first pair,
+  always with `n` beside them; Pearson's *r* from a handful of points reads as
+  a finding, so it is `null` below `MIN_PAIRS` (10) pairs or when either side
+  has no variance -- the same stance the correlation engine takes with
+  `MIN_SAMPLES`.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/env/stations` | Every station measuring one variable, with its measurement standing for one hour and the model value of its cell. `?variable=` (required; one some station measures) and `?at=` (ISO-8601 date-time, minutes dropped; default now). Returns `variable`, `at`, `window_hours` (3), `units`, `scale`, `count`, `source` and `stations`: `id`, `name`, `network`, `lat`, `lon`, `value`, `units`, `observed_at`, `level` (`index` 0-4 and name on the variable's scale), `model` (`value`, `level`, `frame_at`; `null` without a frame or a cell) and `cell_index`. Stations that measured nothing in the window are left out; `stations` is `[]` when none did. |
+| `GET /api/env/stations/<id>` | One station (`openaq:2162`): its metadata (`id`, `provider`, `name`, `network`, `lat`, `lon`, `elevation_m`, `variables`, `is_monitor`, `grid_id`, `cell_index`, `first_seen`, `last_seen`) and `series`: exactly `hours` entries ending at the current hour, oldest first, each `{t, obs, model}` -- `obs` the hour's own measurement, `model` the cell's value in the frame nearest to the hour, either `null` where nothing is stored. `?variable=` (required; one this station measures) and `?hours=` (24-720, default 168). Also `units`, `scale`, `from`, `to`, `count` (hours with a measurement), `source`. 404 for an unknown id. |
+| `GET /api/env/stations/evaluation` | Measured against modelled over the last days, per station and overall, hour by hour or on daily means. `?variable=` (required), `?resolution=` (`hourly`, the default, or `daily`), `?days=` (default 30; 1-180 for hourly, 1-200 for daily) and `?include_empty=1` (also list the stations without a pair; left out by default). **Hourly:** a pair is a station and an hour where both the measurement and its cell's frame value exist; the window is the last `days` × 24 hours ending at the current hour. **Daily:** a pair is a station and a Europe/Athens calendar day where the station has a daily mean (at least 18 hourly values that day) and its cell has a value in the day's `env_grid_daily` mean; the window is the last `days` complete local days, ending yesterday. Returns `variable`, `resolution`, `days`, `from`, `to` (instants for hourly, local dates `YYYY-MM-DD` for daily), `min_pairs`, `pairs`, `stations_listed` (stations measuring the variable), `stations_with_pairs`, `source`, `note` and, for the stations with a pair (`stations`: `id`, `name`) and over all pairs (`overall`): `n`, `mean_obs`, `mean_model`, `bias` (mean of model − measured, positive when the model reads high), `mae`, `rmse` and `r`. Hourly adds `window_hours` (3); daily adds `timezone` (`Europe/Athens`), `min_hours_per_day` (18) and `series`: `[{date, n, mean_obs, mean_model}]`, the across-stations mean of both sides per day with at least one pair, oldest first. |
+
+**The daily comparison.** The collector keeps hourly grid frames for 30 days
+and daily ones for 400 (`hourly_retention_days`, `daily_retention_days`), and
+six months of daily frames are backfilled. An hourly evaluation can therefore
+never reach further back than a month; its first live run (9 November 2026,
+PM10, 1,686 hourly pairs at 18 stations) gave a bias of −6.8 µg/m³ and
+*r* = 0.12 overall. `resolution=daily` makes the same comparison on daily
+means, over the months the thesis needs:
+
+- A **day** is a Europe/Athens calendar day (`zoneinfo`), the one the
+  collector's daily frames are means of, so a measurement stamped 22:00 UTC
+  in winter (21:00 in summer) opens the next day. The days the clocks change
+  are 23 and 25 hours long and are taken as they are.
+- A station's **daily mean** is the mean of its hourly values within the
+  day, and counts only with `MIN_HOURS_PER_DAY` (18) of them -- the mirror of
+  the collector's `MIN_VALID_HOURS_PER_DAY`, which holds a cell's daily mean
+  to the same rule. A missing or NaN value is not an hour.
+- The **model value** is the station's cell in the `mean` array of the
+  `env_grid_daily` document of the same `date` and variable, with the same
+  guards as the hourly path: only a cell computed on the stored grid is
+  read, and a cell without a value that day makes no pair.
+- The **window** is the last `days` complete local days and ends yesterday;
+  today is still being measured. Pairs are station-days, the statistics are
+  the same `evaluation_stats`, and *r* still needs ten of them.
+- `series` gives the mean over the paired stations of the measured and the
+  modelled daily values, one entry per day, so the figure of measured
+  against modelled over time is drawn from the one call.
+
+`GET /api/env/stations/evaluation?variable=pm10&resolution=daily&days=180`
+is the thesis comparison; without `resolution` the answer is the hourly one
+as before, plus `resolution`, `stations_listed` and `stations_with_pairs`.
+
+**Stations without a pair.** The provider still lists stations that stopped
+reporting (26 of the 44 rows of the first live answer were all nulls).
+Both resolutions leave those rows out of `stations` unless `include_empty=1`
+is sent; `stations_listed` and `stations_with_pairs` are always in the
+answer, so the page can say "18 of 44 stations" and nothing is hidden
+silently.
+
+`GET /api/env/grid/point` also carries `nearest_station`: the station within
+30 km of the point with its measurement standing for the hour (`id`, `name`,
+`network`, `distance_km`, `observed_at`, `values` per variable; `observed_at`
+null and `values` empty when it measured nothing in the window), or `null`
+when no station is that near.
+
+Bad parameters are a 400 with a message; a variable no station measures is a
+400 too, and the answer lists the variables that have stations
+(`variables`), so the page can tell "pollen is not measured hourly anywhere
+in Greece" from a typo. Before the collector's first stations pass there is
+no station document, and every one of these answers 503; the grid's absence
+does not make the measurements unavailable, it only leaves `model` null.
+
+**Caching.** The collector's hourly pass lands at :20, so each worker keeps a
+listing and a series for one minute (`Cache-Control: public, max-age=60`) and
+an evaluation, which reads every observation of its window, for ten
+(`max-age=600`). A miss -- no station yet, nothing measured in the window, no
+pair to evaluate -- is never remembered, so a pass that lands is seen by the
+next request. `clear_station_cache()` empties the cache; the tests call it
+through `make_app()`. The evaluation is bounded by design: frames are read
+once for the whole window and each is decoded once, for all stations; `days`
+is capped at 180 for hourly and 200 for daily. The daily one reads the
+observations only when a daily frame exists in the window, only for the
+stations with a cell on the grid, with a projection of the one variable, and
+reduces them to a sum and a count per station and day as they stream (200
+days of 44 stations are at most 211,200 small documents). The two resolutions
+are cached separately; `include_empty` is applied to the cached answer, so
+both spellings share one entry.
+
+**Indexes.** `env_stations`: `location` (2dsphere), `provider`, `variables`.
+`env_station_obs`: unique on `station_id, timestamp` (one document per
+station and hour, which the series query walks) and `timestamp` (the listing,
+the evaluation and the retention deletes). The collector creates the same
+ones, with the same key order and directions.
+
 ## Custom date ranges
 
 `GET /api/env/city/<city>` accepts
@@ -566,16 +692,34 @@ Pure-function tests cover `parse_date_range()`, the timestamp serialisation help
 Resend request and the SMTP exchange, no network), the map readings, the grid
 frames (`test_grid_frames.py`: decoding, the scales and band edges, the cell
 lookup on the synthetic and the real grid, `at=` parsing, the payloads), the
+station observations (`test_station_frames.py`: the hour's measurement and
+the window edges, the nearest frame and its tie rule, one decode per frame,
+the agreement statistics on hand-computed pairs and their edge cases, the
+daily evaluation's calendar -- the Athens day of an instant in winter and
+summer, the 23- and 25-hour days, the window ending yesterday, the 18-hour
+rule, one decode of the `mean` per daily frame, the station-day pairs and
+the per-day series -- the nearest station, the payload shapes, plus the
+module's doctests), the
 allergy-profile validation, the correlation statistics (against reference
 values from SciPy) and the correlation engine's joining, lagging and banding.
 
 Route-level tests (`test_auth_routes.py`, `test_app_routes.py`,
-`test_correlation_routes.py`, `test_grid_routes.py`, `test_throttle.py`) run
-the real app against **mongomock**, an in-memory MongoDB stand-in: the whole
-sign-up / sign-in / reset / erase cycle, the enumeration and limit rules, the
-cross-site check, the public report fields, the map endpoint, the grid
-endpoints (frames seeded as the collector writes them, the 3-hour rule, the
-cache and the 503 before the first pass), the correlation routes' city scope
+`test_correlation_routes.py`, `test_grid_routes.py`, `test_station_routes.py`,
+`test_throttle.py`) run the real app against **mongomock**, an in-memory
+MongoDB stand-in: the whole sign-up / sign-in / reset / erase cycle, the
+enumeration and limit rules, the cross-site check, the public report fields,
+the map endpoint, the grid endpoints (frames seeded as the collector writes
+them, the 3-hour rule, the cache and the 503 before the first pass), the
+station endpoints (stations and observations seeded as the collector writes
+them, the window and matching rules including a frame two hours away and none
+within three, the series' bounds and order, the evaluation's numbers on a
+hand-computed example at both resolutions -- for the daily one seventeen
+hours that make no day, the hours either side of local midnight, an empty
+cell, a cell on another grid, today left out, the per-day series -- the
+empty rows left out unless `include_empty=1`, the caches and their clearing,
+the Cache-Control headers, the 503/400/404 rules and the nearest station in
+`/point`; a station
+on the real grid reads its own cell), the correlation routes' city scope
 (judged from the coordinates) and the cleanup script. Install it with
 `pip install -r requirements-dev.txt`; without it those tests are skipped.
 mongomock does not apply `partialFilterExpression` while building an index, so

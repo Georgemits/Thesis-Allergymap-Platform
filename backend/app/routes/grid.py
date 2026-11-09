@@ -9,7 +9,8 @@ Routes (the Greece-wide heatmap):
   GET /api/env/grid/daily      — one daily frame, mean or max of the day
                                   (?variable=olive_pollen&date=2026-11-05&stat=mean)
   GET /api/env/grid/point      — every variable at one point, for the details
-                                  panel (?lat=38.05&lon=23.83&at=...)
+                                  panel, with the nearest measuring station
+                                  (?lat=38.05&lon=23.83&at=...)
 
 The frames are written by the collector (data_collection/grid_store.py); the
 logic that reads them is app/services/grid_frames.py. Frames do not change
@@ -30,6 +31,7 @@ from flask import Blueprint, jsonify, request
 from ..extensions import mongo
 from ..services import grid_frames
 from ..utils.serialization import serialize_nested
+from .stations import nearest_station_reading
 
 bp = Blueprint("grid", __name__)
 
@@ -305,8 +307,10 @@ def point():
 
     Returns:
         200 with the cell the point falls in (null off the grid), the
-        nearest collected city, and ``readings[variable]`` with the value,
-        its published level and the frame's timestamp; 400 for bad
+        nearest collected city, ``readings[variable]`` with the value, its
+        published level and the frame's timestamp, and ``nearest_station``:
+        the measuring station within 30 km with its measurement standing for
+        the hour (routes/stations.py; null when there is none); 400 for bad
         parameters; 503 before the first pass.
     """
     now = datetime.now(timezone.utc)
@@ -342,4 +346,5 @@ def point():
         if not docs:
             _cache.pop(key, None)   # a miss is not remembered, as for /hourly
     payload = grid_frames.point_payload(lat, lon, cell, docs, at, now, len(grid["cells"]))
+    payload["nearest_station"] = nearest_station_reading(lat, lon, at, now)
     return _respond(payload, LISTING_CACHE_SECONDS)

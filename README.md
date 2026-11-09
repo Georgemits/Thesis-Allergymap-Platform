@@ -42,6 +42,10 @@ retroactive window Open-Meteo serves for pollen and dust. From then on the
 from Open-Meteo and the platform is fully functional. Supplying a Google Maps
 Platform key with the Pollen API enabled promotes Google to the primary pollen
 source, with Open-Meteo as the fallback and historical backfill provider.
+With `OPENAQ_API_KEY` left empty the map simply has no measuring stations; a
+free OpenAQ key (explore.openaq.org) adds the measured PM10/PM2.5 of the Greek
+air-quality monitoring network next to the model field
+(`data_collection/README.md`, "Station observations").
 
 **Creating an account needs no email setup.** Locally the backend does not
 send email: the 6-digit sign-up (or password-reset) code is printed in the
@@ -61,7 +65,7 @@ th-allergymap/
 ├── backend/                   ← Flask REST API (Python)
 │   ├── run.py                 ← Start the server with: python run.py
 │   ├── requirements.txt       ← Python packages needed
-│   ├── .env.example           ← Copy this to .env before running (incl. GOOGLE_POLLEN_API_KEY)
+│   ├── .env.example           ← Copy this to .env before running (incl. GOOGLE_POLLEN_API_KEY, OPENAQ_API_KEY)
 │   ├── requirements-dev.txt   ← Adds mongomock for the route-level tests
 │   ├── README.md               ← Backend-specific notes
 │   ├── scripts/
@@ -87,10 +91,11 @@ th-allergymap/
 │       │   ├── correlations.py ← GET /api/correlations   (symptoms vs environment)
 │       │   ├── reports.py     ← POST/GET /api/reports  (user symptom reports)
 │       │   ├── env_data.py    ← GET /api/env/...       (environmental data, landing map)
-│       │   └── grid.py        ← GET /api/env/grid/...  (the Greece-wide heatmap frames)
+│       │   ├── grid.py        ← GET /api/env/grid/...  (the Greece-wide heatmap frames)
+│       │   └── stations.py    ← GET /api/env/stations/... (measured values at the monitoring stations)
 │       ├── services/          ← Pure logic: correlation, statistics, time series, risk score,
-│       │                        personal model (ML), map readings, grid frames,
-│       │                        email codes, sessions, mailer
+│       │                        personal model (ML), map readings, grid frames, station
+│       │                        observations, email codes, sessions, mailer
 │       └── utils/
 │           ├── auth.py        ← Sessions and @login_required
 │           ├── throttle.py    ← Limits on sign-in attempts and emailed codes
@@ -131,12 +136,15 @@ th-allergymap/
     ├── google_pollen_fetcher.py ← Daily pollen UPI (0-5) from the Google Pollen API (primary source)
     ├── pollen_source.py         ← Normalizes both providers; Google primary, Open-Meteo fallback
     ├── mongo_importer.py        ← Imports combined CSVs into MongoDB
-    ├── scheduler.py             ← The scheduled collector: city passes + the Greece-wide grid pass
+    ├── scheduler.py             ← The scheduled collector: city passes, the Greece-wide grid pass, the hourly stations pass
     ├── grid_fetcher.py          ← Open-Meteo for every cell of the Greece grid (the heatmap)
     ├── grid_store.py            ← Stores the grid as hourly / daily frames in MongoDB
     ├── greece_grid.json         ← The 0.1° grid over Greece (2,955 cells, generated, committed)
     ├── make_grid.py             ← Builds the grid and frontend/data/greece.geojson from Natural Earth
-    ├── collector_config.json    ← Schedule, scope, grid settings (no secrets)
+    ├── station_fetcher.py       ← Measured PM10/PM2.5 at the Greek monitoring stations (OpenAQ; adapter slot for NOA)
+    ├── station_store.py         ← Stores stations and their hourly observations in MongoDB
+    ├── probe_stations.py        ← Diagnostic: what the station provider returns for Greece (no database)
+    ├── collector_config.json    ← Schedule, scope, grid and station settings (no secrets)
     ├── tests/                    ← Unit tests (HTTP mocked)
     ├── README.md                 ← Data-collection-specific notes (hybrid pollen source, grid, scale mapping)
     ├── requirements.txt
@@ -456,7 +464,10 @@ Once the backend is running, you can test these in your browser or with a tool l
 | GET    | `/api/env/grid/times`            | The hours (or days) stored for one variable (`?variable=olive_pollen&kind=hourly`, or `daily`) |
 | GET    | `/api/env/grid/hourly`           | One hourly frame: a value per grid cell (`?variable=olive_pollen&at=2026-11-06T17:00:00Z`; default now) |
 | GET    | `/api/env/grid/daily`            | One daily frame, the day's mean or maximum per cell (`?variable=dust&date=2026-11-05&stat=mean`, or `max`) |
-| GET    | `/api/env/grid/point`            | Every variable at one point, with its level on the published scale and the nearest city (`?lat=38.05&lon=23.83&at=...`) |
+| GET    | `/api/env/grid/point`            | Every variable at one point, with its level on the published scale, the nearest city and the nearest measuring station within 30 km (`?lat=38.05&lon=23.83&at=...`) |
+| GET    | `/api/env/stations`              | The monitoring stations measuring one variable, each with its measured hourly mean for one hour and the model value of its grid cell (`?variable=pm10&at=2026-11-09T12:00:00Z`; default now; 3-hour window) |
+| GET    | `/api/env/stations/<id>`         | One station's metadata and an hourly series of measured and modelled values, oldest first (`/api/env/stations/openaq:2162?variable=pm10&hours=168`; 24-720) |
+| GET    | `/api/env/stations/evaluation`   | Measured against modelled over the last days, per station and overall: n, means, bias, MAE, RMSE, Pearson r. Hour by hour (`?variable=pm10&days=30`; 1-180) or on daily means over Europe/Athens days with a per-day series (`?variable=pm10&resolution=daily&days=180`; 1-200); stations without a pair are left out unless `&include_empty=1` |
 | GET    | `/api/correlations`              | Symptoms vs environment: every variable against one symptom (`?city=` keeps the reports made in that city, judged from their coordinates) |
 | GET    | `/api/correlations/lags`         | The same analysis at 0/3/6/12/24-hour exposure lags |
 | GET    | `/api/correlations/combinations` | Mean severity per allergen band × temperature or humidity band |

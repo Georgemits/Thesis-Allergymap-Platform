@@ -8,7 +8,10 @@
  * the page around it: the allergen and time controls, the legend, the
  * readout under the pointer, the details for a clicked point (/point), and
  * the ten collected cities as markers (GET /api/env/map, for their Google
- * pollen index).
+ * pollen index), and, on request, the measuring stations (GET
+ * /api/env/stations): the hourly means measured by the national air-quality
+ * network, drawn as squares on the same colour scale next to the model
+ * field, each with the model's value for its own cell.
  *
  * Honesty rules the page keeps:
  * - Every value shown belongs to a grid cell (about 11 × 9 km), never to
@@ -20,6 +23,10 @@
  *   ever a published word.
  * - "0" (estimated, none in the air) and "no data" are different things and
  *   are shown differently; forecast hours are labelled as forecasts.
+ * - A measured value is a measurement and the field is a model estimate:
+ *   a station square is a different shape from the field, its popup says
+ *   "measured" and "model (cell)" side by side, and the squares are offered
+ *   only for the variables a station measures and only hour by hour.
  */
 (() => {
   const TIME_ZONE = "Europe/Athens";
@@ -28,6 +35,13 @@
   const PLAY_INTERVAL_MS = 900;
   const PREFETCH_FRAMES = 3;
   const FRAME_CACHE_LIMIT = 240;
+  //: Stations: wait this long after the slider stops before asking for the hour.
+  const STATIONS_DEBOUNCE_MS = 250;
+  const STATIONS_CACHE_LIMIT = 120;
+  const STATIONS_SERIES_HOURS = 48;
+  const STATIONS_ATTRIBUTION = "Stations: ΕΔΠΑΡ / EEA via OpenAQ";
+  const NO_STATIONS_NOTE = "No stations measure this allergen in real time; pollen is not measured hourly anywhere in Greece.";
+  const NO_STATIONS_NOTE_PARTICLES = "No stations measure this variable in real time.";
 
   const GROUP_LABELS = { pollen: "Pollen", particles: "Dust and particles" };
   const LEVEL_TONES = { none: "neutral", low: "good", moderate: "warn", high: "bad", "very high": "bad" };
@@ -59,12 +73,24 @@
     cities: {},             // offset hours -> /api/env/map payload
     cityPayload: null,
     profile: {},
-    point: null,            // {latlng, city?, payload?}
+    point: null,            // {latlng, city?, station?, payload?, series?}
     popup: null,
     playing: false,
     timer: null,
     requestId: 0,           // frame loads
     pointRequestId: 0,      // point-details loads
+    stations: {
+      wanted: false,        // the checkbox (and &st=1 in the URL)
+      loading: false,
+      items: [],            // the stations of the frame on screen, from /api/env/stations
+      payload: null,
+      variable: null,       // what `items` were fetched for
+      at: null,
+      supported: {},        // variable -> false once the API answered 400 for it
+      error: null,
+      cache: new Map(),     // "variable|at" -> payload
+      requestId: 0,
+    },
   };
 
   // ── Formatting ───────────────────────────────────────────────────────────
@@ -89,6 +115,23 @@
     const digits = Math.abs(value) < 10 ? 1 : 0;
     return new Intl.NumberFormat("en-GB", { maximumFractionDigits: digits, minimumFractionDigits: 0 }).format(value);
   }
+  // Measurements keep one decimal, the monitors' own precision, so that a
+  // measured and a model value can be compared digit for digit.
+  const measuredFormat = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const signedFormat = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero" });
+  const formatMeasured = (value) => (value === null || value === undefined ? "—" : measuredFormat.format(value));
+  const formatSigned = (value) => (value === null || value === undefined ? "—" : signedFormat.format(value));
+  const clockFormat = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit" });
+  /** "14:00", or "14:00, 8 Nov" when the instant is on another day than `sameDayAs`. */
+  function formatClock(iso, sameDayAs = null) {
+    const d = new Date(iso);
+    if (isNaN(d)) return "";
+    const text = clockFormat.format(d);
+    if (sameDayAs && formatShortDate(iso) !== formatShortDate(sameDayAs)) return `${text}, ${formatShortDate(iso)}`;
+    return text;
+  }
+  /** The scale's colour at a value, fully opaque (the field itself is drawn translucent). */
+  const solidColour = (scale, value) => scale.css(value).replace(/, [\d.]+\)$/, ", 1)");
   function formatCoord(lat, lng) {
     return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"} ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? "E" : "W"}`;
   }
@@ -97,6 +140,23 @@
     if (className) node.className = className;
     if (text !== undefined && text !== null) node.textContent = text;
     return node;
+  }
+  /**
+   * Bring the details section into view: by scrolling the panel on a wide
+   * screen (where it is the scroll container; `scrollIntoView` there also
+   * nudges the window under the sticky navbar), the page on a phone.
+   */
+  function revealDetails() {
+    const panel = $("mapPanel");
+    const section = $("pointDetails");
+    const behavior = reduceMotion ? "auto" : "smooth";
+    if (panel.scrollHeight > panel.clientHeight + 1) {
+      const top = section.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;
+      panel.scrollTo({ top: Math.max(0, top - 8), behavior });
+    } else {
+      section.scrollIntoView({ behavior, block: "start" });
+    }
+    $("detailsClose").focus({ preventScroll: true });
   }
   const badge = (text, tone) => el("span", `badge badge-${tone || "neutral"}`, text);
   function todayInAthens() {
@@ -116,6 +176,20 @@
   map.fitBounds(GREECE_BOUNDS);
   L.control.zoom({ position: "topright" }).addTo(map);
   L.control.scale({ position: "bottomright", imperial: false }).addTo(map);
+  // "My location" joins Leaflet's bottom-right stack, above the scale and the
+  // attribution, so it never lands on them however many lines the
+  // attribution takes (two on a phone once the stations' source is added).
+  const LocateControl = L.Control.extend({
+    options: { position: "bottomright" },
+    onAdd() {
+      const node = $("locateBtn");
+      L.DomEvent.disableClickPropagation(node);
+      L.DomEvent.disableScrollPropagation(node);
+      return node;
+    },
+    onRemove() {},
+  });
+  new LocateControl().addTo(map);
 
   // OpenStreetMap's standard tiles, in greyscale (CSS on this layer only) so
   // the green-to-red scale is the only colour on the map. The heat canvas is
@@ -133,6 +207,13 @@
   const markerLayer = L.layerGroup().addTo(map);
   const pointerLayer = L.layerGroup().addTo(map);
   const markers = {};
+  // The station squares get a pane of their own: above the heat canvas
+  // (overlayPane, 400) and the city dots (markerPane, 600), below tooltips
+  // (650) and popups (700). Leaflet names it "leaflet-stations-pane".
+  map.createPane("stations").style.zIndex = "620";
+  const stationLayer = L.layerGroup().addTo(map);
+  const stationMarkers = {};                        // station id -> L.Marker
+  let stationsAttributed = false;
 
   // ── Data helpers ─────────────────────────────────────────────────────────
   const variableMeta = (key = state.variable) => (state.def?.variables || []).find((v) => v.key === key);
@@ -319,6 +400,8 @@
     bands.setAttribute("aria-label", `Colour scale for ${meta.label}: ${scale.levels.join(", ")}, in ${meta.unit}`);
     $("legendSource").textContent = `${meta.unit}. Bands: ${meta.scale.source}.`;
     $("legendNote").textContent = "Each cell of the grid is about 11 × 9 km (the model's resolution); the colour between cell centres is interpolated, not finer data.";
+    // The station glyph shows the scale at the "moderate" edge: a sample, not a value.
+    $("legendStations").querySelector(".legend-station-glyph").style.setProperty("--station-fill", solidColour(scale, edges[1]));
   }
 
   function renderStatus() {
@@ -396,7 +479,7 @@
       if (!marker) {
         marker = L.marker([city.lat, city.lon], {
           keyboard: true,
-          icon: L.divIcon({ className: "station-marker", html: '<span class="station-dot"></span>', iconSize: [26, 26], iconAnchor: [13, 13] }),
+          icon: L.divIcon({ className: "city-marker", html: '<span class="city-dot"></span>', iconSize: [26, 26], iconAnchor: [13, 13] }),
         });
         marker.on("click", () => openPoint(L.latLng(city.lat, city.lon), { city }));
         marker.on("keydown", (event) => {
@@ -408,7 +491,7 @@
       }
       const label = `${city.city}: ${value === null ? "no data" : `${formatValue(value)} ${meta.unit}`}`;
       marker.unbindTooltip();
-      marker.bindTooltip(el("span", null, label), { direction: "top", offset: [0, -12], className: "station-tooltip" });
+      marker.bindTooltip(el("span", null, label), { direction: "top", offset: [0, -12], className: "marker-tooltip" });
       marker.getElement()?.setAttribute("aria-label", `${label}. Show details.`);
       marker.getElement()?.classList.toggle("no-data", value === null);
       marker.getElement()?.classList.toggle("is-selected", state.point?.city?.city === city.city);
@@ -422,7 +505,7 @@
       bar.setAttribute("aria-hidden", "true");
       const fill = el("span", "city-bar-fill");
       fill.style.width = `${Math.round(Math.max(0, Math.min(1, (value || 0) / top)) * 100)}%`;
-      fill.style.background = value === null ? "transparent" : scaleOf().css(value).replace(/, [\d.]+\)$/, ", 1)");
+      fill.style.background = value === null ? "transparent" : solidColour(scaleOf(), value);
       bar.appendChild(fill);
       const valueCell = el("span", "city-value");
       if (value === null) { valueCell.textContent = "no data"; valueCell.classList.add("is-missing"); }
@@ -432,6 +515,359 @@
       li.appendChild(button);
       list.appendChild(li);
     });
+  }
+
+  // ── Measuring stations ───────────────────────────────────────────────────
+  // Squares for the measured hourly means (GET /api/env/stations), shown
+  // only hour by hour and only for a variable that stations measure; they
+  // follow the slider, each fetch guarded by a request id like the frames.
+  const stationsVisible = () => state.stations.wanted && state.mode === "hourly" && state.stations.supported[state.variable] !== false;
+  const stationWindow = () => state.stations.payload?.window_hours || 3;
+  const levelName = (level) => (typeof level === "string" ? level : level?.name) || null;
+  const levelIndex = (level) => (typeof level === "object" && level && typeof level.index === "number" ? level.index : null);
+  const hasValue = (station) => !!station && station.value !== null && station.value !== undefined;
+
+  function noStationsNote() {
+    return variableMeta()?.group === "pollen" ? NO_STATIONS_NOTE : NO_STATIONS_NOTE_PARTICLES;
+  }
+
+  /** The checkbox and the line under it: what is shown, or why nothing can be. */
+  function renderStationsControl() {
+    const box = $("stationsToggle");
+    const note = $("stationsNote");
+    const s = state.stations;
+    note.classList.remove("is-error");
+    if (!state.def || !state.variable) {
+      box.disabled = true;
+      box.checked = false;
+      note.textContent = "";
+      return;
+    }
+    if (state.mode !== "hourly") {
+      box.disabled = true;
+      box.checked = s.wanted;
+      note.textContent = "Stations report hourly means: switch to \"Hour by hour\" to see them.";
+      return;
+    }
+    if (s.supported[state.variable] === false) {
+      box.disabled = true;
+      box.checked = false;
+      note.textContent = noStationsNote();
+      return;
+    }
+    box.disabled = false;
+    box.checked = s.wanted;
+    if (!s.wanted) {
+      note.textContent = "Hourly means measured by reference monitors, as squares beside the model field.";
+    } else if (s.error) {
+      note.textContent = s.error;
+      note.classList.add("is-error");
+    } else if (s.loading && (!s.items.length || s.variable !== state.variable)) {
+      note.textContent = "Loading stations…";
+    } else {
+      const shown = s.items.filter(hasValue).length;
+      note.textContent = shown
+        ? `${shown} station${shown === 1 ? "" : "s"} with a value within ${stationWindow()} h of this hour; the model's value for each station's cell is in its popup.`
+        : `No station value within ${stationWindow()} h of this hour (stations report past hours only, not the forecast).`;
+    }
+  }
+
+  function applyStations(payload, variable, at) {
+    const s = state.stations;
+    s.payload = payload;
+    s.items = payload?.stations || [];
+    s.variable = variable;
+    s.at = at;
+    s.error = null;
+    s.supported[variable] = true;
+  }
+
+  /** Fetch the stations for the frame on screen (or clear them when they are not wanted). */
+  async function loadStations() {
+    const s = state.stations;
+    const requestId = ++s.requestId;
+    if (!stationsVisible()) {
+      s.loading = false;
+      s.items = [];
+      s.payload = null;
+      renderStations();
+      renderStationsControl();
+      return;
+    }
+    const variable = state.variable;
+    const at = currentHour()?.timestamp || null;
+    const key = `${variable}|${at}`;
+    if (s.cache.has(key)) {
+      applyStations(s.cache.get(key), variable, at);
+      s.loading = false;
+      renderStations();
+      renderStationsControl();
+      return;
+    }
+    s.loading = true;
+    renderStationsControl();
+    try {
+      const payload = await API.getStations(variable, at);
+      if (requestId !== s.requestId) return;
+      if (s.cache.size >= STATIONS_CACHE_LIMIT) s.cache.delete(s.cache.keys().next().value);
+      s.cache.set(key, payload);
+      applyStations(payload, variable, at);
+    } catch (err) {
+      if (requestId !== s.requestId) return;
+      s.items = [];
+      s.payload = null;
+      s.variable = variable;
+      s.at = at;
+      if (err.status === 400) {
+        // No station measures this variable: the control says so and goes off.
+        s.supported[variable] = false;
+        s.wanted = false;
+        s.error = null;
+        syncUrl();
+      } else if (err.status === 503) {
+        s.error = "No station measurements have been collected yet; the collector's hourly pass fills them.";
+      } else {
+        s.error = `Could not load the stations: ${err.message}`;
+      }
+    } finally {
+      if (requestId === s.requestId) {
+        s.loading = false;
+        renderStations();
+        renderStationsControl();
+      }
+    }
+  }
+
+  let stationsTimer = null;
+  /** Ask for the frame's stations once the slider has rested for a moment. */
+  function scheduleStations() {
+    clearTimeout(stationsTimer);
+    if (!stationsVisible()) { loadStations(); return; }
+    stationsTimer = setTimeout(loadStations, STATIONS_DEBOUNCE_MS);
+  }
+
+  function markSelectedStation() {
+    Object.entries(stationMarkers).forEach(([id, marker]) => {
+      marker.getElement()?.classList.toggle("is-selected", state.point?.station?.id === id);
+    });
+  }
+
+  function stationLabel(station) {
+    const units = station.units || variableMeta().unit;
+    const level = levelName(station.level) || levelOf(station.value)?.name;
+    return `Station ${station.name}, measured ${formatMeasured(station.value)} ${units}${level ? `, ${level}` : ""}`;
+  }
+
+  /** Put the squares of the current items on the map, and take away the rest. */
+  function renderStations() {
+    const s = state.stations;
+    const visible = stationsVisible();
+    const scale = scaleOf();
+    const items = visible && scale && s.variable === state.variable ? s.items.filter(hasValue) : [];
+    const seen = new Set();
+
+    items.forEach((station) => {
+      seen.add(station.id);
+      let marker = stationMarkers[station.id];
+      if (!marker) {
+        marker = L.marker([station.lat, station.lon], {
+          pane: "stations",
+          keyboard: true,
+          icon: L.divIcon({ className: "station-marker", html: '<span class="station-square"></span>', iconSize: [12, 12], iconAnchor: [6, 6] }),
+        });
+        marker.on("click", () => openStation(station.id));
+        marker.on("keydown", (event) => {
+          const key = event.originalEvent.key;
+          if (key === "Enter" || key === " ") { event.originalEvent.preventDefault(); openStation(station.id); }
+        });
+        marker.addTo(stationLayer);
+        stationMarkers[station.id] = marker;
+      }
+      const level = levelIndex(station.level) !== null ? station.level : levelOf(station.value);
+      const element = marker.getElement();
+      element.style.setProperty("--station-fill", solidColour(scale, station.value));
+      element.setAttribute("aria-label", `${stationLabel(station)}. Show details.`);
+      element.classList.toggle("is-selected", state.point?.station?.id === station.id);
+      // Where squares overlap (a city's cluster at the national zoom), the
+      // higher level, and within it the higher value, is drawn on top, so
+      // the cluster shows its worst value.
+      marker.setZIndexOffset((levelIndex(level) || 0) * 100000 + Math.min(99000, Math.round(Math.max(0, station.value) * 100)));
+      marker.unbindTooltip();
+      marker.bindTooltip(el("span", null, stationLabel(station)), { direction: "top", offset: [0, -9], className: "marker-tooltip" });
+    });
+    Object.keys(stationMarkers).forEach((id) => {
+      if (seen.has(id)) return;
+      stationLayer.removeLayer(stationMarkers[id]);
+      delete stationMarkers[id];
+    });
+
+    $("legendStations").hidden = !(visible && items.length);
+    // While squares are on, the city dots recede (css: smaller), so the
+    // measured values carry the map.
+    map.getContainer().parentElement.classList.toggle("stations-on", visible && items.length > 0);
+    if (visible && !stationsAttributed) { map.attributionControl.addAttribution(STATIONS_ATTRIBUTION); stationsAttributed = true; }
+    if (!visible && stationsAttributed) { map.attributionControl.removeAttribution(STATIONS_ATTRIBUTION); stationsAttributed = false; }
+
+    // The open station follows the frame: its square may have a new value,
+    // or none within the window at this hour.
+    const point = state.point;
+    if (point?.station) {
+      if (!visible) { closeDetails(); return; }
+      if (s.variable !== state.variable || s.loading) return;
+      const fresh = s.items.find((item) => item.id === point.station.id);
+      point.station = fresh || { ...point.station, value: null, observed_at: null, level: null, model: null };
+      if (state.popup && state.popup.isOpen()) state.popup.setContent(stationPopupContent(point.station));
+      renderDetails();
+    }
+  }
+
+  function stationPopupContent(station) {
+    const meta = variableMeta();
+    const units = station.units || meta.unit;
+    const box = el("div", "map-popup station-popup");
+    box.appendChild(el("p", "popup-kicker", "Measuring station"));
+    box.appendChild(el("h3", "popup-city", station.name));
+    if (station.network) box.appendChild(el("p", "popup-label", station.network));
+    const value = el("p", "popup-value");
+    const frameAt = currentHour()?.timestamp || null;
+    if (!hasValue(station)) {
+      value.textContent = `No value within ${stationWindow()} h of this hour`;
+      value.classList.add("is-missing");
+      box.appendChild(value);
+      box.appendChild(el("p", "popup-label", `${meta.label} · stations report past hours only`));
+    } else {
+      value.append(el("span", "popup-number", formatMeasured(station.value)), " ", el("span", "popup-unit", units));
+      box.appendChild(value);
+      box.appendChild(el("p", "popup-label", `${meta.label} · hourly mean, measured`));
+      const rows = el("dl", "popup-rows");
+      const add = (term, text) => { rows.appendChild(el("dt", null, term)); rows.appendChild(el("dd", null, text)); };
+      add("Measured", `${formatMeasured(station.value)} ${units} at ${formatClock(station.observed_at, frameAt)}`);
+      const model = station.model;
+      if (model && model.value !== null && model.value !== undefined) {
+        add("Model (cell)", `${formatMeasured(model.value)} ${units}`);
+        add("Difference", `${formatSigned(station.value - model.value)} ${units}`);
+      } else {
+        add("Model (cell)", "no frame for this hour");
+      }
+      box.appendChild(rows);
+      const level = levelName(station.level) || levelOf(station.value)?.name;
+      if (level) box.appendChild(badge(level, LEVEL_TONES[level]));
+    }
+    const more = el("button", "popup-more", "Station details");
+    more.type = "button";
+    more.addEventListener("click", revealDetails);
+    box.appendChild(more);
+    return box;
+  }
+
+  /** Open a station's popup and details. */
+  function openStation(id, options = {}) {
+    const station = state.stations.items.find((item) => item.id === id);
+    if (!station) return;
+    $("mapHint").hidden = true;
+    const latlng = L.latLng(station.lat, station.lon);
+    state.point = { latlng, city: null, station, payload: null, series: null };
+    pointerLayer.clearLayers();
+    if (options.fly) {
+      const zoom = Math.max(map.getZoom(), 8);
+      if (reduceMotion) map.setView(latlng, zoom); else map.flyTo(latlng, zoom, { duration: 0.6 });
+    }
+    state.popup = L.popup({ autoPanPadding: [24, 24], maxWidth: 300, className: "allergen-popup" })
+      .setLatLng(latlng).setContent(stationPopupContent(station)).openOn(map);
+    renderCities();
+    markSelectedStation();
+    renderDetails();
+    loadStationSeries(station);
+  }
+
+  /** The station's last 48 h, summarised in one sentence of the details. */
+  async function loadStationSeries(station) {
+    const point = state.point;
+    const requestId = ++state.pointRequestId;
+    try {
+      const body = await API.getStation(station.id, state.variable, STATIONS_SERIES_HOURS);
+      if (requestId !== state.pointRequestId || state.point !== point) return;
+      point.series = body.series || [];
+    } catch (err) {
+      if (requestId !== state.pointRequestId || state.point !== point) return;
+      point.series = null;
+    }
+    renderDetails();
+  }
+
+  function seriesSentence(series, units) {
+    const pairs = series.filter((row) => row.obs !== null && row.obs !== undefined && row.model !== null && row.model !== undefined);
+    const measured = series.filter((row) => row.obs !== null && row.obs !== undefined).length;
+    if (!measured) return `no measured hours in the last ${STATIONS_SERIES_HOURS} h.`;
+    if (!pairs.length) return `${measured} measured hours, none with a stored model frame to compare with.`;
+    const mean = (key) => pairs.reduce((sum, row) => sum + row[key], 0) / pairs.length;
+    const gap = mean("obs") - mean("model");
+    const verdict = Math.abs(gap) < 0.05 ? "the same on average"
+      : `the model ${gap > 0 ? "lower" : "higher"} by ${formatMeasured(Math.abs(gap))} ${units} on average`;
+    return `${pairs.length} hours with both values: measured ${formatMeasured(mean("obs"))} ${units} on average against ${formatMeasured(mean("model"))} from the model, ${verdict}.`;
+  }
+
+  function stationRow(label, value, units, level, note) {
+    const row = el("tr");
+    const th = el("th", null, label);
+    th.scope = "row";
+    const cell = el("td", "num");
+    if (value === null || value === undefined) { cell.textContent = "no data"; cell.classList.add("muted"); }
+    else cell.append(value, " ", el("small", null, units));
+    const last = el("td");
+    if (level) last.appendChild(badge(level, LEVEL_TONES[level]));
+    else last.appendChild(el("span", "muted", note || "—"));
+    row.append(th, cell, last);
+    return row;
+  }
+
+  function renderStationDetails(point) {
+    const station = point.station;
+    const meta = variableMeta();
+    const units = station.units || meta.unit;
+    $("detailsKicker").textContent = "Measuring station";
+    $("detailsTitle").textContent = station.name;
+    const tbody = $("detailsRows");
+    tbody.textContent = "";
+    const context = $("detailsContext");
+    context.textContent = "";
+    const add = (term, ...content) => {
+      context.appendChild(el("dt", null, term));
+      const dd = el("dd");
+      dd.append(...content);
+      context.appendChild(dd);
+    };
+
+    const hour = currentHour();
+    if (!hasValue(station)) {
+      $("detailsTime").textContent = `No ${meta.label.toLowerCase()} value within ${stationWindow()} h of ${hour ? formatTime(hour.timestamp) : "this hour"} (Athens time): stations report past hours only, and a station can have gaps.`;
+    } else {
+      $("detailsTime").textContent = `${meta.label}: the hourly mean measured at ${formatTime(station.observed_at)} (Athens time), beside the model's estimate for the grid cell the station stands in.`;
+      // No unit here: the row is set in capitals and "µ" has no capital form.
+      const groupRow = el("tr", "group-row");
+      const th = el("th", null, meta.label);
+      th.colSpan = 3; th.scope = "colgroup";
+      groupRow.appendChild(th);
+      tbody.appendChild(groupRow);
+      const measuredLevel = levelName(station.level) || levelOf(station.value)?.name;
+      tbody.appendChild(stationRow("Measured", formatMeasured(station.value), units, measuredLevel));
+      const model = station.model;
+      if (model && model.value !== null && model.value !== undefined) {
+        const modelLevel = levelName(model.level) || levelOf(model.value)?.name;
+        tbody.appendChild(stationRow("Model (cell)", formatMeasured(model.value), units, modelLevel));
+        tbody.appendChild(stationRow("Difference", formatSigned(station.value - model.value), units, null, "measured − model"));
+      } else {
+        tbody.appendChild(stationRow("Model (cell)", null, units, null, "no frame for this hour"));
+      }
+    }
+
+    add("Network", station.network || "—");
+    if (hasValue(station)) add("Observed", `${formatTime(station.observed_at)} (Athens time), the hour's mean`);
+    add("Station", `${station.id}: a reference monitor; its value is a measurement, the hourly mean of that hour`);
+    if (station.model?.frame_at) add("Model", `the estimate for the 0.1° cell containing the station, frame of ${formatTime(station.model.frame_at)}`);
+    add("Position", formatCoord(station.lat, station.lon));
+    if (point.series) add(`Last ${STATIONS_SERIES_HOURS} h`, seriesSentence(point.series, units));
+    $("pointDetails").hidden = false;
   }
 
   // ── Hover readout ────────────────────────────────────────────────────────
@@ -484,6 +920,7 @@
     const point = state.point;
     const section = $("pointDetails");
     if (!point) { section.hidden = true; return; }
+    if (point.station) { renderStationDetails(point); return; }
     const meta = variableMeta();
     const cell = heat ? heat.cellAt(point.latlng.lat, point.latlng.lng) : null;
 
@@ -579,10 +1016,7 @@
     if (level) box.appendChild(badge(level.name, LEVEL_TONES[level.name]));
     const more = el("button", "popup-more", "All readings here");
     more.type = "button";
-    more.addEventListener("click", () => {
-      $("pointDetails").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
-      $("detailsClose").focus({ preventScroll: true });
-    });
+    more.addEventListener("click", revealDetails);
     box.appendChild(more);
     return box;
   }
@@ -594,6 +1028,9 @@
   async function refreshPoint() {
     const point = state.point;
     if (!point) return;
+    // A station is brought up to date by renderStations(), once the frame's
+    // stations have arrived; here only the panel's text (the frame time).
+    if (point.station) { renderDetails(); return; }
     const cell = heat ? heat.cellAt(point.latlng.lat, point.latlng.lng) : null;
     if (state.popup && state.popup.isOpen()) state.popup.setContent(popupContent(point.latlng, cell));
     renderDetails();
@@ -619,7 +1056,8 @@
    */
   function openPoint(latlng, options = {}) {
     $("mapHint").hidden = true;
-    state.point = { latlng, city: options.city || null, payload: null };
+    state.point = { latlng, city: options.city || null, station: null, payload: null };
+    markSelectedStation();
     const cell = heat ? heat.cellAt(latlng.lat, latlng.lng) : null;
 
     pointerLayer.clearLayers();
@@ -642,6 +1080,7 @@
     pointerLayer.clearLayers();
     map.closePopup();
     renderCities();
+    markSelectedStation();
   }
 
   map.on("click", (event) => openPoint(event.latlng));
@@ -664,6 +1103,7 @@
     renderLegend();
     renderStatus();
     renderCities();
+    renderStationsControl();
     refreshPoint();
   }
 
@@ -688,6 +1128,7 @@
         if (frame) heat.setFrame(frame.values, scaleOf()); else heat.clearFrame();
       }
       syncUrl();
+      scheduleStations();
       await loadCities();
       if (requestId !== state.requestId) return;
       renderAll();
@@ -698,6 +1139,7 @@
       if (heat) heat.clearFrame();
       setError(`Could not load the map data: ${err.message}`);
       renderAll();
+      scheduleStations();
     } finally {
       if (requestId === state.requestId) panel.classList.remove("is-refreshing");
     }
@@ -748,11 +1190,23 @@
     params.delete("t"); params.delete("d"); params.delete("stat");
     if (state.mode === "hourly" && currentHour()) params.set("t", currentHour().timestamp);
     if (state.mode === "daily" && state.date) { params.set("d", state.date); params.set("stat", state.stat); }
+    if (state.stations.wanted) params.set("st", "1"); else params.delete("st");
     history.replaceState(null, "", `${window.location.pathname}?${params}`);
   }
 
+  $("stationsToggle").addEventListener("change", (event) => {
+    state.stations.wanted = event.target.checked;
+    syncUrl();
+    clearTimeout(stationsTimer);
+    loadStations();
+  });
+
   $("allergenSelect").addEventListener("change", (event) => {
     state.variable = event.target.value;
+    // The squares of the previous variable come off at once (they were
+    // coloured on its scale); the new variable's arrive with its frame.
+    renderStations();
+    renderStationsControl();
     reposition({ keepTime: true });
   });
 
@@ -762,6 +1216,8 @@
     stopPlaying();
     state.mode = button.dataset.mode;
     renderModeControls();
+    renderStationsControl();
+    if (state.mode !== "hourly") loadStations();   // squares off in "Past days"
     reposition({ keepTime: true });
   });
 
@@ -872,6 +1328,7 @@
         ? "The Greece-wide grid has not been collected yet. The collector's first pass fills it."
         : `Could not load the grid: ${err.message}`);
       $("cityList").removeAttribute("aria-busy");
+      renderStationsControl();
       return;
     }
     state.def = def;
@@ -890,8 +1347,10 @@
     state.mode = params.get("mode") === "daily" ? "daily" : "hourly";
     state.stat = params.get("stat") === "max" ? "max" : "mean";
     state.date = params.get("d") || null;
+    state.stations.wanted = params.get("st") === "1";
     renderSelect();
     renderModeControls();
+    renderStationsControl();
 
     if (state.mode === "hourly") {
       const items = await loadTimes("hourly", state.variable).catch(() => []);

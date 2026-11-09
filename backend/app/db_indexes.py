@@ -28,6 +28,8 @@ from .services.grid_frames import DAILY_COLLECTION as GRID_DAILY
 from .services.grid_frames import HOURLY_COLLECTION as GRID_HOURLY
 from .services.otp import COLLECTION_NAME as EMAIL_CODES
 from .services.sessions import COLLECTION_NAME as SESSIONS
+from .services.station_frames import OBS_COLLECTION as STATION_OBS
+from .services.station_frames import STATIONS_COLLECTION as STATIONS
 from .utils.throttle import COLLECTION_NAME as RATE_LIMITS
 
 log = logging.getLogger("allergymap.db")
@@ -79,6 +81,18 @@ INDEXES = (
     (GRID_DAILY, [("grid_id", ASCENDING), ("variable", ASCENDING), ("date", DESCENDING)],
      {"unique": True}),
     (GRID_DAILY, [("day_start", DESCENDING)], {}),
+
+    # Measuring stations and their hourly observations (the collector's
+    # data_collection/station_store.py creates the same ones). One station
+    # document per provider id; one observation per station and UTC hour,
+    # which the unique index enforces and the series query walks; the
+    # single-key timestamp index serves the listing, the evaluation and the
+    # retention deletes.
+    (STATIONS, [("location", "2dsphere")], {}),
+    (STATIONS, [("provider", ASCENDING)], {}),
+    (STATIONS, [("variables", ASCENDING)], {}),
+    (STATION_OBS, [("station_id", ASCENDING), ("timestamp", DESCENDING)], {"unique": True}),
+    (STATION_OBS, [("timestamp", DESCENDING)], {}),
 )
 
 

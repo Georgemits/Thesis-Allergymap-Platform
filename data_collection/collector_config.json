@@ -1,5 +1,5 @@
 {
-  "_comment": "Schedule and scope for scheduler.py. No secrets belong in this file: MONGO_URI and GOOGLE_POLLEN_API_KEY come from the environment or .env.",
+  "_comment": "Schedule and scope for scheduler.py. No secrets belong in this file: MONGO_URI, GOOGLE_POLLEN_API_KEY and OPENAQ_API_KEY come from the environment or .env.",
 
   "timezone": "Europe/Athens",
   "run_at": ["06:00", "18:00"],
@@ -41,5 +41,23 @@
     "daily_retention_days": 400,
     "call_budget": 6000,
     "backfill_chunk_days": 13
+  },
+
+  "stations_pass": {
+    "_comment": "Measured PM10/PM2.5 at the Greek monitoring stations (station_fetcher.py, station_store.py; OpenAQ, key in OPENAQ_API_KEY, skipped without it). Hourly 'latest' at :20, independent of the cycles; a 48 h gap fill from /hours in the 18:00 cycle. Paced under OpenAQ's free tier (60 requests a minute, 2,000 an hour).",
+    "enabled": true,
+    "provider": "openaq",
+    "country": "GR",
+    "variables": ["pm10", "pm2_5"],
+    "every_hour_at_minute": 20,
+    "gap_fill_hours": 48,
+    "gap_fill_run_at": ["18:00"],
+    "max_requests_per_minute": 50,
+    "max_requests_per_hour": 1800,
+    "retention_days": 400,
+    "station_list_refresh_hours": 24,
+    "active_within_days": 30,
+    "backfill_chunk_days": 30,
+    "grid_file": "greece_grid.json"
   }
 }

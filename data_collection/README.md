@@ -2,9 +2,11 @@
 
 Fetches environmental data (weather, pollen, air quality) for the AllergyMap
 platform and imports it into MongoDB: one document per city and hour
-(`env_snapshots`), and, for the Greece-wide heatmap, one frame per variable
-and hour over a 0.1-degree grid of the whole country (`env_grid_hourly`,
-`env_grid_daily`; see *Greece-wide grid* below).
+(`env_snapshots`); for the Greece-wide heatmap, one frame per variable and
+hour over a 0.1-degree grid of the whole country (`env_grid_hourly`,
+`env_grid_daily`; see *Greece-wide grid* below); and the measured PM10/PM2.5
+of the national monitoring stations, one document per station and hour
+(`env_stations`, `env_station_obs`; see *Station observations* below).
 
 ## Files
 
@@ -14,17 +16,20 @@ and hour over a 0.1-degree grid of the whole country (`env_grid_hourly`,
 | `google_pollen_fetcher.py`   | Daily pollen **Universal Pollen Index (UPI, 0-5)** from the Google Maps Platform Pollen API. Forecast only, capped at 5 days. Requires `GOOGLE_POLLEN_API_KEY`. |
 | `pollen_source.py`           | Source-agnostic abstraction: normalizes both providers into the `env_snapshots` pollen schema, with Google as primary and automatic Open-Meteo fallback. |
 | `mongo_importer.py`          | Imports combined Open-Meteo CSVs into MongoDB, attaching pollen fields via `pollen_source.py` (`--pollen-source google\|open_meteo`, default `google`). |
-| `scheduler.py`               | **Scheduled collector.** Runs the fetch -> normalise -> upsert pipeline on a daily schedule (`collector_config.json`): the city passes and the grid pass. Also does one-off backfills (`--backfill N`, `--grid-backfill START END`) and single cron-style runs (`--once`, `--grid-only`). |
+| `scheduler.py`               | **Scheduled collector.** Runs the fetch -> normalise -> upsert pipeline on a daily schedule (`collector_config.json`): the city passes, the grid pass, the stations gap fill, plus the hourly stations pass. Also does one-off backfills (`--backfill N`, `--grid-backfill START END`, `--stations-backfill START END`) and single cron-style runs (`--once`, `--grid-only`, `--stations-only`). |
 | `grid_fetcher.py`            | Open-Meteo fetcher for the Greece-wide grid: the heatmap variables (six pollen species, dust, PM10, PM2.5) for every cell of `greece_grid.json`, 100 coordinates per request, paced for the free tier. No API key required. |
 | `grid_store.py`              | Writes the grid as frames in MongoDB (`env_grids`, `env_grid_hourly`, `env_grid_daily`): compressed float32 arrays, NaN-preserving merges, Europe/Athens daily aggregates, retention. |
 | `greece_grid.json`           | The grid itself (committed, generated): 2,955 cells of 0.1 degrees covering Greek land and a one-cell coastal ring. Never edited by hand. |
 | `make_grid.py`               | Generates `greece_grid.json` and `frontend/data/greece.geojson` from Natural Earth (public domain). Development-time tool; needs shapely (`requirements-dev.txt`). |
+| `station_fetcher.py`         | Measured PM10/PM2.5 at the Greek monitoring stations: the `StationProvider` interface, the OpenAQ v3 provider (station list, latest values, hourly history, paced for the free tier) and the `NoaProvider` stub. Requires `OPENAQ_API_KEY`. |
+| `station_store.py`           | Writes stations and their hourly observations to MongoDB (`env_stations`, `env_station_obs`): one document per station and hour, `$set` per variable, retention. |
+| `probe_stations.py`          | Standalone check of the OpenAQ feed before relying on it: lists the stations, shows one `/latest` and one `/hours` answer raw and normalised, prints error bodies verbatim. No MongoDB. |
 | `redaction.py`               | Removes secrets (Google API keys, `key=` query values, MongoDB passwords) from any text before it is logged or stored. |
 | `redact_fallback_reasons.py` | One-off maintenance script: removes the Google API key from `pollen_source_fallback_reason` values stored before October 2026. Idempotent, has `--dry-run`. |
-| `collector_config.json`      | Schedule, city scope, retention, and per-pass pollen source for `scheduler.py`. Contains no secrets and is committed so the stack is clone-and-run. |
+| `collector_config.json`      | Schedule, city scope, retention, per-pass pollen source, grid and stations settings for `scheduler.py`. Contains no secrets and is committed so the stack is clone-and-run. |
 | `requirements.txt`           | The libraries this code imports (numpy is used directly by the grid modules), at exact versions. |
 | `requirements-dev.txt`       | Test and tooling dependencies: pytest, mongomock, shapely. |
-| `tests/`                     | Unit tests for the fetchers, the normalizer, the write rules, the redaction, the clean-up script and the grid modules (HTTP calls and MongoDB mocked, no network/API key needed). |
+| `tests/`                     | Unit tests for the fetchers, the normalizer, the write rules, the redaction, the clean-up script, the grid modules and the station modules (HTTP calls and MongoDB mocked, no network/API key needed). |
 | `output/`                    | Generated CSV/JSON files (gitignored, regeneratable). |
 
 ## Hybrid pollen source (Google primary, Open-Meteo fallback)
@@ -91,8 +96,10 @@ cover dust.
 2. `data_collection/.env` (optional — copy `.env.example`).
 3. `backend/.env` (fallback — the key usually only needs to live here).
 
-`MONGO_URI` follows the same fallback chain (`mongo_importer.get_mongo_uri()`).
-Never hard-code either value; both are gitignored.
+`MONGO_URI` follows the same fallback chain (`mongo_importer.get_mongo_uri()`),
+and so does `OPENAQ_API_KEY` (`station_fetcher.load_api_key()`; optional, see
+*Station observations*). Never hard-code any of them; the `.env` files are
+gitignored.
 
 The key is sent to Google in the `X-Goog-Api-Key` request header, never as
 `?key=` in the URL, so it cannot appear in an error message, a log line or a
@@ -304,8 +311,9 @@ running service, so the platform accumulates an unbroken observational record.
 
 ### What one cycle does
 
-Each cycle runs three passes, all idempotent (the city passes upsert on
-`(city, timestamp)`, the grid pass on `(variable, timestamp)`):
+Each cycle runs up to four passes, all idempotent (the city passes upsert on
+`(city, timestamp)`, the grid pass on `(variable, timestamp)`, the stations
+passes on `(station, timestamp)`):
 
 1. **Forecast pass** — Open-Meteo forecast window with Google's daily UPI
    attached. Google's Pollen API is forecast-only and has **no historical
@@ -323,6 +331,20 @@ Each cycle runs three passes, all idempotent (the city passes upsert on
    (`grid_pass.run_at`), because the CAMS forecast is issued once a day and
    the morning cycle would only repeat the previous run. `--once` always
    runs it, `--no-grid` never does.
+4. **Stations gap fill** — the last `stations_pass.gap_fill_hours` (48) of
+   measured PM10/PM2.5 for every monitoring station, from OpenAQ's hourly
+   endpoint, so hours the hourly pass missed and values the provider has
+   since revised are filled in. See *Station observations* below. Runs
+   last, by default only in the 18:00 cycle (`stations_pass.gap_fill_run_at`);
+   `--once` always runs it, `--no-stations` never does. Skipped with one log
+   line when `OPENAQ_API_KEY` is not set.
+
+Independently of the cycles, the **stations pass** runs every hour at minute
+`stations_pass.every_hour_at_minute` (:20) and stores the latest measured
+value of every station, so the map shows measurements next to the model
+field within the hour. The loop wakes for whichever comes first, a cycle
+time or the next hourly mark (`next_event`); when both fall on the same
+minute the cycle runs first.
 
 Intermediate CSV/JSON artefacts older than `retention_days` are pruned at the
 end of every cycle. MongoDB is the system of record; those files are
@@ -344,9 +366,10 @@ built-in defaults in `scheduler.DEFAULT_CONFIG` fill the gaps.
 | `reanalysis_pass` | `{enabled, days, pollen_source}` — defaults to 3 days of `open_meteo`. |
 | `backfill` | `{days, pollen_source}` — defaults used by `--backfill`. |
 | `grid_pass` | The Greece-wide grid pass; every key is explained under *Greece-wide grid*. |
+| `stations_pass` | The measuring stations (hourly pass and gap fill); every key is explained under *Station observations*. |
 
-`MONGO_URI` and `GOOGLE_POLLEN_API_KEY` are **never** read from this file; they
-come from the environment or `.env` (see above).
+`MONGO_URI`, `GOOGLE_POLLEN_API_KEY` and `OPENAQ_API_KEY` are **never** read
+from this file; they come from the environment or `.env` (see above).
 
 ### Usage
 
@@ -372,6 +395,12 @@ python scheduler.py --grid-only
 
 # Daily grid history for a range of past days, in chunks (see below)
 python scheduler.py --grid-backfill 2026-05-01 2026-10-31
+
+# The measuring stations: one pass with their latest values (needs OPENAQ_API_KEY)
+python scheduler.py --stations-only
+
+# Hourly station history for a range of UTC days (see Station observations)
+python scheduler.py --stations-backfill 2026-01-01 2026-10-31
 ```
 
 Every parameter is overridable from the command line; run
@@ -536,3 +565,190 @@ printjson(db.env_grid_hourly.aggregate([
 The `collector` service (see `docker/README.md`) runs `scheduler.py` with
 `restart: unless-stopped`, writing its artefacts to the `collector_output`
 named volume. The older `seeder` service remains as a one-shot bootstrap.
+
+## Station observations (measured PM10/PM2.5)
+
+The heatmap is a model field: CAMS, sampled through Open-Meteo. The 2018
+Allergymap paper (Kalogiros, Lagouvardos, Nikoletseas, Papadopoulos,
+Tzamalis, CASPer'18) combined the crowd's reports with **objective inputs
+from fixed stations** of the National Observatory of Athens (NOA): humidity
+from the meteo.gr network and dust from NOA's WRF-Chem forecasts. The
+station subsystem brings that back in a generic form, a provider interface,
+a normalised schema, API endpoints and a map layer, so that measured values
+appear on the map next to the model value of the same cell and the heatmap
+gets its first quantitative evaluation (model cell against station, per
+variable; `backend`, *Station observations*). NOA's feed has no public API
+(access is being requested through the advisor), so the first provider is
+the **national air-quality monitoring network**: hourly PM10 and PM2.5 from
+some 30-40 reference-grade stations. Pollen is measured hourly nowhere in
+Greece, so the stations cover the particulates only; the pollen layers stay
+model-only.
+
+**Source chain and data policy.** ΕΔΠΑΡ (Εθνικό Δίκτυο Παρακολούθησης
+Ατμοσφαιρικής Ρύπανσης, Ministry of Environment and Energy) measures the
+hourly values and reports them to the **European Environment Agency** (air
+quality e-Reporting, the up-to-date feed), which **OpenAQ** ingests and
+redistributes through its v3 API with a free key. The data are **CC BY 4.0**
+(EEA as the source); credit them as **"ΕΔΠΑΡ / EEA via OpenAQ"**, which is
+what every station document carries in `network` and what the map footer
+says. Only reference-grade monitors are asked for (`monitor=true`), no
+low-cost sensors.
+
+**Provider interface** (`station_fetcher.py`). A `StationProvider` answers
+three questions: `list_stations()` (the stations as `env_stations`
+documents), `fetch_latest(station)` (the latest value of each sensor) and
+`fetch_hours(station, start, end)` (hourly means over a period), the last
+two as rows `(hour, variable, value)` with `hour` the aware UTC start of the
+hour. `OpenAQProvider` implements it; `NoaProvider` is the documented slot
+for NOA (below). Variable names are the grid's: OpenAQ's `pm10` is `pm10`,
+its `pm25` is `pm2_5`, so the colour scale and the model frame of the same
+variable apply unchanged; the names reserved for a weather provider are the
+Open-Meteo names already in `env_snapshots.weather` (`temperature_2m`,
+`relative_humidity_2m`, `wind_speed_10m`, `wind_direction_10m`,
+`precipitation`, `surface_pressure`).
+
+**The OpenAQ requests** (`https://api.openaq.org/v3`, key in the `X-API-Key`
+header, never in a URL):
+
+- `GET /locations?iso=GR&parameters_id=1,2&monitor=true&limit=1000&page=N`
+  (parameter ids: 1 = pm10, 2 = pm25) lists the stations with their
+  coordinates and sensors. Each station is placed in the grid cell that
+  contains it (`cell_for`, the same arithmetic as `grid_fetcher.cell_index`),
+  stored as `grid.cell_index`, so the backend can read the model value of
+  its cell straight out of a frame; a station outside the grid has
+  `grid: null`.
+- `GET /locations/{id}/latest` gives the latest value of each sensor, used by
+  the hourly pass. OpenAQ labels an hourly mean with the **end** of its hour,
+  so the value labelled 13:00Z describes 12:00-13:00 and is stored under
+  12:00 (`LATEST_IS_PERIOD_END`); `probe_stations.py` checks this against
+  the hours endpoint on live data.
+- `GET /sensors/{sensor_id}/hours?datetime_from=...&datetime_to=...&limit=1000&page=N`
+  gives hourly means with both ends of their period and a coverage figure,
+  used by the gap fill and the backfill; the hour stored is
+  `period.datetimeFrom`. The two parameter names are module constants
+  (`DATETIME_FROM_PARAM`, `DATETIME_TO_PARAM`); should OpenAQ reject them
+  with a 422 the probe prints the body and the documented alternatives are
+  `date_from`/`date_to`.
+- Values below 0 or at or above 2,000 µg/m³ are sentinels or faults and are
+  dropped, as is an hour whose `coverage.percentComplete` is stated and
+  below 50.
+
+**Limits and pacing.** The free tier allows **60 requests a minute and 2,000
+an hour** (no daily cap is documented). Requests are spaced 1.2 s apart (50
+a minute, `max_requests_per_minute`), a run that reaches
+`max_requests_per_hour` (1,800) in one clock hour sleeps until the next, a
+429 is waited out for a minute and a 5xx or a transport failure for ten
+seconds, three attempts in all; any other 4xx is raised at once. In a pass
+a station that fails is logged and skipped, the others are stored; a
+refused key (401/403) stops the pass, since every station would fail the
+same way. The `x-ratelimit-*` headers OpenAQ returns are logged at DEBUG
+(`--log-level DEBUG`). The hourly pass is ~40 requests (one per station,
+plus one page of the station list once a day), the gap fill ~80 (one per
+sensor): about 1,100 requests a day, never more than ~120 in any hour.
+
+**Schedule.** The hourly pass runs at minute `every_hour_at_minute` (:20,
+EEA data reach OpenAQ some minutes after the hour), independently of the
+06:00/18:00 cycles: the scheduler's loop wakes for whichever is sooner. The
+48-hour gap fill runs inside the cycles listed in `gap_fill_run_at` (18:00),
+after the grid pass. The station list is fetched again when the stored one
+is older than `station_list_refresh_hours` (24; `updated_at` on every
+station document), otherwise it is read from the database. Without
+`OPENAQ_API_KEY` both passes log `stations pass skipped: OPENAQ_API_KEY not
+set` once and return 0; the cycles and the exit code are unaffected.
+
+**Configuration** (`collector_config.json`, `stations_pass`):
+
+| Key | Meaning |
+|-----|---------|
+| `enabled` | Run the stations passes at all (default `true`). |
+| `provider` | `openaq` (implemented) or `noa` (the stub: logged as not available and skipped). |
+| `country` | ISO code of the stations wanted (`GR`). |
+| `variables` | Our variable names to collect; the OpenAQ provider knows `pm10` and `pm2_5`. |
+| `every_hour_at_minute` | Minute of every hour for the "latest" pass (20). |
+| `gap_fill_hours` | Hours the gap fill re-fetches from `/hours` (48). |
+| `gap_fill_run_at` | Cycle times (from `run_at`) whose cycle includes the gap fill; `["18:00"]`. `null` means every cycle. |
+| `max_requests_per_minute` | Pacing: requests per minute (50, under the free tier's 60). |
+| `max_requests_per_hour` | Requests the run allows itself per clock hour (1,800, under 2,000); it sleeps until the next hour rather than exceed it. |
+| `retention_days` | Observations older than this are deleted after each pass (400). |
+| `station_list_refresh_hours` | Age at which the stored station list is fetched again (24). |
+| `active_within_days` | A listed station is asked for values only if its last value at the provider is this recent (30). OpenAQ lists retired monitors and superseded ids of the same site (44 listed for Greece in November 2026, about 25 of them live); the others stay in `env_stations` but cost no requests. The backfill asks every station whose last value is not older than the window. |
+| `backfill_chunk_days` | UTC days per `--stations-backfill` request and sensor (30; 1,000 hours, 41 days, is one page). |
+| `grid_file` | The grid the stations are placed in, relative to this directory. |
+
+**The key.** `OPENAQ_API_KEY`, free: sign up at https://explore.openaq.org
+and copy the key from the account settings. Put it in `docker/.env`
+(Compose passes it to the collector; see `docker/.env.example`) or, for
+standalone runs, in `data_collection/.env` or `backend/.env`. Optional: the
+stack runs without it, only the stations are missing.
+
+**Commands.**
+
+```bash
+# 1. Check the feed first: stations, one /latest, one /hours, raw error bodies.
+#    No MongoDB needed. Exit code 1 and the body verbatim on any failure.
+docker compose run --rm -e OPENAQ_API_KEY=... collector python probe_stations.py
+docker compose run --rm collector python probe_stations.py --station 2162 --hours 12
+
+# 2. One pass with the latest values (what the hourly schedule does)
+docker compose run --rm collector python scheduler.py --stations-only
+
+# 3. Hourly history for a range of UTC days, in 30-day windows per sensor
+docker compose run --rm collector python scheduler.py --stations-backfill 2026-01-01 2026-11-08
+
+# Cycles and loop without the stations
+docker compose run --rm collector python scheduler.py --once --no-stations
+```
+
+Then count what arrived:
+
+```bash
+docker compose exec mongo mongosh allergymap --quiet --eval '
+print("stations:", db.env_stations.countDocuments(), "in grid:", db.env_stations.countDocuments({grid: {$ne: null}}));
+print("observations:", db.env_station_obs.countDocuments());
+printjson(db.env_station_obs.aggregate([
+  {$group: {_id: "$station_id", hours: {$sum: 1}, first: {$min: "$timestamp"}, last: {$max: "$timestamp"}}},
+  {$sort: {_id: 1}}]).toArray());'
+```
+
+**First run checklist.** The probe's table should list some 30-40 stations,
+all inside the grid (a station with `-` in the cell column is abroad or at
+sea: check its coordinates), with a `last value` within the last few
+hours for most of them (a station silent for weeks is offline, not an
+error). The line after the `/hours` sample says whether the `/latest`
+timestamp is a period *end*, as `LATEST_IS_PERIOD_END` assumes; if it says
+*start*, flip the constant, or the live layer is one hour early until the
+evening gap fill corrects it. A 422 on `/hours` means the datetime parameter
+names changed: the body says which, and `DATETIME_FROM_PARAM` /
+`DATETIME_TO_PARAM` are the place to fix them.
+
+**Storage** (`station_store.py`). `env_stations` holds one document per
+station, `_id` = `"<provider>:<provider_id>"` (`"openaq:2162"`), with
+`provider`, `provider_id`, `name`, `network`, `country`, `lat`/`lon` and a
+GeoJSON `location` (indexed 2dsphere), `sensors` (`sensor_id`, `variable`,
+`units`), `variables`, `grid` (`grid_id`, `cell_index`, or `null`),
+`is_monitor`, `first_seen`/`last_seen` from the provider and `updated_at`.
+`env_station_obs` holds one document per station and UTC hour:
+`{station_id, timestamp, values: {pm10, pm2_5}, provider, fetched_at}`,
+unique on `(station_id, timestamp)`. The write rule is the grid's in
+spirit: a new value for an hour **overwrites** the stored one (providers
+revise unverified data), but a missing variable never deletes a stored one,
+because every write is a `$set` on `values.<variable>` for the variables
+present and nothing else; NaN and nulls are never stored. The hourly pass
+and the gap fill can therefore write the same hour in either order.
+Observations older than `retention_days` are pruned after every pass; a
+backfill skips the windows that would be pruned.
+
+**The NOA adapter** (`station_fetcher.NoaProvider`). The class exists so
+the configuration can already name the provider, and raises
+`NotImplementedError` with the reason until the feed is available. For the
+adapter to be written, NOA would need to provide: a **station list** with
+an id that stays the same over time, a name and WGS84 coordinates
+(elevation if known); **hourly values** per station of temperature,
+relative humidity, wind speed and direction and precipitation (surface
+pressure if measured), with units and with the hour in UTC or with an
+explicit offset, stating whether the label is the start or the end of the
+hour; delivered as **CSV or JSON over HTTPS** (pulled on the hour, as for
+OpenAQ) or **pushed over SFTP**, either works, plus a way to request a past
+range once for the backfill. The values would be stored under the
+`env_snapshots.weather` names listed above, so the correlation engine and
+the map need no new vocabulary.

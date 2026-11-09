@@ -91,4 +91,26 @@ db.env_grid_daily.createIndex(
 );
 db.env_grid_daily.createIndex({ day_start: -1 });
 
+// ── Collection: env_stations / env_station_obs ────────────────────────────
+// The measuring stations drawn on the heatmap, written by the collector
+// (data_collection/station_store.py). env_stations holds one document per
+// station, keyed "<provider>:<provider_id>" as _id, with its GeoJSON point,
+// the variables it measures and the grid cell containing it. env_station_obs
+// holds one document per station and UTC hour with the hourly mean of each
+// variable; the unique index is what makes a re-fetched hour overwrite the
+// stored one instead of duplicating it. Same keys and directions as the
+// backend's db_indexes.py and the collector's own INDEXES.
+db.createCollection("env_stations");
+db.createCollection("env_station_obs");
+
+db.env_stations.createIndex({ location: "2dsphere" });
+db.env_stations.createIndex({ provider: 1 });
+db.env_stations.createIndex({ variables: 1 });
+
+db.env_station_obs.createIndex(
+  { station_id: 1, timestamp: -1 },
+  { unique: true }
+);
+db.env_station_obs.createIndex({ timestamp: -1 });
+
 print("AllergyMap DB initialized with indexes.");

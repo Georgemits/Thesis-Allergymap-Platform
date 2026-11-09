@@ -710,12 +710,13 @@ form[aria-busy="true"] { cursor: progress; }
 .hover-value .badge { margin-left: .2rem; vertical-align: middle; }
 .hover-cell { font-family: var(--font-mono); font-size: .66rem; }
 
+/* A Leaflet control (bottom-right stack, above the scale and the attribution). */
 .map-locate {
-  position: absolute; right: .75rem; bottom: 2.4rem; z-index: 500;
   background: rgba(255, 255, 255, .96); border: 1px solid var(--border-firm); border-radius: var(--radius-pill);
   padding: .4rem .9rem; font: inherit; font-size: var(--font-xs); font-weight: 600; color: var(--accent);
   box-shadow: var(--shadow); cursor: pointer;
 }
+.leaflet-control.map-locate { margin: 0 .75rem .6rem 0; }
 .map-locate:hover { background: var(--accent-tint); }
 .map-locate:disabled { opacity: .6; cursor: progress; }
 .map-locate:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -805,22 +806,83 @@ form[aria-busy="true"] { cursor: progress; }
 .leaflet-container { font-family: var(--font-sans); }
 .leaflet-bar a { color: var(--accent); }
 .leaflet-control-attribution { font-size: .68rem; }
-.station-marker { background: none; border: none; }
-.station-marker:focus-visible { outline: none; }
-.station-dot {
+/* The ten collected cities: round brand-blue dots (a place, not a value). */
+.city-marker { background: none; border: none; }
+.city-marker:focus-visible { outline: none; }
+.city-dot {
   position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; transform: translate(-50%, -50%);
   border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #ffffff, 0 1px 4px rgba(0, 0, 0, .35);
   transition: transform .12s;
 }
-.station-marker:hover .station-dot,
-.station-marker.is-selected .station-dot { transform: translate(-50%, -50%) scale(1.35); }
-.station-marker.is-selected .station-dot { box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px var(--accent); }
-.station-marker:focus-visible .station-dot { box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px var(--accent); }
-.station-marker.no-data .station-dot { background: #ffffff; box-shadow: 0 0 0 2px var(--text-secondary); }
-.leaflet-tooltip.station-tooltip {
+.city-marker:hover .city-dot,
+.city-marker.is-selected .city-dot { transform: translate(-50%, -50%) scale(1.35); }
+.city-marker.is-selected .city-dot { box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px var(--accent); }
+.city-marker:focus-visible .city-dot { box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px var(--accent); }
+.city-marker.no-data .city-dot { background: #ffffff; box-shadow: 0 0 0 2px var(--text-secondary); }
+/* While station squares are on the map, the dots recede to 8 px (a place
+   marker beside a value marker), so a square and the dot of its city stay
+   apart where they do not coincide, and the squares carry the map. */
+.stations-on .city-dot { width: 8px; height: 8px; }
+.leaflet-tooltip.marker-tooltip {
   font-family: var(--font-sans); font-size: var(--font-xs); font-weight: 600; color: var(--text-primary);
   border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow);
 }
+
+/* Measuring stations: 12 px squares (a measured value, as against the round
+   city dots) in their own pane above the heat canvas and the city markers,
+   below tooltips and popups. The fill is the measured value on the
+   variable's own scale, painted opaque so the colour is the scale's and not
+   the field's showing through; the dark ink border separates the fill from
+   the square's surroundings (14.6:1 on white, 8.7:1 on the scale's yellow,
+   3.0:1 on its red) and the white halo outside the border separates the
+   square from the field whatever colour the field has there. The focus
+   ring and the selected state are the brand blue, as on the city dots.
+   `--station-fill` is set per marker by map.js. */
+.leaflet-stations-pane { z-index: 620; }
+.station-marker { background: none; border: none; }
+.station-marker:focus-visible { outline: none; }
+/* A 24 px pointer target around a 12 px square, without changing its size. */
+.station-marker::after { content: ""; position: absolute; inset: -6px; }
+.station-square {
+  position: absolute; inset: 0; display: block;
+  background: var(--station-fill, #ffffff);
+  border: 1.5px solid #1f2a33;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .92), 0 1px 3px rgba(0, 0, 0, .3);
+  transition: transform .12s;
+}
+.station-marker:hover .station-square,
+.station-marker.is-selected .station-square { transform: scale(1.35); }
+.station-marker.is-selected .station-square,
+.station-marker:focus-visible .station-square { box-shadow: 0 0 0 1.5px #ffffff, 0 0 0 4px var(--accent); }
+
+/* The control under the time controls: a native checkbox with its label and
+   a one-line status (what is shown, or why nothing can be). */
+.toggle-row {
+  display: flex; align-items: center; gap: .55rem; width: fit-content;
+  font-size: var(--font-sm); font-weight: 600; color: var(--text-primary); cursor: pointer;
+}
+.toggle-row input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none; }
+.toggle-row input:disabled { cursor: not-allowed; }
+.toggle-row input:disabled + .toggle-text { color: var(--text-secondary); }
+.toggle-row input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stations-note { margin-top: 0; }
+.stations-note.is-error { color: var(--danger); font-weight: 600; }
+
+/* One legend line for the squares, shown while they are on the map. */
+.legend-station { display: flex; align-items: center; gap: .55rem; }
+.legend-station-glyph {
+  flex: none; width: 12px; height: 12px; background: var(--station-fill, #f2c200);
+  border: 1.5px solid #1f2a33; box-shadow: 0 0 0 1.5px #ffffff;
+}
+
+/* The station popup: the measured value large, the model's value for the
+   same cell and the difference as a small two-column list under it. */
+.popup-rows {
+  display: grid; grid-template-columns: auto 1fr; gap: .15rem .7rem; align-items: baseline;
+  margin: .2rem 0 0 !important; font-size: var(--font-xs); color: var(--text-secondary);
+}
+.popup-rows dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.popup-rows dd small { font-family: var(--font-sans); color: var(--text-secondary); }
 .leader-line { stroke: var(--accent); stroke-opacity: .75; stroke-linecap: round; }
 .click-ring { stroke: var(--accent); fill: #ffffff; fill-opacity: 1; }
 
@@ -848,9 +910,10 @@ form[aria-busy="true"] { cursor: progress; }
   .map-panel { border-right: none; border-top: 1px solid var(--border); overflow: visible; }
   .hover-readout { display: none; }   /* touch screens have no hover; tap for details */
   .legend-level { font-size: .6rem; }
+  .station-square { inset: -1px; }    /* 14 px squares for touch */
 }
 
 @media (prefers-reduced-motion: reduce) {
   .skeleton-row { animation: none; }
-  .station-dot, .map-panel { transition: none; }
+  .city-dot, .station-square, .map-panel { transition: none; }
 }

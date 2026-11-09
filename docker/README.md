@@ -63,6 +63,15 @@ warning while it is a placeholder.
 makes them fall back to Open-Meteo-only pollen automatically; see
 `data_collection/README.md`).
 
+`OPENAQ_API_KEY` is passed to the `collector` only (`${OPENAQ_API_KEY:-}`). It
+unlocks the measured PM10/PM2.5 of the Greek monitoring stations (ΕΔΠΑΡ via
+EEA / OpenAQ, CC BY 4.0) that the map draws next to the model heatmap: an
+hourly pass at :20 and a 48-hour gap fill in the 18:00 cycle. The key is free
+(https://explore.openaq.org, account settings). Empty by default: the
+collector then logs `stations pass skipped: OPENAQ_API_KEY not set` once and
+everything else runs as before. See `data_collection/README.md`, *Station
+observations*, and the commands under [The collector](#the-collector).
+
 **Email.** Unless `.env` says otherwise, `MAIL_BACKEND` is `console`: sign-up
 and password-reset codes are printed in the backend log instead of being sent.
 
@@ -114,6 +123,9 @@ docker compose run --rm collector python scheduler.py --backfill 92
 docker compose run --rm collector python scheduler.py --once
 docker compose run --rm collector python scheduler.py --grid-only
 docker compose run --rm collector python scheduler.py --grid-backfill 2026-05-01 2026-10-31
+docker compose run --rm collector python probe_stations.py                    # check the OpenAQ feed
+docker compose run --rm collector python scheduler.py --stations-only         # latest station values
+docker compose run --rm collector python scheduler.py --stations-backfill 2026-01-01 2026-11-08
 docker compose stop collector             # pause collection
 ```
 
@@ -135,6 +147,17 @@ the next scheduled cycle. Open-Meteo allows 5,000 calls per clock hour and
 a backfill run nothing else should be started, and a `--grid-only` belongs
 in a different clock hour from the 18:00 cycle. A run that collides waits
 for the next hour by itself, or stops for the day with exit code 3.
+
+The measuring stations need `OPENAQ_API_KEY` in `.env` (or `-e
+OPENAQ_API_KEY=...` on a `run`). Run `probe_stations.py` first: it lists the
+Greek stations OpenAQ knows, shows one `/latest` and one `/hours` answer and
+prints any error body verbatim, with exit code 1 on failure and no MongoDB
+involved. `--stations-only` then stores one round of latest values (what the
+hourly schedule does at :20), and `--stations-backfill START END` loads the
+hourly history for a range of UTC days, paced under OpenAQ's free tier (60
+requests a minute, 2,000 an hour): a year for ~40 stations (~80 sensors, one
+request per sensor and 30-day window) is ~1,000 requests, about twenty
+minutes. Both exit with code 0 when the key is missing, after one log line.
 
 The collector image copies `data_collection/` in at build time
 (`Dockerfile.collector`), so after any change there run

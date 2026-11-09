@@ -38,6 +38,7 @@ def make_app():
     from app.extensions import mongo
     from app.routes.env_data import clear_map_cache
     from app.routes.grid import clear_grid_cache
+    from app.routes.stations import clear_station_cache
     from app.services import mailer
 
     app = create_app("testing")
@@ -47,6 +48,7 @@ def make_app():
     mailer.OUTBOX.clear()
     clear_map_cache()
     clear_grid_cache()
+    clear_station_cache()
     return app, mongo.db
 
 

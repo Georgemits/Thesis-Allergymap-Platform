@@ -78,6 +78,14 @@
             <button type="button" data-stat="max" aria-pressed="false">Daily maximum</button>
           </div>
         </div>
+
+        <div class="control stations-control" id="stationsControl">
+          <label class="toggle-row" for="stationsToggle">
+            <input type="checkbox" id="stationsToggle" aria-describedby="stationsNote" disabled />
+            <span class="toggle-text">Measuring stations</span>
+          </label>
+          <p class="panel-note stations-note" id="stationsNote">Loading…</p>
+        </div>
       </div>
 
       <div id="mapError" class="info-box error panel-error" role="alert" hidden>
@@ -89,6 +97,10 @@
         <h2 id="legendTitle" class="section-title">Colour scale</h2>
         <div class="legend-bands" id="legendBands" role="img" aria-label="Colour scale"></div>
         <p id="legendSource" class="panel-note"></p>
+        <p id="legendStations" class="panel-note legend-station" hidden>
+          <span class="legend-station-glyph" aria-hidden="true"></span>
+          measured values at monitoring stations (hourly means), coloured on the same scale
+        </p>
         <p id="legendNote" class="panel-note"></p>
         <p id="mapStatus" class="panel-status" role="status" hidden></p>
       </section>
@@ -126,6 +138,9 @@
       <footer class="panel-foot">
         <p id="estimateNote"></p>
         <ul id="sourceList" class="source-list"></ul>
+        <ul class="source-list" aria-label="Measurement sources">
+          <li id="stationSource">Measurements: Greek national air-quality network (ΕΔΠΑΡ) via EEA / OpenAQ — hourly means of reference monitors, shown as squares when "Measuring stations" is on.</li>
+        </ul>
       </footer>
     </aside>
 

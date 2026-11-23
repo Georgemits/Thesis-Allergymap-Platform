@@ -177,17 +177,27 @@ class TestDefinition(GridTestCase):
         self.assertIn("not station measurements", body["note"])
         self.assertTrue(body["sources"])
 
-    def test_nine_variables_with_their_published_scales(self):
+    def test_eleven_variables_with_their_scales(self):
         variables = self.client.get("/api/env/grid").get_json()["variables"]
         self.assertEqual([v["key"] for v in variables], VARIABLES)
-        self.assertEqual(len(variables), 9)
+        self.assertEqual(len(variables), 11)
         for entry in variables:
             with self.subTest(variable=entry["key"]):
-                self.assertEqual(set(entry), {"key", "label", "group", "unit", "allergen", "scale"})
-                self.assertEqual(set(entry["scale"]), {"name", "source", "edges", "levels"})
-                self.assertEqual(len(entry["scale"]["edges"]), 4)
-                self.assertEqual(entry["scale"]["levels"][0], "none")
+                self.assertEqual(set(entry),
+                                 {"key", "label", "group", "category", "unit", "allergen", "scale"})
+                self.assertEqual(set(entry["scale"]), {"name", "kind", "source", "edges", "levels"})
+                if entry["category"] == "weather":
+                    # No published levels: classes of equal width, and no allergen.
+                    self.assertEqual(entry["scale"]["kind"], "classes")
+                    self.assertIsNone(entry["scale"]["levels"])
+                    self.assertIsNone(entry["allergen"])
+                else:
+                    self.assertEqual(entry["scale"]["kind"], "levels")
+                    self.assertEqual(len(entry["scale"]["edges"]), 4)
+                    self.assertEqual(entry["scale"]["levels"][0], "none")
         by_key = {v["key"]: v for v in variables}
+        self.assertEqual(by_key["temperature_2m"]["unit"], "°C")
+        self.assertEqual(by_key["relative_humidity_2m"]["unit"], "%")
         self.assertEqual(by_key["grass_pollen"]["scale"]["edges"], [1, 5, 20, 200])
         self.assertEqual(by_key["pm2_5"]["scale"]["name"], "eaqi_pm2_5")
         self.assertEqual(by_key["pm2_5"]["allergen"], "particulates")
@@ -552,6 +562,316 @@ class TestRealGrid(unittest.TestCase):
         sea = self.client.get("/api/env/grid/point?lat=34.7&lon=24.0").get_json()
         self.assertFalse(sea["cell"]["land"])
         self.assertIsNone(sea["readings"]["olive_pollen"]["value"])
+
+
+# ---------------------------------------------------------------------------
+# Prefectures (one value per νομός) and the weather variables
+# ---------------------------------------------------------------------------
+
+import math  # noqa: E402
+import tempfile  # noqa: E402
+from unittest import mock  # noqa: E402
+
+from app.services import regions  # noqa: E402
+
+#: Two prefectures over the five cells of GRID: "West" holds cells 0 and 3
+#: and half of cell 1; "East" the other half of cell 1, cell 4 and a sliver
+#: of the sea cell 2.
+MEMBERSHIP = {
+    "grid_id": "test_grid",
+    "n_cells": N_CELLS,
+    "source": "test boundaries",
+    "attribution": "Administrative boundaries: © EuroGeographics",
+    "regions": [
+        {"code": "EL241", "name": "West", "name_el": "Δύση", "region": "R1", "region_el": "Π1",
+         "label": [23.05, 38.1], "area_km2": 250.0, "cells": [[0, 1.0], [1, 0.5], [3, 1.0]]},
+        {"code": "EL300", "name": "East", "name_el": "Ανατολή", "region": "R2", "region_el": "Π2",
+         "label": [23.25, 38.1], "area_km2": 160.0, "cells": [[1, 0.5], [2, 0.05], [4, 1.0]]},
+    ],
+    "cell_region": [0, 0, None, 0, 1],
+}
+
+COS0 = math.cos(math.radians(38.05))   # row 0
+COS1 = math.cos(math.radians(38.15))   # row 1
+
+
+def west_mean(values) -> float:
+    """What regions.py should make of "West" for a full frame."""
+    weights = (1.0 * COS0, 0.5 * COS0, 1.0 * COS1)
+    cells = (values[0], values[1], values[3])
+    return round(sum(v * w for v, w in zip(cells, weights)) / sum(weights), 1)
+
+
+@requires_mongomock
+class RegionTestCase(unittest.TestCase):
+    """The app with a prefecture file made for the test grid."""
+
+    def setUp(self):
+        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
+        json.dump(MEMBERSHIP, handle)
+        handle.close()
+        self.addCleanup(lambda: Path(handle.name).unlink(missing_ok=True))
+        patcher = mock.patch.object(regions, "DEFAULT_MEMBERSHIP_PATH", Path(handle.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(clear_grid_cache)
+        self.app, self.db = make_app()     # clears the caches, the prefecture index included
+        self.client = self.app.test_client()
+        self.hour = this_hour()
+        seed_grid(self.db)
+
+
+class TestRegionsInTheDefinition(RegionTestCase):
+    def test_the_prefectures_are_listed_in_frame_order_with_the_notice(self):
+        block = self.client.get("/api/env/grid").get_json()["regions"]
+        self.assertEqual([item["code"] for item in block["items"]], ["EL241", "EL300"])
+        self.assertEqual(block["items"][1], {
+            "index": 1, "code": "EL300", "name": "East", "name_el": "Ανατολή", "region": "R2",
+            "region_el": "Π2", "label": [23.25, 38.1], "area_km2": 160.0, "cells": 3})
+        self.assertIn("© EuroGeographics", block["attribution"])
+        self.assertEqual(block["source"], "test boundaries")
+        self.assertEqual(block["peak_min_share"], 0.1)
+        self.assertIn("average of the grid cells", block["note"])
+
+    def test_three_categories_name_their_variables(self):
+        categories = self.client.get("/api/env/grid").get_json()["categories"]
+        self.assertEqual([c["key"] for c in categories], ["allergens", "weather", "particles"])
+        self.assertEqual([c["label"] for c in categories],
+                         ["Allergens", "Humidity and temperature", "Dust and particles"])
+        self.assertEqual(categories[1]["variables"], ["temperature_2m", "relative_humidity_2m"])
+        self.assertEqual(sorted(key for c in categories for key in c["variables"]), sorted(VARIABLES))
+
+
+class TestRegionValuesInFrames(RegionTestCase):
+    VALUES = [10.0, 20.0, 99.0, 40.0, 30.0]
+
+    def test_an_hourly_frame_carries_a_mean_and_a_maximum_per_prefecture(self):
+        insert_hourly(self.db, "olive_pollen", self.hour, self.VALUES)
+        body = self.client.get("/api/env/grid/hourly?variable=olive_pollen").get_json()
+        self.assertEqual(body["values"], self.VALUES)
+        figures = body["region_values"]
+        self.assertEqual(set(figures), {"mean", "max"})
+        self.assertEqual(figures["mean"][0], west_mean(self.VALUES))
+        # "East": the sliver of the 99.0 cell counts a little towards the mean,
+        # and not at all towards the maximum.
+        east = (20.0 * 0.5 * COS0 + 99.0 * 0.05 * COS0 + 30.0 * COS1) / (0.55 * COS0 + COS1)
+        self.assertEqual(figures["mean"][1], round(east, 1))
+        self.assertEqual(figures["max"], [40.0, 30.0])
+
+    def test_cells_without_a_value_are_left_out_and_an_empty_prefecture_is_null(self):
+        insert_hourly(self.db, "dust", self.hour, [float("nan"), float("nan"), 5.0, float("nan"), 7.0])
+        figures = self.client.get("/api/env/grid/hourly?variable=dust").get_json()["region_values"]
+        self.assertEqual(figures["mean"][0], None)
+        self.assertEqual(figures["max"][0], None)
+        self.assertEqual(figures["max"][1], 7.0)
+
+    def test_a_daily_frame_reduces_the_chosen_statistic(self):
+        today = datetime.now(ATHENS).date()
+        insert_daily(self.db, "pm10", today, [1.0, 2.0, 3.0, 4.0, 5.0], [10.0, 20.0, 30.0, 40.0, 50.0])
+        mean = self.client.get("/api/env/grid/daily?variable=pm10").get_json()
+        self.assertEqual(mean["region_values"]["mean"][0], west_mean([1.0, 2.0, 3.0, 4.0, 5.0]))
+        self.assertEqual(mean["region_values"]["max"], [4.0, 5.0])
+        peak = self.client.get("/api/env/grid/daily?variable=pm10&stat=max").get_json()
+        self.assertEqual(peak["region_values"]["mean"][0], west_mean([10.0, 20.0, 30.0, 40.0, 50.0]))
+        self.assertEqual(peak["region_values"]["max"], [40.0, 50.0])
+
+    def test_a_point_names_the_prefecture_of_its_cell(self):
+        insert_hourly(self.db, "olive_pollen", self.hour, self.VALUES)
+        west = self.client.get("/api/env/grid/point?lat=38.15&lon=23.05").get_json()
+        self.assertEqual(west["region"], {"index": 0, "code": "EL241", "name": "West",
+                                          "name_el": "Δύση", "region": "R1", "region_el": "Π1"})
+        east = self.client.get("/api/env/grid/point?lat=38.15&lon=23.25").get_json()
+        self.assertEqual(east["region"]["code"], "EL300")
+        sea = self.client.get("/api/env/grid/point?lat=38.05&lon=23.25").get_json()
+        self.assertIsNone(sea["region"], "the sea cell belongs to no prefecture")
+        off_grid = self.client.get("/api/env/grid/point?lat=41.0&lon=20.0").get_json()
+        self.assertIsNone(off_grid["region"])
+
+
+class TestRegionEndpoint(RegionTestCase):
+    def setUp(self):
+        super().setUp()
+        insert_hourly(self.db, "olive_pollen", self.hour - timedelta(hours=1), [10.0, 20.0, 99.0, 40.0, 30.0])
+        insert_hourly(self.db, "olive_pollen", self.hour - timedelta(hours=2), [500.0] * N_CELLS)
+        insert_hourly(self.db, "pm10", self.hour, [50.0] * N_CELLS)
+        insert_hourly(self.db, "temperature_2m", self.hour, [31.0, 31.0, 31.0, 33.0, 33.0])
+        insert_hourly(self.db, "grass_pollen", self.hour + timedelta(hours=1), [7.0] * N_CELLS)
+
+    def test_every_variable_over_the_prefecture_at_this_hour(self):
+        response = self.client.get("/api/env/grid/region?id=EL241")
+        self.assertEqual(response.status_code, 200)
+        body = response.get_json()
+        self.assertEqual(body["kind"], "hourly")
+        self.assertEqual(body["region"]["name"], "West")
+        self.assertEqual(body["region"]["cells"], 3)
+        self.assertEqual(body["region"]["area_km2"], 250.0)
+        self.assertEqual(body["requested_at"], gf.as_utc(self.hour).isoformat())
+        self.assertEqual(set(body["readings"]), set(VARIABLES))
+        olive = body["readings"]["olive_pollen"]
+        self.assertEqual(olive["mean"], west_mean([10.0, 20.0, 99.0, 40.0, 30.0]),
+                         "the newest frame in the window, not the 500.0 one")
+        self.assertEqual(olive["max"], 40.0)
+        self.assertEqual(olive["cells"], 3)
+        self.assertEqual(olive["level"], {"index": 2, "name": "moderate"}, "the level of the mean")
+        self.assertEqual(olive["timestamp"], gf.as_utc(self.hour - timedelta(hours=1)).isoformat())
+        self.assertFalse(olive["is_forecast"])
+        self.assertEqual(olive["unit"], "grains/m³")
+        self.assertEqual(body["readings"]["pm10"]["level"]["name"], "moderate")
+        self.assertIn("average of the grid cells", body["note"])
+        self.assertEqual(response.headers["Cache-Control"], "public, max-age=60")
+
+    def test_the_weather_is_given_without_a_level(self):
+        body = self.client.get("/api/env/grid/region?id=EL241").get_json()
+        temperature = body["readings"]["temperature_2m"]
+        expected = (31.0 * COS0 + 31.0 * 0.5 * COS0 + 33.0 * COS1) / (1.5 * COS0 + COS1)
+        self.assertEqual(temperature["mean"], round(expected, 1))
+        self.assertEqual(temperature["max"], 33.0)
+        self.assertEqual(temperature["unit"], "°C")
+        self.assertIsNone(temperature["level"])
+
+    def test_nothing_stored_reads_as_nothing(self):
+        body = self.client.get("/api/env/grid/region?id=EL241").get_json()
+        for variable in ("grass_pollen", "dust", "relative_humidity_2m"):   # future frame, none, none
+            with self.subTest(variable=variable):
+                self.assertEqual(body["readings"][variable], {
+                    "mean": None, "max": None, "cells": 0, "unit": gf.VARIABLES[variable]["unit"],
+                    "level": None, "is_forecast": None, "timestamp": None})
+
+    def test_the_prefecture_can_be_named_by_its_index_and_the_hour_chosen(self):
+        at = self.hour + timedelta(hours=1)
+        body = self.client.get(f"/api/env/grid/region?id=1&at={iso(at)}").get_json()
+        self.assertEqual(body["region"]["code"], "EL300")
+        grass = body["readings"]["grass_pollen"]
+        self.assertEqual((grass["mean"], grass["max"]), (7.0, 7.0))
+        self.assertTrue(grass["is_forecast"])
+
+    def test_the_daily_form_reduces_the_daily_means(self):
+        day = datetime.now(ATHENS).date() - timedelta(days=1)
+        insert_daily(self.db, "olive_pollen", day, [1.0, 2.0, 3.0, 4.0, 5.0], [100.0] * N_CELLS)
+        body = self.client.get(f"/api/env/grid/region?id=EL241&date={day.isoformat()}").get_json()
+        self.assertEqual((body["kind"], body["date"], body["stat"]), ("daily", day.isoformat(), "mean"))
+        olive = body["readings"]["olive_pollen"]
+        self.assertEqual(olive["mean"], west_mean([1.0, 2.0, 3.0, 4.0, 5.0]))
+        self.assertEqual(olive["max"], 4.0, "the highest daily mean among the cells")
+        self.assertEqual(olive["date"], day.isoformat())
+        self.assertFalse(olive["is_forecast"])
+        self.assertNotIn("timestamp", olive)
+        self.assertIsNone(body["readings"]["pm10"]["mean"], "no daily frame that day")
+
+    def test_bad_parameters(self):
+        cases = (("", 400), ("id=", 400), ("id=EL999", 404), ("id=7", 404),
+                 ("id=EL241&at=soon", 400), ("id=EL241&date=yesterday", 400))
+        for query, status in cases:
+            with self.subTest(query=query):
+                response = self.client.get(f"/api/env/grid/region?{query}")
+                self.assertEqual(response.status_code, status)
+                self.assertIn("error", response.get_json())
+
+    def test_503_before_the_first_pass(self):
+        self.db[gf.GRIDS_COLLECTION].delete_many({})
+        clear_grid_cache()
+        self.assertEqual(self.client.get("/api/env/grid/region?id=EL241").status_code, 503)
+
+
+class TestWithoutAPrefectureLayer(GridTestCase):
+    """The shipped prefecture file is for the real grid, not for the test grid."""
+
+    def test_the_grid_is_served_without_prefectures(self):
+        insert_hourly(self.db, "olive_pollen", self.hour, [1.0] * N_CELLS)
+        self.assertIsNone(self.client.get("/api/env/grid").get_json()["regions"])
+        frame = self.client.get("/api/env/grid/hourly?variable=olive_pollen").get_json()
+        self.assertIsNone(frame["region_values"])
+        self.assertEqual(frame["values"], [1.0] * N_CELLS)
+        point = self.client.get("/api/env/grid/point?lat=38.05&lon=23.05").get_json()
+        self.assertIsNone(point["region"])
+        response = self.client.get("/api/env/grid/region?id=EL300")
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("no prefecture layer", response.get_json()["error"])
+
+
+class TestWeatherVariables(GridTestCase):
+    """Temperature and humidity are frames like any other, without levels."""
+
+    def setUp(self):
+        super().setUp()
+        insert_hourly(self.db, "temperature_2m", self.hour, [-3.5, 12.0, 18.26, 31.0, 41.0])
+        insert_hourly(self.db, "relative_humidity_2m", self.hour, [15.0, 45.0, 60.0, 88.0, 100.0])
+        today = datetime.now(ATHENS).date()
+        insert_daily(self.db, "temperature_2m", today - timedelta(days=1),
+                     [10.0] * N_CELLS, [17.0] * N_CELLS)
+
+    def test_they_are_stored_times_and_frames_like_the_others(self):
+        times = self.client.get("/api/env/grid/times?variable=temperature_2m").get_json()
+        self.assertEqual(len(times["items"]), 1)
+        frame = self.client.get("/api/env/grid/hourly?variable=temperature_2m").get_json()
+        self.assertEqual(frame["values"], [-3.5, 12.0, 18.3, 31.0, 41.0], "negative values are values")
+        self.assertEqual(frame["unit"], "°C")
+        self.assertEqual(frame["scale"]["kind"], "classes")
+        self.assertEqual(frame["scale"]["edges"], [0, 5, 10, 15, 20, 25, 30, 35, 40])
+        self.assertIsNone(frame["scale"]["levels"])
+        daily = self.client.get("/api/env/grid/daily?variable=temperature_2m"
+                                f"&date={(datetime.now(ATHENS).date() - timedelta(days=1)).isoformat()}"
+                                "&stat=max").get_json()
+        self.assertEqual(daily["values"], [17.0] * N_CELLS)
+        availability = self.client.get("/api/env/grid").get_json()["availability"]
+        self.assertEqual(availability["temperature_2m"]["hourly"]["frames"], 1)
+        self.assertEqual(availability["relative_humidity_2m"]["daily"], None)
+
+    def test_a_point_reads_them_without_a_level(self):
+        body = self.client.get("/api/env/grid/point?lat=38.15&lon=23.25").get_json()
+        temperature = body["readings"]["temperature_2m"]
+        self.assertEqual(temperature["value"], 41.0)
+        self.assertIsNone(temperature["level"], "no published level for a temperature")
+        self.assertEqual(body["readings"]["relative_humidity_2m"]["value"], 100.0)
+        self.assertEqual(body["readings"]["relative_humidity_2m"]["unit"], "%")
+
+    def test_no_station_measures_them(self):
+        response = self.client.get("/api/env/stations?variable=temperature_2m")
+        self.assertIn(response.status_code, (400, 503))
+
+
+@requires_mongomock
+@requires_real_grid
+class TestRealGridPrefectures(unittest.TestCase):
+    """The shipped prefecture file against the committed grid, through the routes."""
+
+    def setUp(self):
+        self.app, self.db = make_app()
+        self.client = self.app.test_client()
+        self.hour = this_hour()
+        self.grid = json.loads(REAL_GRID_PATH.read_text(encoding="utf-8"))
+        self.grid_id = seed_grid(self.db, self.grid)
+        # 100 in the northern half of the grid, 0 in the southern half.
+        self.values = np.array([100.0 if cell[0] >= 36 else 0.0 for cell in self.grid["cells"]],
+                               dtype="<f4")
+        insert_hourly(self.db, "olive_pollen", self.hour, self.values, grid_id=self.grid_id)
+
+    def test_52_units_are_listed_and_every_frame_carries_52_values(self):
+        definition = self.client.get("/api/env/grid").get_json()
+        items = definition["regions"]["items"]
+        self.assertEqual(len(items), 52)
+        self.assertEqual(sum(1 for item in items if item["code"] != "EL-ATHOS"), 51)
+        self.assertIn("© EuroGeographics", definition["regions"]["attribution"])
+        frame = self.client.get("/api/env/grid/hourly?variable=olive_pollen").get_json()
+        self.assertEqual(len(frame["region_values"]["mean"]), 52)
+        self.assertNotIn(None, frame["region_values"]["mean"])
+        by_name = {item["name"]: frame["region_values"]["mean"][item["index"]] for item in items}
+        # The split at 38.25 N puts Thessaloniki and Evros north, Crete and Laconia south.
+        for north in ("Thessaloniki", "Evros", "Ioannina", "Larissa"):
+            self.assertEqual(by_name[north], 100.0, north)
+        for south in ("Heraklion", "Chania", "Laconia", "Dodecanese"):
+            self.assertEqual(by_name[south], 0.0, south)
+        # Attica straddles it.
+        self.assertTrue(0.0 < by_name["Attica"] < 100.0)
+
+    def test_athens_is_in_attica_and_attica_reads_through_the_region_endpoint(self):
+        point = self.client.get("/api/env/grid/point?lat=37.9838&lon=23.7275").get_json()
+        self.assertEqual(point["region"]["name"], "Attica")
+        self.assertEqual(point["region"]["name_el"], "Αττική")
+        region = self.client.get("/api/env/grid/region?id=EL300").get_json()
+        self.assertEqual(region["region"]["name"], "Attica")
+        self.assertEqual(region["readings"]["olive_pollen"]["max"], 100.0)
+        self.assertGreater(region["region"]["cells"], 30)
 
 
 if __name__ == "__main__":

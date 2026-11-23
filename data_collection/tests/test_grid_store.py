@@ -193,6 +193,33 @@ class HourlyFrameTests(unittest.TestCase):
         self.assertIsNone(gs.hourly_not_before(self.now, 0))
         self.assertEqual(gs.hourly_not_before(self.now, 30), self.now - timedelta(days=30))
 
+    def test_the_last_fetch_of_the_coming_hours_is_found(self):
+        values = {"olive_pollen": np.full((4, 3), 1.0, dtype=np.float32)}
+        self.assertIsNone(gs.latest_forecast_fetch(self.db, "g", "olive_pollen", self.now))
+        gs.upsert_hourly_frames(self.db, "g", self.times, values, self.now)       # 08:00-11:00, fetched 10:00
+        # Asked at 10:30: the 11:00 frame is ahead, and it was fetched at 10:00.
+        asked = self.now + timedelta(minutes=30)
+        self.assertEqual(gs.latest_forecast_fetch(self.db, "g", "olive_pollen", asked), self.now)
+        # Another variable, another grid: nothing.
+        self.assertIsNone(gs.latest_forecast_fetch(self.db, "g", "dust", asked))
+        self.assertIsNone(gs.latest_forecast_fetch(self.db, "other", "olive_pollen", asked))
+        # Once every stored hour is behind, there is no forecast left to be fresh.
+        self.assertIsNone(gs.latest_forecast_fetch(self.db, "g", "olive_pollen",
+                                                   self.now + timedelta(hours=2)))
+
+    def test_a_backfill_of_past_hours_does_not_count_as_a_fetch_of_the_coming_ones(self):
+        values = {"olive_pollen": np.full((4, 3), 1.0, dtype=np.float32)}
+        gs.upsert_hourly_frames(self.db, "g", self.times, values, self.now)
+        # Next day a backfill rewrites the same (now past) hours and a pass
+        # of two days ago still holds tomorrow's.
+        later = self.now + timedelta(days=1)
+        ahead = hours(later + timedelta(hours=1), 2)
+        gs.upsert_hourly_frames(self.db, "g", ahead, {"olive_pollen": np.full((2, 3), 1.0, dtype=np.float32)},
+                                self.now - timedelta(days=1))
+        gs.upsert_hourly_frames(self.db, "g", self.times, values, later)
+        self.assertEqual(gs.latest_forecast_fetch(self.db, "g", "olive_pollen", later),
+                         self.now - timedelta(days=1))
+
 
 @unittest.skipUnless(mongomock is not None, "mongomock is not installed (pip install mongomock)")
 class DailyFrameTests(unittest.TestCase):
@@ -278,6 +305,18 @@ class PruneAndDefinitionTests(unittest.TestCase):
         self.assertEqual(docs[0]["variables"], ["dust", "pm10"])
         self.assertEqual(docs[0]["cells"], [[0, 0, 1]])
         self.assertNotIn("grid_id", docs[0])
+
+    def test_a_second_pass_adds_its_variables_to_the_definition(self):
+        # The grid pass and the weather grid pass write frames for one grid:
+        # neither may wipe the other's variables from the definition.
+        grid = {"grid_id": "g", "cell_size_deg": 0.1, "lat_min": 34.7, "lon_min": 19.3,
+                "n_lat": 2, "n_lon": 2, "cells": [[0, 0, 1]]}
+        gs.upsert_grid_definition(self.db, grid, ["dust", "pm10"], self.now)
+        gs.upsert_grid_definition(self.db, grid, ["temperature_2m"], self.now + timedelta(hours=12))
+        gs.upsert_grid_definition(self.db, grid, ["dust", "pm10"], self.now + timedelta(days=1))
+        stored = self.db[gs.GRIDS_COLLECTION].find_one({"_id": "g"})
+        self.assertEqual(sorted(stored["variables"]), ["dust", "pm10", "temperature_2m"])
+        self.assertEqual(stored["updated_at"], self.now + timedelta(days=1))
 
     def test_indexes_are_created_and_unique_where_required(self):
         gs.ensure_indexes(self.db)

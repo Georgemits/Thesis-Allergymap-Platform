@@ -351,24 +351,80 @@ class FetchGridTests(unittest.TestCase):
         # A retried batch is charged once.
         self.assertEqual(result.calls_used, 5.0)
 
-    def test_a_batch_that_fails_every_attempt_leaves_its_cells_nan(self):
+    #: The answers of the toy grid's second and third batch (cells 2-3 and 4).
+    REST = (
+        FakeResponse(200, [answer(38.05, 23.25, olive_pollen=[7, 8, 9]),
+                           answer(38.15, 23.05, olive_pollen=[1, 1, 1])]),
+        FakeResponse(200, [answer(38.15, 23.25, olive_pollen=[2, 2, 2])]),
+    )
+
+    def _fetch(self, session, **kwargs):
+        return gf.fetch_grid(TOY_GRID, ["olive_pollen"], past_days=1, forecast_days=1,
+                             batch_size=2, min_interval_s=0, session=session,
+                             sleep=self.sleep, clock=self.clock, **kwargs)
+
+    def test_a_batch_that_fails_for_good_leaves_its_cells_nan(self):
         failure = FakeResponse(500, {"reason": "server"})
         session = FakeSession([
             failure, failure, failure,                                     # batch 1: cells 0-1
-            FakeResponse(200, [answer(38.05, 23.25, olive_pollen=[7, 8, 9]),
-                               answer(38.15, 23.05, olive_pollen=[1, 1, 1])]),
-            FakeResponse(200, [answer(38.15, 23.25, olive_pollen=[2, 2, 2])]),
+            *self.REST,
+            failure, failure, failure,                                     # batch 1, asked again
         ])
         with self.assertLogs(gf.LOGGER, level="WARNING") as logs:
-            result = gf.fetch_grid(TOY_GRID, ["olive_pollen"], past_days=1, forecast_days=1,
-                                   batch_size=2, min_interval_s=0, session=session,
-                                   sleep=self.sleep, clock=self.clock)
-        self.assertEqual(len(logs.records), 3)   # one line per attempt
-        self.assertEqual(result.batches_failed, 1)
+            result = self._fetch(session)
+        self.assertEqual(len(logs.records), 6)   # one line per attempt, both times
+        self.assertEqual((result.batches_failed, result.batches_recovered), (1, 0))
         block = result.values["olive_pollen"]
         self.assertTrue(np.isnan(block[:, :2]).all())
         self.assertFalse(np.isnan(block[:, 2:]).any())
         self.assertAlmostEqual(result.coverage("olive_pollen"), 0.6)
+
+    def test_a_failed_batch_is_asked_again_after_the_others(self):
+        failure = FakeResponse(500, {"reason": "server"})
+        session = FakeSession([
+            failure, failure, failure,                                     # batch 1: cells 0-1
+            *self.REST,
+            FakeResponse(200, [answer(38.05, 23.05, olive_pollen=[1, 2, 3]),
+                               answer(38.05, 23.15, olive_pollen=[4, 5, 6])]),
+        ])
+        with self.assertLogs(gf.LOGGER, level="INFO") as logs:
+            result = self._fetch(session)
+        self.assertEqual((result.batches_failed, result.batches_recovered), (0, 1))
+        self.assertEqual(result.coverage("olive_pollen"), 1.0)
+        self.assertEqual(result.values["olive_pollen"][:, 0].tolist(), [1.0, 2.0, 3.0])
+        self.assertEqual(result.values["olive_pollen"][:, 4].tolist(), [2.0, 2.0, 2.0])
+        # The last request is the first batch's coordinates again.
+        self.assertEqual(session.requests[-1]["params"]["latitude"],
+                         session.requests[0]["params"]["latitude"])
+        self.assertEqual(len(session.requests), 6)
+        # The second request is charged like the first: 5 cells + 2.
+        self.assertEqual(result.calls_used, 7.0)
+        self.assertTrue(any("answered when asked again" in r.getMessage() for r in logs.records))
+
+    def test_no_second_request_without_room_in_the_budget(self):
+        failure = FakeResponse(500, {"reason": "server"})
+        session = FakeSession([failure, failure, failure, *self.REST])
+        budget = gf.CallBudget(limit=5)          # exactly the five cells
+        with self.assertLogs(gf.LOGGER, level="WARNING") as logs:
+            result = self._fetch(session, budget=budget)
+        self.assertEqual(len(session.requests), 5)
+        self.assertEqual((result.batches_failed, result.batches_recovered), (1, 0))
+        self.assertEqual(budget.spent, 5)
+        self.assertIn("not asked again", logs.records[-1].getMessage())
+        self.assertFalse(np.isnan(result.values["olive_pollen"][:, 2:]).any())
+
+    def test_the_daily_limit_in_a_second_request_keeps_what_was_fetched(self):
+        failure = FakeResponse(500, {"reason": "server"})
+        session = FakeSession([
+            failure, failure, failure,
+            *self.REST,
+            FakeResponse(429, {"reason": "Daily API request limit exceeded."}),
+        ])
+        with self.assertLogs(gf.LOGGER, level="WARNING") as logs:
+            result = self._fetch(session)
+        self.assertEqual((result.batches_failed, result.batches_recovered), (1, 0))
+        self.assertFalse(np.isnan(result.values["olive_pollen"][:, 2:]).any())
+        self.assertIn("not asked again", logs.records[-1].getMessage())
 
     def test_every_batch_failing_raises(self):
         failure = FakeResponse(503, {"reason": "down"})
@@ -560,3 +616,56 @@ class RateLimitRetryTests(unittest.TestCase):
                       min_interval_s=0, hourly=pacer, session=FakeSession([self.good()]),
                       sleep=self.sleep, clock=self.mono_clock, wall_clock=self.wall_clock)
         self.assertEqual(self.sleeps, [600.0 + gf.NEXT_HOUR_MARGIN_S])
+
+
+class WeatherApiTests(unittest.TestCase):
+    """The same fetcher reads the map's weather layer from the weather API."""
+
+    def setUp(self):
+        self.sleeps = []
+        self.clock_value = [0.0]
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.clock_value[0] += seconds
+
+    def clock(self):
+        return self.clock_value[0]
+
+    def test_the_air_quality_api_is_the_default_with_the_nearest_model_point(self):
+        session = echo_batch()
+        gf.fetch_grid(TOY_GRID, ["olive_pollen"], past_days=1, forecast_days=1, batch_size=5,
+                      min_interval_s=0, session=session, sleep=self.sleep, clock=self.clock)
+        request = session.requests[0]
+        self.assertEqual(request["url"], gf.AIR_QUALITY_API)
+        self.assertEqual(request["params"]["cell_selection"], "nearest")
+
+    def test_the_weather_api_is_asked_for_land_points(self):
+        session = echo_batch(gf.WEATHER_GRID_VARIABLES, value=18.5)
+        result = gf.fetch_grid(TOY_GRID, gf.WEATHER_GRID_VARIABLES, past_days=2, forecast_days=5,
+                               batch_size=5, min_interval_s=0, session=session, sleep=self.sleep,
+                               clock=self.clock, api="weather")
+        request = session.requests[0]
+        self.assertEqual(request["url"], gf.WEATHER_API)
+        self.assertEqual(request["params"]["cell_selection"], "land")
+        self.assertEqual(request["params"]["hourly"], "temperature_2m,relative_humidity_2m")
+        self.assertEqual(set(result.values), set(gf.WEATHER_GRID_VARIABLES))
+        self.assertTrue((result.values["temperature_2m"] == 18.5).all())
+        # Two variables over a week weigh one call per cell, like the grid pass.
+        self.assertEqual(result.calls_used, 5.0)
+
+    def test_an_unknown_api_is_refused_before_any_request(self):
+        session = echo_batch()
+        with self.assertRaises(ValueError):
+            gf.fetch_grid(TOY_GRID, ["olive_pollen"], past_days=1, forecast_days=1, session=session,
+                          sleep=self.sleep, clock=self.clock, api="tides")
+        self.assertEqual(session.requests, [])
+
+    def test_fetch_batch_asks_the_address_it_is_given(self):
+        session = FakeSession([FakeResponse(200, [answer(38.05, 23.05, temperature_2m=[1, 2, 3])])])
+        gf.fetch_batch(session, [38.05], [23.05], ["temperature_2m"], {"past_days": 1}, gf.WEATHER_API)
+        self.assertEqual(session.requests[0]["url"], gf.WEATHER_API)
+
+    def test_the_two_services_have_different_hosts(self):
+        self.assertIn("air-quality-api.open-meteo.com", gf.GRID_APIS["air_quality"]["url"])
+        self.assertIn("api.open-meteo.com/v1/forecast", gf.GRID_APIS["weather"]["url"])

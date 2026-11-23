@@ -205,16 +205,23 @@ def _as_utc(value) -> datetime:
 def upsert_grid_definition(db, grid: dict, variables, now: datetime) -> None:
     """Store (or refresh) the grid definition the frames refer to.
 
+    Two passes write frames for the same grid (air quality and weather), so
+    the stored ``variables`` list is added to, never replaced: after both
+    have run it names everything stored for the grid.
+
     Args:
         db: Database.
         grid: A grid from `grid_fetcher.load_grid`.
-        variables: The variables the collector stores for it.
+        variables: The variables this pass stores for it.
         now: Current instant, recorded as ``updated_at``.
     """
     document = {key: value for key, value in grid.items() if key != "grid_id"}
-    document["variables"] = list(variables)
     document["updated_at"] = now
-    db[GRIDS_COLLECTION].update_one({"_id": grid["grid_id"]}, {"$set": document}, upsert=True)
+    db[GRIDS_COLLECTION].update_one(
+        {"_id": grid["grid_id"]},
+        {"$set": document, "$addToSet": {"variables": {"$each": list(variables)}}},
+        upsert=True,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -472,6 +479,36 @@ def prune_frames(db, grid_id: str, now: datetime, hourly_retention_days: int | N
         daily_deleted = db[DAILY_COLLECTION].delete_many(
             {"grid_id": grid_id, "day_start": {"$lt": cutoff}}).deleted_count
     return hourly_deleted, daily_deleted
+
+
+def latest_forecast_fetch(db, grid_id: str, variable: str, now: datetime) -> datetime | None:
+    """When the frames of a variable for the hours from `now` on were last fetched.
+
+    Those frames are what a pass over the grid brings (it reaches days
+    ahead); a history backfill only ever writes past hours. So this is the
+    time of the last pass that still covers the present, which is what the
+    scheduler needs to tell whether a pass is due.
+
+    Args:
+        db: Database.
+        grid_id: The grid.
+        variable: One of the pass's variables.
+        now: Current instant (aware).
+
+    Returns:
+        The newest ``fetched_at`` among those frames (aware UTC), or None
+        when no frame for an hour at or after `now` is stored: a new
+        database, or a collector that has been off for longer than its
+        forecast reaches.
+    """
+    document = db[HOURLY_COLLECTION].find_one(
+        {"grid_id": grid_id, "variable": variable, "timestamp": {"$gte": now}},
+        {"fetched_at": 1, "_id": 0},
+        sort=[("fetched_at", DESCENDING)],
+    )
+    if not document or document.get("fetched_at") is None:
+        return None
+    return _as_utc(document["fetched_at"])
 
 
 def hourly_not_before(now: datetime, hourly_retention_days: int | None) -> datetime | None:

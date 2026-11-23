@@ -11,6 +11,14 @@ Routes (the Greece-wide heatmap):
   GET /api/env/grid/point      — every variable at one point, for the details
                                   panel, with the nearest measuring station
                                   (?lat=38.05&lon=23.83&at=...)
+  GET /api/env/grid/region     — every variable over one prefecture (νομός):
+                                  its mean and its highest cell, at one hour
+                                  (?id=EL300&at=...) or on one day
+                                  (?id=EL300&date=2026-11-05)
+
+Every frame is served twice over: one value per cell (``values``) and one
+per prefecture (``region_values``, see app/services/regions.py), so the page
+can draw either without a second request.
 
 The frames are written by the collector (data_collection/grid_store.py); the
 logic that reads them is app/services/grid_frames.py. Frames do not change
@@ -29,7 +37,7 @@ from zoneinfo import ZoneInfo
 from flask import Blueprint, jsonify, request
 
 from ..extensions import mongo
-from ..services import grid_frames
+from ..services import grid_frames, regions
 from ..utils.serialization import serialize_nested
 from .stations import nearest_station_reading
 
@@ -49,8 +57,9 @@ _cache: dict = {}
 
 
 def clear_grid_cache() -> None:
-    """Forget every cached answer (used by the tests)."""
+    """Forget every cached answer and the prefecture index (used by the tests)."""
     _cache.clear()
+    regions.clear_cache()
 
 
 def _cached(key, now: datetime, build, seconds: int = CACHE_SECONDS):
@@ -129,6 +138,15 @@ def _no_grid():
     return jsonify({"error": "No grid data has been collected yet."}), 503
 
 
+def _region_index(grid):
+    """The grid's prefecture index, or None when it has no prefecture layer.
+
+    Built once per grid by `regions.index_for_grid` and kept there; a grid
+    the shipped prefecture file was not made for simply has none.
+    """
+    return regions.index_for_grid(grid)
+
+
 def _variable_or_error():
     """The ``?variable=`` value, or a 400 response."""
     variable = (request.args.get("variable") or "").strip()
@@ -157,7 +175,8 @@ def definition():
     sample = mongo.db[grid_frames.DAILY_COLLECTION].find_one(
         {"grid_id": grid["_id"]}, {"_id": 0, "timezone": 1})
     tz_name = (sample or {}).get("timezone") or DEFAULT_DAILY_TIMEZONE
-    return _respond(grid_frames.definition_payload(grid, availability, tz_name), CACHE_SECONDS)
+    return _respond(grid_frames.definition_payload(grid, availability, tz_name,
+                                                   _region_index(grid)), CACHE_SECONDS)
 
 
 @bp.get("/times")
@@ -224,8 +243,10 @@ def hourly():
             latest stored at or before that hour, within 3 hours.
 
     Returns:
-        200 with ``{timestamp, is_forecast, scale, values: [...]}`` (values
-        in cell order, null where the model had none); 400 for bad
+        200 with ``{timestamp, is_forecast, scale, values: [...],
+        region_values: {mean: [...], max: [...]}}`` (values in cell order,
+        null where the model had none; region_values in prefecture order,
+        null when the grid has no prefecture layer); 400 for bad
         parameters; 404 when no frame is stored for that hour; 503 before
         the first pass.
     """
@@ -248,8 +269,8 @@ def hourly():
         return jsonify({"error": f"No {variable} frame is stored within "
                                  f"{grid_frames.MATCH_WINDOW_HOURS} hours before "
                                  f"{at.isoformat()}."}), 404
-    return _respond(grid_frames.hourly_payload(payload, variable, at, now, len(grid["cells"])),
-                    CACHE_SECONDS)
+    return _respond(grid_frames.hourly_payload(payload, variable, at, now, len(grid["cells"]),
+                                               _region_index(grid)), CACHE_SECONDS)
 
 
 @bp.get("/daily")
@@ -264,9 +285,9 @@ def daily():
             scales are defined on) or ``max``.
 
     Returns:
-        200 with ``{date, stat, is_forecast, scale, values: [...]}``; 400
-        for bad parameters; 404 when that day is not stored; 503 before the
-        first pass.
+        200 with ``{date, stat, is_forecast, scale, values: [...],
+        region_values: {...}}``; 400 for bad parameters; 404 when that day
+        is not stored; 503 before the first pass.
     """
     now = datetime.now(timezone.utc)
     grid, _ = _grid_and_lookup(now)
@@ -293,8 +314,8 @@ def daily():
     if payload is None:
         _cache.pop(key, None)
         return jsonify({"error": f"No {variable} frame is stored for {day}."}), 404
-    return _respond(grid_frames.daily_payload(payload, variable, stat, now, len(grid["cells"])),
-                    CACHE_SECONDS)
+    return _respond(grid_frames.daily_payload(payload, variable, stat, now, len(grid["cells"]),
+                                              _region_index(grid)), CACHE_SECONDS)
 
 
 @bp.get("/point")
@@ -307,6 +328,7 @@ def point():
 
     Returns:
         200 with the cell the point falls in (null off the grid), the
+        prefecture holding most of that cell (``region``, null at sea), the
         nearest collected city, ``readings[variable]`` with the value, its
         published level and the frame's timestamp, and ``nearest_station``:
         the measuring station within 30 km with its measurement standing for
@@ -330,21 +352,92 @@ def point():
         return jsonify({"error": str(exc)}), 400
 
     cell = grid_frames.cell_at(grid, lookup, lat, lon)
-    docs = {}
-    if cell is not None:
-        def build():
-            found = {}
-            cursor = mongo.db[grid_frames.HOURLY_COLLECTION].find(
-                {"grid_id": grid["_id"],
-                 "timestamp": {"$gt": grid_frames.window_start(at), "$lte": at}},
-            ).sort("timestamp", -1)
-            for doc in cursor:
-                found.setdefault(doc["variable"], doc)
-            return found
-        key = ("point-docs", grid["_id"], at)
-        docs = _cached(key, now, build, LISTING_CACHE_SECONDS)
-        if not docs:
-            _cache.pop(key, None)   # a miss is not remembered, as for /hourly
-    payload = grid_frames.point_payload(lat, lon, cell, docs, at, now, len(grid["cells"]))
+    docs = _hour_docs(grid["_id"], at, now) if cell is not None else {}
+    payload = grid_frames.point_payload(lat, lon, cell, docs, at, now, len(grid["cells"]),
+                                        _region_index(grid))
     payload["nearest_station"] = nearest_station_reading(lat, lon, at, now)
+    return _respond(payload, LISTING_CACHE_SECONDS)
+
+
+def _hour_docs(grid_id: str, at: datetime, now: datetime) -> dict:
+    """``{variable: frame}``: for every variable, its latest hourly frame at
+    or before `at`, within the match window. A miss is not remembered."""
+    def build():
+        found = {}
+        cursor = mongo.db[grid_frames.HOURLY_COLLECTION].find(
+            {"grid_id": grid_id,
+             "timestamp": {"$gt": grid_frames.window_start(at), "$lte": at}},
+        ).sort("timestamp", -1)
+        for doc in cursor:
+            found.setdefault(doc["variable"], doc)
+        return found
+    key = ("point-docs", grid_id, at)
+    docs = _cached(key, now, build, LISTING_CACHE_SECONDS)
+    if not docs:
+        _cache.pop(key, None)   # the pass may land any minute, as for /hourly
+    return docs
+
+
+def _day_docs(grid_id: str, day: str, now: datetime) -> dict:
+    """``{variable: frame}``: the daily frame of every variable for one local day."""
+    def build():
+        return {doc["variable"]: doc for doc in mongo.db[grid_frames.DAILY_COLLECTION].find(
+            {"grid_id": grid_id, "date": day})}
+    key = ("region-day-docs", grid_id, day)
+    docs = _cached(key, now, build, LISTING_CACHE_SECONDS)
+    if not docs:
+        _cache.pop(key, None)
+    return docs
+
+
+@bp.get("/region")
+def region():
+    """Every variable over one prefecture (νομός), for the map's details panel.
+
+    Query params:
+        id (str): The prefecture: its code (``EL300``) or its index in the
+            definition's ``regions.items``.
+        at (str): ISO-8601 date-time; default now. The hourly form.
+        date (str): ``YYYY-MM-DD`` in the daily frames' time zone. When
+            given, the daily form: every variable's daily mean over the
+            prefecture, and the highest daily mean among its cells.
+
+    Returns:
+        200 with the prefecture and ``readings[variable]``: ``{mean, max,
+        cells, unit, level, timestamp | date, is_forecast}``, `level` being
+        the published level of the mean (null for the weather, which has
+        none), every figure null when nothing is stored; 400 for bad
+        parameters; 404 for an unknown prefecture, or when this grid has no
+        prefecture layer; 503 before the first pass.
+    """
+    now = datetime.now(timezone.utc)
+    grid, _ = _grid_and_lookup(now)
+    if grid is None:
+        return _no_grid()
+    index = _region_index(grid)
+    if index is None:
+        return jsonify({"error": "This grid has no prefecture layer."}), 404
+    raw_id = (request.args.get("id") or "").strip()
+    if not raw_id:
+        return jsonify({"error": "id is required: a prefecture code such as EL300."}), 400
+    position = index.position(raw_id)
+    if position is None:
+        return jsonify({"error": f"Unknown prefecture {raw_id!r}."}), 404
+
+    raw_date = (request.args.get("date") or "").strip()
+    if raw_date:
+        try:
+            day = date.fromisoformat(raw_date).isoformat()
+        except ValueError:
+            return jsonify({"error": "date must be YYYY-MM-DD."}), 400
+        payload = grid_frames.region_payload(index, position, _day_docs(grid["_id"], day, now),
+                                             len(grid["cells"]), now, day=day)
+        return _respond(payload, LISTING_CACHE_SECONDS)
+
+    try:
+        at = grid_frames.parse_instant(request.args.get("at"), now)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    payload = grid_frames.region_payload(index, position, _hour_docs(grid["_id"], at, now),
+                                         len(grid["cells"]), now, requested_at=at)
     return _respond(payload, LISTING_CACHE_SECONDS)

@@ -6,23 +6,12 @@
   <title>AllergyMap — My Profile</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
-  <nav class="navbar">
-    <span class="brand">AllergyMap</span>
-    <button class="navbar-toggle" aria-label="Toggle navigation" aria-expanded="false">
-      <span></span><span></span><span></span>
-    </button>
-    <div class="navbar-links">
-      <a href="index.html">Map</a>
-      <a href="report.html">Report Symptoms</a>
-      <a href="dashboard.html">Dashboard</a>
-      <a href="profile.html" class="active">My Profile</a>
-      <a href="login.html" id="navAccount">Sign in</a>
-    </div>
-  </nav>
+  <header class="site-header" id="siteHeader" data-page="profile"></header>
+  <script src="js/navbar.js"></script>
 
   <main class="container">
     <h1>My Allergy Profile</h1>
@@ -132,7 +121,6 @@
     </div>
   </main>
 
-  <script src="js/navbar.js"></script>
   <script src="js/api.js"></script>
   <script src="js/session.js"></script>
   <script src="js/profile.js"></script>

@@ -92,7 +92,8 @@ def create_app(config_name: str = None) -> Flask:
     @app.after_request
     def security_headers(response):
         # strict-origin-when-cross-origin, not something stricter: the map's
-        # OpenStreetMap tiles are refused without a Referer header.
+        # background tiles come from another server (js/mapstyle.js), and
+        # public tile servers may refuse a request that names no origin.
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -109,6 +110,7 @@ def create_app(config_name: str = None) -> Flask:
     from .routes.correlations import bp as correlations_bp
     from .routes.grid import bp as grid_bp
     from .routes.stations import bp as stations_bp
+    from .routes.status import bp as status_bp
     from .routes.site import bp as site_bp, frontend_dir
 
     app.register_blueprint(health_bp)
@@ -120,6 +122,7 @@ def create_app(config_name: str = None) -> Flask:
     app.register_blueprint(correlations_bp, url_prefix="/api/correlations")
     app.register_blueprint(grid_bp, url_prefix="/api/env/grid")
     app.register_blueprint(stations_bp, url_prefix="/api/env/stations")
+    app.register_blueprint(status_bp, url_prefix="/api/status")
 
     # Single-service deployment: when the frontend ships alongside the API,
     # serve it from the same origin. Registered last so it can claim "/" and

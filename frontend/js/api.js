@@ -131,9 +131,28 @@ const API = (() => {
     getMyCorrelations: ({ symptom, lagHours, days } = {}) =>
       request(`/api/correlations/me${query({ symptom, lag_hours: lagHours, days })}`),
 
+    /**
+     * A summary of the signed-in participant's own symptom reports over the
+     * last `days` days: how many, the mean and highest overall severity, the
+     * last 7 days against the 7 before, each symptom's mean, and one point
+     * per report day (the health status page).
+     * @param {number} [days=30] 1 to 365
+     */
+    getMySummary: (days = 30) => request(`/api/reports/me/summary${query({ days })}`),
+
     // ── Public data ────────────────────────────────────────────────────────
-    /** The allergen catalogue + severity scale. */
+    /** The allergen catalogue + severity scale, and the collected cities. */
     getAllergens: () => request("/api/profiles/allergens"),
+
+    /**
+     * The environmental health status of one collected city today: every
+     * factor's daily mean read against its published scale, the highest
+     * level reached and what drives it, yesterday's value and the next three
+     * days. Public, like the map. A 400 answer lists the cities in
+     * `error.body.cities`.
+     * @param {string} city one of the collected cities
+     */
+    getStatus: (city) => request(`/api/status${query({ city })}`),
 
     /**
      * One reading per city and allergen for the landing map's city markers.
@@ -142,10 +161,11 @@ const API = (() => {
     getMapReadings: (offsetHours = 0) =>
       request(`/api/env/map?offset_hours=${encodeURIComponent(offsetHours)}`),
 
-    // ── Greece-wide grid (the heatmap) ─────────────────────────────────────
+    // ── Greece-wide grid (the map) ─────────────────────────────────────────
     /**
-     * The grid definition: cells, variables with their published colour
-     * scales, and which hours and days are stored for each variable.
+     * The grid definition: cells, the variables with the scale each is read
+     * on, the three map categories, the prefectures, and which hours and
+     * days are stored for each variable.
      */
     getGridDefinition: () => request("/api/env/grid"),
 
@@ -158,7 +178,8 @@ const API = (() => {
       request(`/api/env/grid/times${query({ variable, kind })}`),
 
     /**
-     * One hourly frame: the variable's value in every cell at one hour.
+     * One hourly frame: the variable's value at one hour, in every cell
+     * (`values`) and in every prefecture (`region_values`).
      * @param {string} variable
      * @param {?string} [at] ISO-8601 instant; the latest frame at or before it
      *   (within 3 hours) is served. Omit for now.
@@ -167,7 +188,8 @@ const API = (() => {
       request(`/api/env/grid/hourly${query({ variable, at })}`),
 
     /**
-     * One daily frame: the day's mean or maximum in every cell.
+     * One daily frame: the day's mean or maximum, in every cell and in
+     * every prefecture.
      * @param {string} variable
      * @param {?string} [date] "YYYY-MM-DD" in Europe/Athens; omit for today.
      * @param {"mean"|"max"} [stat="mean"]
@@ -184,6 +206,19 @@ const API = (() => {
      */
     getGridPoint: (lat, lon, at = null) =>
       request(`/api/env/grid/point${query({ lat, lon, at })}`),
+
+    /**
+     * Every variable over one prefecture (νομός): its mean over the
+     * prefecture's land and its highest cell, with the published level of
+     * the mean.
+     * @param {string|number} id the prefecture's code ("EL300") or its index
+     *   in the definition's `regions.items`
+     * @param {{at?: ?string, date?: ?string}} [when] `at`: an ISO-8601
+     *   instant, for one hour (omit both for now); `date`: "YYYY-MM-DD" in
+     *   Europe/Athens, for the daily means of that day.
+     */
+    getGridRegion: (id, { at = null, date = null } = {}) =>
+      request(`/api/env/grid/region${query({ id, at, date })}`),
 
     // ── Measuring stations (measured values beside the model field) ────────
     /**

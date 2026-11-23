@@ -7,8 +7,8 @@
  * own reports have taught the model. It never draws a chart, so it does not
  * depend on Chart.js and still works if the chart library fails to load.
  *
- * Uses navbar.js (formatForecastDay, driverLabel, RISK_BAND_NAMES), api.js
- * and session.js.
+ * Uses navbar.js (formatForecastDay, driverLabel, midSentence,
+ * RISK_BAND_NAMES), api.js and session.js.
  */
 (() => {
   const card = document.getElementById("forecast");
@@ -152,7 +152,7 @@
       ? `<p class="risk-alert ${bandClass(body.alert.band)}"><strong>` +
         `${escapeHtml(RISK_BAND_NAMES[body.alert.band] || body.alert.band)} risk on ` +
         `${escapeHtml(formatForecastDay(body.alert.date))}</strong>` +
-        (body.alert.driver ? `, mainly from ${escapeHtml(driverLabel(body.alert).toLowerCase())}` : "") +
+        (body.alert.driver ? `, mainly from ${escapeHtml(midSentence(driverLabel(body.alert)))}` : "") +
         `.</p>`
       : "";
     show(

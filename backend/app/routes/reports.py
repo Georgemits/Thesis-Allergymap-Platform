@@ -1,8 +1,10 @@
 """
 Routes:
-  POST /api/reports          — submit a symptom report (signed in)
-  GET  /api/reports          — list recent reports (public; optional ?city=&days=&limit=)
-  GET  /api/reports/heatmap  — GeoJSON FeatureCollection of recent reports (public)
+  POST /api/reports             — submit a symptom report (signed in)
+  GET  /api/reports             — list recent reports (public; optional ?city=&days=&limit=)
+  GET  /api/reports/heatmap     — GeoJSON FeatureCollection of recent reports (public)
+  GET  /api/reports/me/summary  — the signed-in participant's own reports, summarised
+                                   for the health status page (?days=30)
 
 A submitted report is attributed to the signed-in account (``g.user_id``, see
 `app.utils.auth`), never to an identifier chosen in the request body.
@@ -36,13 +38,17 @@ from ..models.report import (
     PUBLIC_REPORT_FILTER,
     build_report,
 )
+from ..services import symptom_summary
 from ..services.correlation import report_city
 from ..utils.auth import login_required
 from ..utils.geo import GREEK_CITIES, nearest_city
-from ..utils.serialization import serialize_doc
+from ..utils.serialization import serialize_doc, serialize_nested
 from ..utils.validation import parse_positive_int
 
 bp = Blueprint("reports", __name__)
+
+#: The parts of a report the participant's own summary reads.
+SUMMARY_PROJECTION = {"_id": 0, "timestamp": 1, "symptoms": 1, "overall_severity": 1}
 
 #: Fields a public listing may show.
 PUBLIC_REPORT_PROJECTION = {
@@ -208,6 +214,41 @@ def list_reports():
         if len(listed) >= limit:
             break
     return jsonify(listed), 200
+
+
+@bp.get("/me/summary")
+@login_required
+def my_summary():
+    """Summarise the signed-in participant's own symptom reports.
+
+    For the health status page: how many reports, when the last one was, the
+    average scores, the last week against the one before, and one figure per
+    day (`app.services.symptom_summary`). Only this participant's reports
+    are read; a demo account's simulated reports are its own and are
+    included, as they are everywhere that account looks at itself.
+
+    Query params:
+        days (int): Length of the window in days, today included
+            (default 30, max 365).
+
+    Returns:
+        200 with the summary; 400 on a bad `days`; 401 when not signed in.
+    """
+    try:
+        days = parse_positive_int(request.args, "days", default=symptom_summary.DEFAULT_DAYS,
+                                  maximum=symptom_summary.MAX_DAYS)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    now = datetime.now(timezone.utc)
+    # One day more than the window: local days start before the UTC ones.
+    since = now - timedelta(days=days + 1)
+    reports = mongo.db.reports.find(
+        {"user_id": g.user_id, "timestamp": {"$gte": since}}, SUMMARY_PROJECTION)
+    response = jsonify(serialize_nested(symptom_summary.summarise(reports, now, days)))
+    # Personal data: the app-wide rule only covers paths that end in /me.
+    response.headers["Cache-Control"] = "no-store"
+    return response, 200
 
 
 @bp.get("/heatmap")

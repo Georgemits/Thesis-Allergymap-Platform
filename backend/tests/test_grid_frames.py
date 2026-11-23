@@ -115,8 +115,42 @@ class TestScales(unittest.TestCase):
         self.assertEqual([entry["key"] for entry in catalogue], list(gf.VARIABLES))
         for entry in catalogue:
             with self.subTest(variable=entry["key"]):
-                self.assertEqual(entry["scale"]["name"], VARIABLE_SCALES[entry["key"]])
-                self.assertEqual(set(entry), {"key", "label", "group", "unit", "allergen", "scale"})
+                self.assertEqual(set(entry),
+                                 {"key", "label", "group", "category", "unit", "allergen", "scale"})
+                self.assertEqual(set(entry["scale"]), {"name", "kind", "source", "edges", "levels"})
+                if entry["group"] == "weather":
+                    self.assertEqual(entry["scale"]["kind"], "classes")
+                    self.assertIsNone(entry["scale"]["levels"])
+                    self.assertIsNone(entry["allergen"])
+                else:
+                    self.assertEqual(entry["scale"]["kind"], "levels")
+                    self.assertEqual(entry["scale"]["name"], VARIABLE_SCALES[entry["key"]])
+
+    def test_weather_has_classes_of_equal_width_and_no_levels(self):
+        temperature = gf.scale_for("temperature_2m")
+        self.assertEqual(temperature["edges"], [0, 5, 10, 15, 20, 25, 30, 35, 40])
+        humidity = gf.scale_for("relative_humidity_2m")
+        self.assertEqual(humidity["edges"], [20, 30, 40, 50, 60, 70, 80, 90])
+        for scale in (temperature, humidity):
+            steps = {b - a for a, b in zip(scale["edges"], scale["edges"][1:])}
+            self.assertEqual(len(steps), 1)
+            self.assertIn("No allergy threshold", scale["source"])
+        # A temperature is never called "high": there is no published level.
+        self.assertIsNone(gf.level_of("temperature_2m", 41.0))
+        self.assertIsNone(gf.level_of("relative_humidity_2m", 95.0))
+
+    def test_three_categories_cover_every_variable_once(self):
+        categories = gf.category_catalogue()
+        self.assertEqual([c["key"] for c in categories], ["allergens", "weather", "particles"])
+        self.assertEqual(categories[0]["variables"],
+                         ["olive_pollen", "grass_pollen", "birch_pollen", "alder_pollen",
+                          "ragweed_pollen", "mugwort_pollen"])
+        self.assertEqual(categories[1]["variables"], ["temperature_2m", "relative_humidity_2m"])
+        self.assertEqual(categories[2]["variables"], ["dust", "pm10", "pm2_5"])
+        listed = [key for category in categories for key in category["variables"]]
+        self.assertEqual(sorted(listed), sorted(gf.VARIABLES))
+        for key in gf.VARIABLES:
+            self.assertIn(gf.category_of(key), {"allergens", "weather", "particles"})
 
     def test_level_edges_belong_to_the_upper_band(self):
         # NAB trees: low from 1, moderate from 15, high from 90, very high from 1500.
@@ -247,7 +281,9 @@ class TestPayloads(unittest.TestCase):
         self.assertEqual(payload["cells"], GRID["cells"])
         self.assertEqual(payload["lat_min"], 38.0)
         self.assertEqual(payload["cell_size_deg"], 0.1)
-        self.assertEqual(len(payload["variables"]), 9)
+        self.assertEqual(len(payload["variables"]), 11)
+        self.assertEqual([c["key"] for c in payload["categories"]], ["allergens", "weather", "particles"])
+        self.assertIsNone(payload["regions"], "no prefecture index was given")
         self.assertIs(payload["availability"], availability)
         self.assertEqual(payload["daily_timezone"], "Europe/Athens")
         self.assertEqual(payload["daily_stats"], ["mean", "max"])

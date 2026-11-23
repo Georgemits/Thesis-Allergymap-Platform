@@ -10,14 +10,23 @@ scales, one frame as a list of numbers, and the values of every variable at
 one point. It is pure (no Flask, no MongoDB): the route fetches documents and
 passes them in.
 
-Three decisions worth knowing:
+The variables come in three categories, which the page offers as three maps:
+*allergens* (the six pollen species), *weather* (air temperature and relative
+humidity, from the collector's weather grid pass) and *particles* (Saharan
+dust, PM10, PM2.5).
+
+Four decisions worth knowing:
 
 * **The colour scales are the risk score's.** A cell is coloured on the same
   published thresholds that `app.services.risk` scores a day on (AAAAI
   National Allergy Bureau bands for pollen, European Air Quality Index
   concentration bands for particulates), so the map and a participant's risk
   score can never disagree about what "high" means. The map gets the band
-  edges and names from here and paints the gradient between them.
+  edges and names from here and paints one flat colour per band.
+* **Weather has classes, not levels.** No published allergy threshold exists
+  for air temperature or humidity, so those two variables are served with
+  classes of equal width (`CLASS_SCALES`) and without level names: the map
+  shows the numbers and never calls a temperature "high".
 * **A frame is served as it was stored.** Values are rounded to one decimal
   (the providers' own precision) and NaN becomes null; nothing is
   interpolated server-side. Smoothing between cell centres is the page's
@@ -25,6 +34,10 @@ Three decisions worth knowing:
 * **The hour served is the hour asked for**, taken from the latest stored
   frame at or before it and never from more than `MATCH_WINDOW_HOURS`
   earlier, the same rule as the city map (`map_snapshot`).
+
+Every frame is also served reduced to one value per prefecture (νομός), by
+`app.services.regions`; the payload builders here take the prefecture index
+as an optional argument and leave those fields out without it.
 """
 
 from __future__ import annotations
@@ -38,6 +51,7 @@ import numpy as np
 
 from ..models.allergy_profile import ALLERGENS
 from ..utils.geo import GREEK_CITIES, haversine_km
+from . import regions
 from .risk import LEVEL_NAMES, SCALES, VARIABLE_SCALES, band_index
 
 GRIDS_COLLECTION = "env_grids"
@@ -59,7 +73,9 @@ DAILY_STATS = ("mean", "max")
 
 #: Variable -> display metadata. Labels come from the allergen catalogue
 #: where the variable is an allergen of its own; PM10 and PM2.5 share the
-#: "particulates" allergen, so they are named here.
+#: "particulates" allergen, so they are named here. The weather variables
+#: are no allergen's measurement (``allergen`` is None); their keys are
+#: Open-Meteo's names, as the collector stores them.
 VARIABLES = {
     "olive_pollen":   {"label": ALLERGENS["olive_pollen"]["label"], "group": "pollen",
                        "unit": "grains/m³", "allergen": "olive_pollen"},
@@ -73,12 +89,44 @@ VARIABLES = {
                        "unit": "grains/m³", "allergen": "ragweed_pollen"},
     "mugwort_pollen": {"label": ALLERGENS["mugwort_pollen"]["label"], "group": "pollen",
                        "unit": "grains/m³", "allergen": "mugwort_pollen"},
+    "temperature_2m": {"label": "Air temperature", "group": "weather",
+                       "unit": "°C", "allergen": None},
+    "relative_humidity_2m": {"label": "Relative humidity", "group": "weather",
+                             "unit": "%", "allergen": None},
     "dust":           {"label": ALLERGENS["saharan_dust"]["label"], "group": "particles",
                        "unit": "μg/m³", "allergen": "saharan_dust"},
     "pm10":           {"label": "Particulates PM10", "group": "particles",
                        "unit": "μg/m³", "allergen": "particulates"},
     "pm2_5":          {"label": "Fine particulates PM2.5", "group": "particles",
                        "unit": "μg/m³", "allergen": "particulates"},
+}
+
+#: The three maps the page offers, in its order, each made of the variables
+#: of one or more groups.
+CATEGORIES = (
+    {"key": "allergens", "label": "Allergens", "groups": ("pollen",),
+     "description": "Pollen of the six species the model covers, in grains/m³."},
+    {"key": "weather", "label": "Humidity and temperature", "groups": ("weather",),
+     "description": "Air temperature and relative humidity two metres above the ground."},
+    {"key": "particles", "label": "Dust and particles", "groups": ("particles",),
+     "description": "Saharan dust and particulate matter (PM10, PM2.5), in μg/m³."},
+)
+
+#: Scales for the variables that have no health levels: lower edges of
+#: classes of equal width. A value below the first edge is the first class.
+CLASS_SCALES = {
+    "temperature_2m": {
+        "name": "temperature_5c",
+        "source": "Classes of 5 °C. No allergy threshold is published for air "
+                  "temperature, so no level is named.",
+        "edges": (0, 5, 10, 15, 20, 25, 30, 35, 40),
+    },
+    "relative_humidity_2m": {
+        "name": "humidity_10pct",
+        "source": "Classes of 10 percentage points. No allergy threshold is published "
+                  "for relative humidity, so no level is named.",
+        "edges": (20, 30, 40, 50, 60, 70, 80, 90),
+    },
 }
 
 #: Where each scale's thresholds are published.
@@ -94,6 +142,8 @@ SOURCES = (
     "Pollen, Saharan dust and particulates: CAMS (Copernicus Atmosphere Monitoring "
     "Service) European air-quality model at 0.1° (about 11 km × 9 km over Greece), "
     "via Open-Meteo, sampled at every cell of the grid.",
+    "Air temperature and relative humidity: weather forecast models via Open-Meteo, "
+    "sampled at the centre of every cell and corrected to its elevation.",
 )
 
 ESTIMATE_NOTE = (
@@ -146,23 +196,38 @@ def values_to_json(array) -> list:
 # ---------------------------------------------------------------------------
 
 def scale_for(variable: str) -> dict:
-    """The published scale a variable is coloured on.
+    """The scale a variable is coloured on.
 
     Args:
         variable: A key of `VARIABLES`.
 
     Returns:
-        ``{"name", "source", "edges", "levels"}``: `edges` are the lower
-        bounds of the low / moderate / high / very high bands and `levels`
-        the five level names, "none" first.
+        ``{"name", "kind", "source", "edges", "levels"}``. For an allergen
+        or a particulate, `kind` is "levels": `edges` are the lower bounds
+        of the published low / moderate / high / very high bands and
+        `levels` the five level names, "none" first. For a weather variable
+        `kind` is "classes": `edges` are the lower bounds of classes of
+        equal width and `levels` is None, because no level is published.
 
     Examples:
         >>> scale_for("grass_pollen")["edges"]
         [1, 5, 20, 200]
+        >>> scale_for("temperature_2m")["kind"], scale_for("temperature_2m")["levels"]
+        ('classes', None)
     """
+    if variable in CLASS_SCALES:
+        scale = CLASS_SCALES[variable]
+        return {
+            "name": scale["name"],
+            "kind": "classes",
+            "source": scale["source"],
+            "edges": list(scale["edges"]),
+            "levels": None,
+        }
     name = VARIABLE_SCALES[variable]
     return {
         "name": name,
+        "kind": "levels",
         "source": SCALE_SOURCES[name],
         "edges": list(SCALES[name]),
         "levels": list(LEVEL_NAMES),
@@ -177,13 +242,16 @@ def level_of(variable: str, value) -> dict | None:
         value: The value, or None.
 
     Returns:
-        ``{"index": 0-4, "name": ...}``, or None for a missing value.
+        ``{"index": 0-4, "name": ...}``, or None for a missing value and for
+        a variable that has no published levels (the weather).
 
     Examples:
         >>> level_of("olive_pollen", 20)
         {'index': 2, 'name': 'moderate'}
+        >>> level_of("temperature_2m", 31) is None
+        True
     """
-    if value is None:
+    if value is None or variable in CLASS_SCALES:
         return None
     number = float(value)   # a numpy float32 NaN is not a `float` instance
     if math.isnan(number):
@@ -192,11 +260,32 @@ def level_of(variable: str, value) -> dict | None:
     return {"index": index, "name": LEVEL_NAMES[index]}
 
 
+def category_of(variable: str) -> str:
+    """The map category a variable belongs to.
+
+    Examples:
+        >>> category_of("olive_pollen"), category_of("relative_humidity_2m"), category_of("dust")
+        ('allergens', 'weather', 'particles')
+    """
+    group = VARIABLES[variable]["group"]
+    return next(category["key"] for category in CATEGORIES if group in category["groups"])
+
+
 def variable_catalogue() -> list:
-    """Every variable with its label, unit, group, allergen key and scale."""
+    """Every variable with its label, unit, group, category, allergen key and scale."""
     return [
-        {"key": key, **meta, "scale": scale_for(key)}
+        {"key": key, **meta, "category": category_of(key), "scale": scale_for(key)}
         for key, meta in VARIABLES.items()
+    ]
+
+
+def category_catalogue() -> list:
+    """The three map categories, each with the keys of its variables."""
+    return [
+        {"key": category["key"], "label": category["label"],
+         "description": category["description"],
+         "variables": [key for key in VARIABLES if category_of(key) == category["key"]]}
+        for category in CATEGORIES
     ]
 
 
@@ -330,7 +419,8 @@ def window_start(at: datetime) -> datetime:
 # Payloads
 # ---------------------------------------------------------------------------
 
-def definition_payload(grid: dict, availability: dict, timezone_name: str) -> dict:
+def definition_payload(grid: dict, availability: dict, timezone_name: str,
+                       region_index=None) -> dict:
     """What the page loads first: the grid, the variables, what is stored.
 
     Args:
@@ -338,9 +428,13 @@ def definition_payload(grid: dict, availability: dict, timezone_name: str) -> di
         availability: ``{variable: {"hourly": {...}, "daily": {...}}}`` with
             each inner dict holding ``first``, ``last`` and ``frames``.
         timezone_name: The calendar of the daily frames.
+        region_index: The grid's `regions.RegionIndex`, or None when the
+            grid has no prefecture layer.
 
     Returns:
-        A JSON-ready dict (datetimes still as datetime objects).
+        A JSON-ready dict (datetimes still as datetime objects). `regions`
+        lists the prefectures in the order every frame's ``region_values``
+        follow, or is None.
     """
     return {
         "grid_id": grid["_id"],
@@ -355,6 +449,8 @@ def definition_payload(grid: dict, availability: dict, timezone_name: str) -> di
         "source": grid.get("source"),
         "updated_at": grid.get("updated_at"),
         "variables": variable_catalogue(),
+        "categories": category_catalogue(),
+        "regions": regions.definition_block(region_index),
         "availability": availability,
         "daily_timezone": timezone_name,
         "daily_stats": list(DAILY_STATS),
@@ -364,8 +460,22 @@ def definition_payload(grid: dict, availability: dict, timezone_name: str) -> di
     }
 
 
+def region_values(values, region_index) -> dict | None:
+    """A frame reduced to one mean and one maximum per prefecture.
+
+    Args:
+        values: The decoded frame.
+        region_index: The grid's `regions.RegionIndex`, or None.
+
+    Returns:
+        ``{"mean": [...], "max": [...]}`` in prefecture order, or None
+        without an index.
+    """
+    return region_index.reduce(values) if region_index is not None else None
+
+
 def hourly_payload(doc: dict, variable: str, requested_at: datetime, now: datetime,
-                   n_cells: int) -> dict:
+                   n_cells: int, region_index=None) -> dict:
     """One hourly frame as the page draws it.
 
     Args:
@@ -374,9 +484,11 @@ def hourly_payload(doc: dict, variable: str, requested_at: datetime, now: dateti
         requested_at: The hour that was asked for.
         now: Current instant, to label forecasts.
         n_cells: The grid's cell count.
+        region_index: The grid's `regions.RegionIndex`, or None.
 
     Returns:
-        A JSON-ready dict (datetimes still as datetime objects).
+        A JSON-ready dict (datetimes still as datetime objects):
+        ``values`` per cell and ``region_values`` per prefecture.
     """
     stamp = as_utc(doc["timestamp"])
     values = decode_values(doc["values"], n_cells, doc.get("encoding", ENCODING))
@@ -391,10 +503,12 @@ def hourly_payload(doc: dict, variable: str, requested_at: datetime, now: dateti
         "coverage": doc.get("coverage"),
         "scale": scale_for(variable),
         "values": values_to_json(values),
+        "region_values": region_values(values, region_index),
     }
 
 
-def daily_payload(doc: dict, variable: str, stat: str, now: datetime, n_cells: int) -> dict:
+def daily_payload(doc: dict, variable: str, stat: str, now: datetime, n_cells: int,
+                  region_index=None) -> dict:
     """One daily frame (the mean or the maximum of the day's hours).
 
     Args:
@@ -403,9 +517,12 @@ def daily_payload(doc: dict, variable: str, stat: str, now: datetime, n_cells: i
         stat: ``"mean"`` or ``"max"``.
         now: Current instant, to label forecasts.
         n_cells: The grid's cell count.
+        region_index: The grid's `regions.RegionIndex`, or None.
 
     Returns:
-        A JSON-ready dict (datetimes still as datetime objects).
+        A JSON-ready dict (datetimes still as datetime objects):
+        ``values`` per cell and ``region_values`` per prefecture, both of
+        the chosen statistic.
     """
     values = decode_values(doc[stat], n_cells, doc.get("encoding", ENCODING))
     day_start = as_utc(doc["day_start"]) if doc.get("day_start") else None
@@ -423,11 +540,13 @@ def daily_payload(doc: dict, variable: str, stat: str, now: datetime, n_cells: i
         "coverage": doc.get("coverage"),
         "scale": scale_for(variable),
         "values": values_to_json(values),
+        "region_values": region_values(values, region_index),
     }
 
 
 def point_payload(lat: float, lon: float, cell: dict | None, docs: dict,
-                  requested_at: datetime, now: datetime, n_cells: int) -> dict:
+                  requested_at: datetime, now: datetime, n_cells: int,
+                  region_index=None) -> dict:
     """Every variable at one point, for the map's details panel.
 
     Args:
@@ -438,10 +557,13 @@ def point_payload(lat: float, lon: float, cell: dict | None, docs: dict,
         requested_at: The hour asked for.
         now: Current instant.
         n_cells: The grid's cell count.
+        region_index: The grid's `regions.RegionIndex`, or None.
 
     Returns:
         A JSON-ready dict: ``readings[variable]`` is ``{value, unit, level,
-        timestamp, is_forecast}`` with `value` None when nothing is stored.
+        timestamp, is_forecast}`` with `value` None when nothing is stored,
+        and ``region`` names the prefecture holding most of the cell (None
+        at sea, or without a prefecture layer).
     """
     readings = {}
     for variable in VARIABLES:
@@ -460,12 +582,81 @@ def point_payload(lat: float, lon: float, cell: dict | None, docs: dict,
                     "is_forecast": stamp > now,
                 })
         readings[variable] = reading
+    region = None
+    if region_index is not None and cell is not None:
+        position = region_index.region_of_cell(cell["index"])
+        if position is not None:
+            region = region_index.summary(position)
     return {
         "lat": lat,
         "lon": lon,
         "requested_at": requested_at,
         "cell": cell,
+        "region": region,
         "nearest_city": nearest_city(lat, lon),
         "readings": readings,
         "note": ESTIMATE_NOTE,
     }
+
+
+def region_payload(region_index, position: int, docs: dict, n_cells: int, now: datetime,
+                   requested_at: datetime | None = None, day: str | None = None) -> dict:
+    """Every variable over one prefecture, for the map's details panel.
+
+    The hourly form (``requested_at``) reads the hour's frames; the daily
+    form (``day``) reads the day's frames and reduces the daily mean of every
+    cell, so its ``max`` is the highest daily mean among the cells, not the
+    day's peak hour.
+
+    Args:
+        region_index: The grid's `regions.RegionIndex`.
+        position: The prefecture's index.
+        docs: ``{variable: frame document}``: ``env_grid_hourly`` documents
+            for the hourly form, ``env_grid_daily`` ones for the daily form.
+        n_cells: The grid's cell count.
+        now: Current instant, to label forecasts.
+        requested_at: The hour asked for (hourly form).
+        day: The local day asked for, ``YYYY-MM-DD`` (daily form).
+
+    Returns:
+        A JSON-ready dict: ``readings[variable]`` is ``{mean, max, cells,
+        unit, level, timestamp | date, is_forecast}``; `level` is the level
+        of the mean.
+    """
+    daily = day is not None
+    readings = {}
+    for variable in VARIABLES:
+        doc = docs.get(variable)
+        reading = {"mean": None, "max": None, "cells": 0, "unit": VARIABLES[variable]["unit"],
+                   "level": None, "is_forecast": None}
+        reading["date" if daily else "timestamp"] = None
+        if doc is not None:
+            blob = doc["mean"] if daily else doc["values"]
+            values = decode_values(blob, n_cells, doc.get("encoding", ENCODING))
+            figures = region_index.reduce_one(values, position)
+            reading.update(figures)
+            if figures["mean"] is not None:
+                reading["level"] = level_of(variable, figures["mean"])
+                if daily:
+                    reading["date"] = doc["date"]
+                    reading["is_forecast"] = bool(doc.get("is_forecast"))
+                else:
+                    stamp = as_utc(doc["timestamp"])
+                    reading["timestamp"] = stamp
+                    reading["is_forecast"] = stamp > now
+        readings[variable] = reading
+    payload = {
+        "region": {**region_index.summary(position),
+                   "label": region_index.regions[position].get("label"),
+                   "area_km2": region_index.regions[position].get("area_km2"),
+                   "cells": len(region_index.regions[position]["cells"])},
+        "kind": "daily" if daily else "hourly",
+        "readings": readings,
+        "note": regions.NOTE,
+    }
+    if daily:
+        payload["date"] = day
+        payload["stat"] = "mean"
+    else:
+        payload["requested_at"] = requested_at
+    return payload

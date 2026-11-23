@@ -25,6 +25,16 @@ is waited out until the next clock hour and a "daily" one ends the run with
 `DailyLimitReached`, so no batch is lost to a limit that will not lift for
 minutes.
 
+The same code fetches the map's weather layer: air temperature and relative
+humidity for the same cells, from Open-Meteo's weather forecast API
+(``WEATHER_API``, ``WEATHER_GRID_VARIABLES``). Only the address, the
+variables and the cell selection differ: the air-quality request asks for
+the nearest model point (each cell *is* a point of the CAMS grid), the
+weather request for the nearest land point, which is how Open-Meteo corrects
+the temperature to the elevation of the place asked for. Every coordinate
+is one call there too, so a weather pass costs as much as an air-quality
+one and is scheduled in a different cycle.
+
 All timestamps are UTC: the requests leave ``timezone`` at Open-Meteo's
 default (GMT), so no local-time offset is ever applied, unlike the city
 fetcher which uses ``timezone=auto`` and normalises afterwards.
@@ -48,6 +58,17 @@ import requests
 LOGGER = logging.getLogger("allergymap.grid")
 
 AIR_QUALITY_API = "https://air-quality-api.open-meteo.com/v1/air-quality"
+WEATHER_API = "https://api.open-meteo.com/v1/forecast"
+
+#: The Open-Meteo services a grid pass can read, by the name used in the
+#: configuration (``api``), each with the cell selection that suits it:
+#: "nearest" keeps an air-quality cell on its own CAMS grid point; "land"
+#: lets the weather API pick a land point and correct the temperature to
+#: the elevation of the cell centre.
+GRID_APIS = {
+    "air_quality": {"url": AIR_QUALITY_API, "cell_selection": "nearest"},
+    "weather": {"url": WEATHER_API, "cell_selection": "land"},
+}
 
 #: What the heatmap can show, in the order the arrays are built. Each is an
 #: Open-Meteo hourly variable name; the six pollen species are grains/m3 from
@@ -62,6 +83,13 @@ GRID_VARIABLES = (
     "dust",
     "pm10",
     "pm2_5",
+)
+
+#: What the weather layer of the map shows: air temperature (°C) and
+#: relative humidity (%) two metres above the ground, from the weather API.
+WEATHER_GRID_VARIABLES = (
+    "temperature_2m",
+    "relative_humidity_2m",
 )
 
 #: Coordinates per request. Open-Meteo documents no maximum; 100 keeps the
@@ -284,12 +312,29 @@ class CallBudget:
         Raises:
             CallBudgetExceeded: When the request would exceed the limit.
         """
-        if self.limit is not None and self.spent + calls > self.limit:
+        if not self.can_afford(calls):
             raise CallBudgetExceeded(
                 f"{calls:.0f} more calls would exceed the budget of {self.limit:.0f} "
                 f"({self.spent:.0f} spent)"
             )
         self.spent += calls
+
+    def can_afford(self, calls: float) -> bool:
+        """Whether `calls` more would still fit the budget.
+
+        Args:
+            calls: Calls a request would cost.
+
+        Returns:
+            True when there is no limit or the request stays within it.
+
+        Examples:
+            >>> CallBudget(limit=100, spent=60).can_afford(40)
+            True
+            >>> CallBudget(limit=100, spent=60).can_afford(41)
+            False
+        """
+        return self.limit is None or self.spent + calls <= self.limit
 
 
 def seconds_until_next_hour(now: float, margin: float = NEXT_HOUR_MARGIN_S) -> float:
@@ -381,8 +426,10 @@ class GridFetchResult:
             where Open-Meteo returned null or the batch failed.
         n_cells: Cells in the grid.
         calls_used: What the fetch cost in Open-Meteo calls.
-        batches_failed: Batches that failed after every retry (their cells
-            are NaN).
+        batches_failed: Batches that failed for good: every retry, and the
+            second request at the end of the fetch (their cells are NaN).
+        batches_recovered: Batches that failed every retry at first and
+            answered when asked again at the end of the fetch.
         max_offset_km: Largest distance between a requested cell centre and
             the model grid point Open-Meteo answered with.
     """
@@ -392,6 +439,7 @@ class GridFetchResult:
     n_cells: int = 0
     calls_used: float = 0.0
     batches_failed: int = 0
+    batches_recovered: int = 0
     max_offset_km: float = 0.0
 
     @property
@@ -425,7 +473,8 @@ def _parse_error(resp) -> OpenMeteoError:
     return OpenMeteoError(resp.status_code, reason)
 
 
-def fetch_batch(session, lats, lons, variables, params: dict) -> list:
+def fetch_batch(session, lats, lons, variables, params: dict,
+                api_url: str = AIR_QUALITY_API) -> list:
     """One multi-location request.
 
     Args:
@@ -435,6 +484,7 @@ def fetch_batch(session, lats, lons, variables, params: dict) -> list:
         variables: Hourly variable names.
         params: Window parameters (``past_days``/``forecast_days`` or
             ``start_date``/``end_date``), plus ``cell_selection``.
+        api_url: The Open-Meteo endpoint to ask (air quality by default).
 
     Returns:
         One response dict per coordinate, in request order. A single
@@ -450,7 +500,7 @@ def fetch_batch(session, lats, lons, variables, params: dict) -> list:
         **params,
     }
     try:
-        resp = session.get(AIR_QUALITY_API, params=query, timeout=REQUEST_TIMEOUT_S)
+        resp = session.get(api_url, params=query, timeout=REQUEST_TIMEOUT_S)
     except requests.RequestException as exc:
         raise OpenMeteoError(reason=f"{type(exc).__name__}: {exc}") from None
     if not resp.ok:
@@ -582,6 +632,7 @@ def fetch_grid(
     sleep=time.sleep,
     clock=time.monotonic,
     wall_clock=time.time,
+    api: str = "air_quality",
 ) -> GridFetchResult:
     """Fetch the hourly variables for every cell of the grid.
 
@@ -600,20 +651,34 @@ def fetch_grid(
         sleep: Injected for tests.
         clock: Injected for tests (monotonic seconds).
         wall_clock: Injected for tests (seconds since the epoch).
+        api: Which Open-Meteo service to ask, a key of `GRID_APIS`:
+            "air_quality" (pollen, dust, particulates) or "weather"
+            (temperature, humidity).
+
+    A batch that fails every retry is asked once more after all the others:
+    what failed it (a network that was not back yet when the machine woke,
+    a busy minute at Open-Meteo) has usually passed by then. The second
+    request is charged like the first; it is left out when the budget has no
+    room for it, and it never costs the fetch what it already holds.
 
     Returns:
-        A `GridFetchResult`. Cells of a batch that failed every retry are NaN.
+        A `GridFetchResult`. Cells of a batch that failed for good are NaN.
 
     Raises:
         CallBudgetExceeded: Before the request that would exceed the budget;
             what was fetched so far is lost, so size the budget for a whole
             pass.
         DailyLimitReached: When Open-Meteo answers with its daily limit;
-            likewise nothing of this fetch is kept.
+            likewise nothing of this fetch is kept (except in the second
+            requests, which then simply stop).
         OpenMeteoError: When every batch failed.
+        ValueError: For an `api` that `GRID_APIS` does not name.
     """
+    if api not in GRID_APIS:
+        raise ValueError(f"api must be one of {sorted(GRID_APIS)}, got {api!r}")
+    api_url = GRID_APIS[api]["url"]
     params, days = window_params(past_days, forecast_days, start_date, end_date)
-    params["cell_selection"] = "nearest"
+    params["cell_selection"] = GRID_APIS[api]["cell_selection"]
     variables = list(variables)
     weight = request_weight(days, len(variables))
     centres = cell_centres(grid)
@@ -627,23 +692,15 @@ def fetch_grid(
 
     result = GridFetchResult(n_cells=n_cells)
     pieces = []   # (cell_start, times, {var: array (len(times), batch cells)})
-    batches_total = 0
 
-    for start, stop in _batches(n_cells, batch_size):
-        batches_total += 1
+    def ask(start: int, stop: int) -> bool:
+        """Request one batch and keep its answer; False when it failed every retry."""
         lats = centres[start:stop, 0].tolist()
         lons = centres[start:stop, 1].tolist()
-        cost = len(lats) * weight
-        if budget is not None:
-            budget.reserve(cost)
-        hourly.reserve(cost)
         answers = _fetch_with_retries(session, lats, lons, variables, params, start, stop,
-                                      pacer, hourly, sleep)
-        result.calls_used += cost
+                                      pacer, hourly, sleep, api_url)
         if answers is None:
-            result.batches_failed += 1
-            continue
-
+            return False
         times, arrays = _parse_batch(answers, variables)
         for offset, answer in enumerate(answers):
             if answer.get("latitude") is not None and answer.get("longitude") is not None:
@@ -651,9 +708,48 @@ def fetch_grid(
                                          float(answer["latitude"]), float(answer["longitude"]))
                 result.max_offset_km = max(result.max_offset_km, distance)
         pieces.append((start, times, arrays))
+        return True
 
-    if result.batches_failed == batches_total:
+    batches_total = 0
+    failed = []   # (cell_start, cell_stop) of the batches to ask again
+    for start, stop in _batches(n_cells, batch_size):
+        batches_total += 1
+        cost = (stop - start) * weight
+        if budget is not None:
+            budget.reserve(cost)
+        hourly.reserve(cost)
+        result.calls_used += cost
+        if not ask(start, stop):
+            failed.append((start, stop))
+
+    if len(failed) == batches_total:
         raise OpenMeteoError(reason=f"all {batches_total} batches failed")
+
+    # The second request for what failed, now that the rest is in.
+    for position, (start, stop) in enumerate(failed):
+        cost = (stop - start) * weight
+        if budget is not None and not budget.can_afford(cost):
+            LOGGER.warning("Grid batch %d-%d is not asked again: the call budget has no room "
+                           "for it; its cells stay empty.", start, stop)
+            result.batches_failed += 1
+            continue
+        if budget is not None:
+            budget.reserve(cost)
+        hourly.reserve(cost)
+        result.calls_used += cost
+        try:
+            answered = ask(start, stop)
+        except DailyLimitReached as exc:
+            # What the fetch holds is worth more than these batches.
+            left = len(failed) - position
+            LOGGER.warning("%s: %d failed batch(es) are not asked again.", exc, left)
+            result.batches_failed += left
+            break
+        if answered:
+            result.batches_recovered += 1
+            LOGGER.info("Grid batch %d-%d answered when asked again.", start, stop)
+        else:
+            result.batches_failed += 1
 
     # The batches of one pass normally share one time axis; a pass that
     # straddles midnight UTC does not, so the axis is the ordered union.
@@ -671,7 +767,7 @@ def fetch_grid(
 
 
 def _fetch_with_retries(session, lats, lons, variables, params, start, stop,
-                        pacer, hourly, sleep):
+                        pacer, hourly, sleep, api_url: str = AIR_QUALITY_API):
     """One batch with the retry policy; None when it failed for good.
 
     A refusal naming the minute limit is waited out for a minute and the
@@ -690,7 +786,7 @@ def _fetch_with_retries(session, lats, lons, variables, params, start, stop,
     while True:
         pacer.wait()
         try:
-            return fetch_batch(session, lats, lons, variables, params)
+            return fetch_batch(session, lats, lons, variables, params, api_url)
         except OpenMeteoError as exc:
             kind = exc.limit_kind
             if kind == "daily":

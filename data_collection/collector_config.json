@@ -26,7 +26,7 @@
   },
 
   "grid_pass": {
-    "_comment": "Greece-wide heatmap frames (grid_fetcher.py, grid_store.py). About 3,000 Open-Meteo calls per pass, paced at 100 cells every 10.5 s; runs in the 18:00 cycle only (the CAMS forecast is issued once a day). The free tier allows 10,000 calls a day.",
+    "_comment": "Greece-wide heatmap frames (grid_fetcher.py, grid_store.py). About 3,000 Open-Meteo calls per pass, paced at 100 cells every 10.5 s; runs in the 18:00 cycle only (the CAMS forecast is issued once a day). If 18:00 went by without the pass (the machine was off or asleep), it is caught up when the collector starts or wakes, and a cycle leaves the pass out when it ran less than min_interval_hours ago. The free tier allows 10,000 calls a day (daily_call_limit): --grid-backfill spends what is left of it after the enabled grid passes and daily_call_reserve, in chunks of at most backfill_chunk_days.",
     "enabled": true,
     "grid_file": "greece_grid.json",
     "run_at": ["18:00"],
@@ -40,7 +40,28 @@
     "hourly_retention_days": 30,
     "daily_retention_days": 400,
     "call_budget": 6000,
-    "backfill_chunk_days": 13
+    "backfill_chunk_days": 13,
+    "min_interval_hours": 16,
+    "daily_call_limit": 10000,
+    "daily_call_reserve": 500
+  },
+
+  "weather_grid_pass": {
+    "_comment": "The map's weather layer: air temperature and relative humidity for the same grid cells, from Open-Meteo's weather forecast API, stored as frames beside the grid pass's. Another 3,000 calls or so, so it runs in the 06:00 cycle and leaves the 18:00 clock hour to the grid pass; on a machine that is off or asleep at 06:00 it is caught up when the collector starts or wakes (min_interval_hours as in grid_pass). Keep the retention windows equal to grid_pass's: either pass prunes the frames of both.",
+    "enabled": true,
+    "grid_file": "greece_grid.json",
+    "api": "weather",
+    "run_at": ["06:00"],
+    "variables": ["temperature_2m", "relative_humidity_2m"],
+    "past_days": 2,
+    "forecast_days": 5,
+    "batch_size": 100,
+    "min_request_interval_s": 10.5,
+    "hourly_call_limit": 4800,
+    "hourly_retention_days": 30,
+    "daily_retention_days": 400,
+    "call_budget": 6000,
+    "min_interval_hours": 16
   },
 
   "stations_pass": {

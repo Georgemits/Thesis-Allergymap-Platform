@@ -136,7 +136,8 @@ class TestStations(unittest.TestCase):
     def test_units_come_from_the_sensor_then_the_grid(self):
         self.assertEqual(sf.units_for(AGIA_PARASKEVI, "pm10"), "µg/m³")
         self.assertEqual(sf.units_for(OFFSHORE, "pm2_5"), gf.VARIABLES["pm2_5"]["unit"])
-        self.assertIsNone(sf.units_for(OFFSHORE, "relative_humidity_2m"))
+        self.assertEqual(sf.units_for(OFFSHORE, "relative_humidity_2m"), "%")
+        self.assertIsNone(sf.units_for(OFFSHORE, "wind_speed_10m"), "not a grid variable")
 
     def test_variables_with_stations_and_stations_measuring(self):
         stations = [AGIA_PARASKEVI, OFFSHORE]
@@ -203,9 +204,11 @@ class TestObservations(unittest.TestCase):
         self.assertEqual(sf.level_of("pm2_5", 17.5), {"index": 2, "name": "moderate"})
         self.assertEqual(sf.level_of("pm10", 0.0), {"index": 0, "name": "none"})
         self.assertIsNone(sf.level_of("pm10", None))
-        self.assertIsNone(sf.level_of("relative_humidity_2m", 60.0), "no scale for a weather variable")
+        self.assertIsNone(sf.level_of("relative_humidity_2m", 60.0), "no levels for a weather variable")
+        self.assertIsNone(sf.level_of("wind_speed_10m", 5.0), "not a grid variable")
         self.assertEqual(sf.scale_for("pm10"), gf.scale_for("pm10"))
-        self.assertIsNone(sf.scale_for("relative_humidity_2m"))
+        self.assertEqual(sf.scale_for("relative_humidity_2m")["kind"], "classes")
+        self.assertIsNone(sf.scale_for("wind_speed_10m"))
 
 
 class TestFrames(unittest.TestCase):

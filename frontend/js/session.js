@@ -7,7 +7,7 @@
  */
 const Session = (() => {
   /** Pages a sign-in may send the visitor back to (no open redirects). */
-  const RETURN_PAGES = ["index.html", "report.html", "dashboard.html", "profile.html"];
+  const RETURN_PAGES = ["index.html", "health.html", "report.html", "dashboard.html", "profile.html"];
 
   let pending = null;
 

@@ -10,7 +10,8 @@ session cookie, which the browser only sends to the address that set it.
 
 | Page             | Purpose                                             |
 |-------------------|------------------------------------------------------|
-| `index.html`       | The allergen map: the whole of Greece coloured by one allergen (a value per 0.1° cell), hour by hour for the stored days and the forecast, or day by day for the past months; hover for values, click for every allergen at that point; city markers and ranking; measured values from the monitoring stations on request |
+| `index.html`       | The map: the whole of Greece coloured by one variable of three categories (allergens, humidity and temperature, dust and particles), by prefecture, by 0.1° grid cell or as filled contours, hour by hour for the stored days and the forecast, or day by day for the past months; hover for values, click a prefecture, a cell or a city for every factor there; ranking; measured values from the monitoring stations on request |
+| `health.html`      | Health status: one city today as a lab report — the level of the day, the next three days, every factor with its reference bands and level, and for a signed-in participant their own risk and symptom summary |
 | `report.html`       | Symptom report form (VAS 0-10 sliders; placed by the browser's location or by a chosen city). Needs sign-in |
 | `dashboard.html`     | "Your forecast" (personal risk for today + 3 days), "Symptoms and environment" (the correlation results, the delays side by side, combinations with temperature or humidity), then the environmental charts (Chart.js) with a relative "Days" window or a custom date-range picker |
 | `profile.html`       | Allergy profile, account (password change, sign out) and data deletion. Needs sign-in |
@@ -22,9 +23,12 @@ session cookie, which the browser only sends to the address that set it.
 |------------------|--------------------------------------------------------------|
 | `api.js`          | Thin `fetch` wrapper around the backend API (single source of truth for all endpoint URLs) |
 | `session.js`       | Who is signed in: one `GET /api/auth/me` per page, shared; safe `next` redirects |
-| `navbar.js`         | Shared mobile nav toggle, the account area ("Sign in", or "Sign out"), and the banners under the navbar: "Demo account -- simulated reports", and the high-risk alert |
-| `heatlayer.js`      | `L.GridHeatLayer`: a Leaflet canvas layer that paints one value per grid cell as a continuous field (bilinear interpolation between cell centres), clipped to the land polygon, with the green-to-red colour scale (`GridHeat.scale`) |
-| `map.js`           | The allergen map page (Leaflet + `heatlayer.js`): controls, frames, hover readout, point details, city markers and ranking, and the measuring-station squares |
+| `navbar.js`         | The site header, written into the placeholder every page carries: the strip, the brand, the menu, "Report symptoms", the account area ("Sign in", or "Sign out"); and the banners under it: "Demo account -- simulated reports", and the high-risk alert. Also the small helpers the pages share (`formatForecastDay`, `driverLabel`, and `midSentence`, which writes a factor's name inside a sentence: "olive pollen", but "PM2.5" and "Saharan dust") |
+| `scales.js`         | The colour classes: one flat colour per published level (allergens, particles) or per value class (temperature, humidity), from the scale the backend sends with each variable. Shared by the map and the health status page |
+| `mapstyle.js`       | The basemap (ES module): the MapLibre style around the data layers, for vector tiles and for the fallback without them; the fonts of the labels; the check that the tile server answers |
+| `maplayers.js`      | The data layers (ES module): one frame drawn by prefecture, by grid cell or as filled contours, the grid lines, hover and selection outlines, and reading the value at a point |
+| `map.js`           | The map page (ES module; MapLibre GL JS + the two modules above): categories and variables, views, time controls, legend, readout under the pointer, details of a prefecture, cell, city or station, ranking, markers, URL state |
+| `health.js`         | The health status page: level of the day, outlook, the panel of factors, the participant's own risk and symptom summary, precautions. Draws its bars and its small chart itself (no Chart.js) |
 | `auth.js`           | The sign-in page's views and flows                            |
 | `profile.js`        | Allergy profile form (built from the API's allergen catalogue), password change, erasure |
 | `report.js`         | Form sliders, where the report was made (browser location, or a city from the list), submission, sign-in gate |
@@ -32,10 +36,21 @@ session cookie, which the browser only sends to the address that set it.
 | `correlations.js`   | The "Symptoms and environment" card: how closely each environmental factor moves with one symptom, for all participants, one city or the signed-in participant's own reports, at a chosen exposure lag; the same coefficients at every lag side by side; and the average score per band of one factor and of temperature or humidity. Draws no chart either |
 | `dashboard.js`      | Chart.js charts (pollen, air quality, temperature, humidity, report severity) and date-range picker wiring |
 
-Load order on every page: `navbar.js`, `api.js`, `session.js`, then the page
-script (the map loads `heatlayer.js` before `map.js`). `vendor/` holds Leaflet
-(see `vendor/README.md`); `data/greece.geojson` is the land boundary the heat
-layer is clipped to (written by `data_collection/make_grid.py`).
+Load order on every page: `navbar.js` straight after the header's placeholder
+at the top of the body (so the header is there before the page is drawn),
+then, at the end, `api.js`, `session.js` and the page script. The map loads
+`scales.js` and then `map.js` as an ES module (`<script type="module">`),
+which imports `mapstyle.js`, `maplayers.js` and MapLibre; the health page
+loads `scales.js` and `health.js`. Module scripts run after the classic ones,
+so `API`, `Session` and `Scales` exist by then. There is still no build step.
+
+`vendor/` holds MapLibre GL JS, the two d3 modules that compute the contours,
+and the map labels' font files (see `vendor/README.md`). `data/` holds the
+prefecture layer the map draws (`regions.geojson`, `region-borders.geojson`,
+`greece-outline.geojson`, `land.geojson`, written by
+`data_collection/make_regions.py`) and `greece.geojson`, the land boundary
+the grid's cells were chosen from (`data_collection/make_grid.py`; the map no
+longer draws it).
 
 ## Accounts (`js/session.js`, `js/auth.js`)
 
@@ -154,123 +169,255 @@ Until September 2026 the frontend kept an anonymous device id in
 `localStorage` and offered it as a "transfer code" to copy to another device.
 That model, `identity.js`, and the `env.local.js` API-address override are gone.
 
-## The map (`index.html`, `js/heatlayer.js`, `js/map.js`)
+## The map (`index.html`, `js/map.js`, `js/maplayers.js`, `js/mapstyle.js`, `js/scales.js`)
 
-Since November 2026 the landing map colours the whole of Greece, not ten
-cities. The colour is one value per cell of a 0.1° grid (about 11 × 9 km;
-2,955 cells, 2,039 of them on land) sampled from the CAMS European air-quality
-model by the collector (`data_collection/README.md`, "Greece-wide grid"). The
-page reads it through `GET /api/env/grid*` (`backend/README.md`, "Greece-wide
-grid (heatmap frames)"):
+The landing page shows the environment across the whole of Greece. Its data
+is one value per cell of a 0.1° grid (about 11 × 9 km; 2,955 cells, 2,039 of
+them on land) and one per prefecture, written by the collector
+(`data_collection/README.md`, "Greece-wide grid") and read through
+`GET /api/env/grid*` (`backend/README.md`, "Greece-wide grid"):
 
 | Request | When |
 |---|---|
-| `GET /api/env/grid` | Once: the cells, the land flag per cell, the variables with their colour scales, and what is stored |
+| `GET /api/env/grid` | Once: the cells, the variables with the scale each is read on, the three categories, the prefectures, and what is stored |
 | `GET /api/env/grid/times?variable=&kind=hourly|daily` | Per variable: the stored hours (slider range) or days (date picker range) |
-| `GET /api/env/grid/hourly?variable=&at=` | One frame per slider position (about 15 KB); frames are kept in memory (up to 240) and the next and previous hours are prefetched |
+| `GET /api/env/grid/hourly?variable=&at=` | One frame per slider position: a value per cell (`values`) and per prefecture (`region_values`); frames are kept in memory (up to 240) and the next hours are prefetched |
 | `GET /api/env/grid/daily?variable=&date=&stat=mean|max` | One frame per day in "Past days" |
-| `GET /api/env/grid/point?lat=&lon=&at=` | On click: every variable in the clicked cell, with its level and the nearest collected city |
+| `GET /api/env/grid/region?id=&at=` or `&date=` | On selecting a prefecture: every variable's mean over it and its highest cell |
+| `GET /api/env/grid/point?lat=&lon=&at=` | On selecting a cell: every variable in it, with its level, its prefecture, the nearest collected city and the nearest station |
 | `GET /api/env/map?offset_hours=` | The ten cities' own snapshots (markers, Google's pollen index in the details) |
 | `GET /api/env/stations?variable=&at=` | With "Measuring stations" on: every station measuring the variable, its hourly mean at the slider's hour and the model's value for its cell |
-| `GET /api/env/stations/<id>?variable=&hours=48` | On clicking a station: its last 48 h, summarised in one line of the details |
+| `GET /api/env/stations/<id>?variable=&hours=48` | On selecting a station: its last 48 h, summarised in one line of the details |
 
-**Two views.** *Hour by hour* is a slider over every stored hour of the
-selected allergen — the recent days and the forecast (up to five days ahead) —
-with a play button (one frame every 0.9 s) and "Now". *Past days* is a date
-picker over the stored daily frames (up to six months back once the backfill
-has run), showing the day's mean or maximum. The URL records the view
-(`?v=olive_pollen&mode=hourly&t=2026-11-06T15:00:00Z`,
-`?v=dust&mode=daily&d=2026-10-20&stat=max`), so a view can be shared.
+**What is shown: three categories.** *Allergens* (the six pollen species),
+*Humidity and temperature*, and *Dust and particles* (Saharan dust, PM₁₀,
+PM₂.₅) are tabs; under them the variables of the chosen category are chips,
+and one variable is on the map at a time. The page remembers the variable
+last looked at in each category. A participant's own allergens are marked
+"yours".
 
-**Drawing (`heatlayer.js`).** `L.GridHeatLayer` is a canvas layer. For every
-screen pixel it finds the four surrounding cell centres and interpolates
-their values bilinearly (cells without a value are left out of the weights,
-so missing data never reads as zero); the result is clipped to the land
-polygon (`data/greece.geojson`), so the sea stays uncoloured; coastal cells
-whose centre lies at sea are still sampled, so coasts and small islands get a
-colour. Above about 900,000 pixels it paints in 2-pixel steps to keep the
-frame rate. The interpolation is visual only — the legend and the footer say
-that the resolution is the cell, and the hover readout names the cell centre.
+**Three ways to see a frame** (the switch on the map, `view=` in the URL):
 
-**Colour scale.** Five fixed bands per allergen — none, low, moderate, high,
-very high — anchored on published thresholds and shared with the risk model:
-AAAAI National Allergy Bureau for pollen (trees 1/15/90/1500, grasses
-1/5/20/200, weeds 1/10/50/500 grains/m³), the European Air Quality Index for
-PM₁₀ (15/45/120/195 µg/m³) and PM₂.₅ (5/15/50/90), and the PM₁₀ bands for
-Saharan dust. Green → yellow → orange → red (`#2e9e44`, `#f2c200`, `#f28c00`,
-`#d7301f`), a pale grey-green for "none" at lower opacity, and a dark red
-above twice the top edge. The colour is continuous inside a band (so a value
-near a threshold looks near it) and the legend repeats the band edges. The
-same scale colours the ranking bars and the badges.
+- *Prefectures*: each of the 51 prefectures (νομοί) and Mount Athos is filled
+  with the colour of its own value, the average of the grid cells over its
+  land, which the backend computes (`app/services/regions.py`). The default
+  view. The name of each prefecture is drawn on it.
+- *Grid cells*: every cell is a square in the colour of its value: the data
+  exactly as stored.
+- *Smooth*: filled contours. Where the value crosses a class edge is found by
+  interpolating between the centres of neighbouring cells (marching squares,
+  `vendor/d3`), so the field looks continuous while every colour still ends
+  at a threshold. This is drawing, not data: its readouts give the cell's own
+  stored value, as in the cell view.
 
-**Reading a value.** Moving over the map shows the value, its level and the
-cell centre in a readout at the bottom left (desktop only; touch screens tap).
-A click opens a popup on the clicked point and the details panel: in *Hour by
-hour*, every allergen in that cell at the slider's hour with its level; in
-*Past days*, the selected allergen's daily statistic. Clicking a city marker
-does the same for the city and adds Google's pollen index where there is one.
-Markers are keyboard-focusable (Enter or Space opens them, Escape closes), and
-the ranking list reaches every city's value without the map at all.
+"Grid lines" draws the outline of every cell over any view, to show the
+resolution the values really have. Prefecture borders are drawn in every
+view.
+
+**Colour classes (`scales.js`).** One flat colour per class, with a hard edge
+at every threshold, in all three views; there is no gradient inside a class,
+so wherever a colour changes a threshold was crossed. The number is always
+beside the colour (legend, readout, tables), so nothing depends on telling
+two shades apart.
+
+- Allergens and particles have five published levels — none, low, moderate,
+  high, very high — on thresholds shared with the risk model: AAAAI National
+  Allergy Bureau for pollen (trees 1/15/90/1500, grasses 1/5/20/200, weeds
+  1/10/50/500 grains/m³), the European Air Quality Index bands for PM₁₀
+  (15/45/120/195 µg/m³) and PM₂.₅ (5/15/50/90), and the PM₁₀ bands for
+  Saharan dust. A pale tint for "none", then green, yellow, orange, red
+  (`#dfe9e2`, `#52b256`, `#f7d44a`, `#f29a2e`, `#d93b2b`). The same five
+  colours mean the same five words on the health status page.
+- Temperature and humidity have no published allergy scale, so they are
+  never given a level: temperature is shown in classes of 5 °C (blue to red)
+  and humidity in classes of 10 percentage points (sand to blue), labelled
+  with their ranges only.
+
+The backend sends each variable's edges and level names; this file only adds
+the colours. Until 21 November 2026 the map drew a continuous green-to-red
+field; the class colours replaced it so that the cut-offs are visible.
+
+**The legend** is a ladder of the classes, highest on top, each with its
+name, its range and how much of the country is in it at this moment: the
+number of prefectures in the prefecture view, the share of the land cells in
+the other two. It collapses into one strip; on a phone it is a bar under the
+map and starts collapsed.
+
+**Time.** *Hour by hour* is a slider over every stored hour of the variable —
+the recent days and the forecast (up to five days ahead) — with a play
+button (one frame every 0.9 s) and "Now". *Past days* is a date picker over
+the stored daily frames (up to six months back once the backfill has run),
+showing the day's mean or maximum.
+
+**Reading a value.** A one-line hint says how, until the first click: beside
+the map's controls on a wide screen, as a line between the map and the legend
+on a phone, where it speaks of tapping. Moving over the map shows a readout
+beside the pointer:
+in the prefecture view the prefecture's name (English and Greek), its value,
+its class and its highest cell; in the other views the cell's value, its
+class, the cell centre and the prefecture it lies in. Nothing is read over
+the sea. A click selects what was under it: the prefecture is outlined and
+the panel lists every factor's mean and highest cell there
+(`/api/env/grid/region`); a cell is outlined and the panel lists every factor
+in it (`/api/env/grid/point`); a city marker does the same for the city's
+cell and adds Google's pollen index where there is one. A popup on the map
+repeats the selected variable's value. In *Past days* a prefecture's panel
+gives every factor's daily mean (with the daily maximum chosen, the selected
+variable only, from the frame itself) and a cell's panel the selected
+variable only. Escape, the close button or a click on the sea deselects. Markers are real
+buttons (Tab reaches them, Enter or Space opens them), and the ranking list
+("Highest first", by prefecture or by city) reaches every value without the
+map at all.
+
+**The prefecture layer** is four static files in `data/`, written by
+`data_collection/make_regions.py` together with the backend's membership
+file: `regions.geojson` (the 52 polygons, grown about 3 km into the sea so
+that the basemap's more detailed coastline never leaves a strip of land
+uncoloured), `region-borders.geojson` (each shared border once, so it is
+drawn once), `greece-outline.geojson` (what is Greece, to hide what a square
+cell colours across a border) and `land.geojson` (the land of the region, for
+the fallback basemap). They are the prefectures as they stood until 2010
+(NUTS 2010 level 3, from Eurostat/GISCO at 1:3 million). Their licence asks
+for the notice "© EuroGeographics for the administrative boundaries", which
+the map's credits and the page's footer carry.
 
 **Measuring stations.** The field is a model; the squares are measurements.
-With the "Measuring stations" box ticked (under the time controls; `&st=1`
-in the URL), the page asks `GET /api/env/stations?variable=&at=` for the
-slider's hour, every time the hour or the allergen changes (debounced, and
-guarded by a request id like the frames), and draws one 12 px square per
-station that reported a value within 3 hours of that hour — the hourly means
-of the Greek national air-quality network (ΕΔΠΑΡ, Ministry of Environment),
-as redistributed by OpenAQ from the EEA feed. A square is filled with the
-*measured* value's colour on the same scale as the field (opaque, with a
-dark border and a white halo, so it reads on any field colour and is a
-different shape from the round city dots, which shrink while squares are
-on), and where squares overlap at the national zoom the higher value is on
-top. Hovering names the station and its value; a click, or Enter on a
-focused square, opens a popup — "Measured 31.0 µg/m³ at 14:00 · Model (cell)
-24.0 µg/m³ · Difference +7.0" with the measured level's badge — and the
-details panel ("Measuring station": measured, model and difference rows, the
-network, the observed hour, the station id, and one line summarising its
-last 48 h from `GET /api/env/stations/<id>`). The model value is the CAMS
-estimate for the 0.1° cell containing the station, from the frame nearest to
-the measurement; the difference is measured minus model. The box is enabled
-only in *Hour by hour* (stations report hourly means; *Past days* shows no
-squares) and only for allergens that stations measure: when the API answers
-400 for a variable — every pollen, and Saharan dust — the box goes off and
-grey with the note "No stations measure this allergen in real time; pollen
-is not measured hourly anywhere in Greece". In the forecast hours the squares
-disappear and the note says so, because a station has no future. While
-squares are shown the legend gains the line "■ measured values at monitoring
-stations (hourly means)" and the map attribution "Stations: ΕΔΠΑΡ / EEA via
-OpenAQ"; the footer always names the source ("Measurements: Greek national
-air-quality network (ΕΔΠΑΡ) via EEA / OpenAQ").
+With the "Measuring stations" box ticked (`&st=1` in the URL), the page asks
+`GET /api/env/stations?variable=&at=` for the slider's hour, every time the
+hour or the variable changes (debounced, and guarded by a request id like
+the frames), and draws one 12 px square per station that reported a value
+within 3 hours of that hour — the hourly means of the Greek national
+air-quality network (ΕΔΠΑΡ, Ministry of Environment), as redistributed by
+OpenAQ from the EEA feed. A square is filled with the class colour of the
+*measured* value, with a dark border and a white halo, so it reads on any
+colour and is a different shape from the round city dots, which shrink
+while squares are on; where squares overlap at the national zoom the higher
+value is on top. A click, or Enter on a focused square, opens a popup —
+"Measured 31.0 µg/m³ at 14:00 · Model (cell) 24.0 µg/m³ · Difference +7.0"
+— and the details panel (measured, model and difference rows, the network,
+the observed hour, the station id, and one line summarising its last 48 h).
+The box is enabled only in *Hour by hour* and only for the particle
+variables; when the API answers 400 for a variable (Saharan dust) the box
+goes off with a note. In the forecast hours the squares disappear and the
+note says so, because a station has no future.
+
+**Map engine and basemap (`mapstyle.js`).** The map is drawn by MapLibre GL
+JS 6 (WebGL 2; vendored, see `vendor/README.md`), which replaced Leaflet on
+21 November 2026: vector rendering keeps labels and lines sharp at every
+zoom, and the data layers are part of the map's own layer stack instead of a
+canvas on top of it. The stack is what makes the coast exact:
+
+    land colour
+    data fills (prefectures | cells | contours), grid lines
+    mask over everything that is not Greece
+    sea                      <- drawn ON TOP of the data
+    rivers, roads, country borders
+    prefecture borders, outline of the selection
+    place names, prefecture names
+
+The background is OpenStreetMap data as vector tiles in the OpenMapTiles
+schema from OpenFreeMap's public server (no key, no account; credits on the
+map). Only the tiles come from there: the style is this project's own, a
+quiet almost colourless base, so the only colour on the map is the data.
+Labels are drawn with the style's `font-faces` from the font files in
+`vendor/fonts` (the site's own faces), so no glyph server is involved.
+Before creating the map the page asks the tile server for its description
+with a 4-second limit; if there is no answer (offline, blocked, down) the
+map is drawn from `data/land.geojson` instead — coastlines and prefecture
+borders, no roads or towns — and a note on the map says so. Rotation and
+tilt are off; zoom runs from the country to about a city.
+
+The page's markers are HTML buttons above the map, which MapLibre's label
+placement cannot see; an invisible symbol at each marker reserves its place
+(`maplayers.js`, "obstacles"), so no name is drawn under a marker.
+
+**When the backend is a step behind.** The frontend is served straight from
+the folder, while the backend and the collector are images that have to be
+rebuilt, so the page also has to work for a while against the previous
+backend: without a value per prefecture the prefecture view and ranking are
+switched off (the borders stay) and the map opens on the cell view; without
+the weather variables that tab is disabled; and a variable whose frames have
+not been collected yet says so in the status line instead of showing an
+empty map without a reason.
+
+**When the data are old or incomplete.** The collector may not have run for
+a while (a laptop that was off), and a pass can lose part of its requests.
+The page does not hide either. If the stored hours of the variable on screen
+end before the present hour, the status line under the time controls says
+"Not up to date", names the newest hour that is stored (the hour the map
+then opens on) and that the collector's next pass brings it up to date. If
+fewer than three quarters of the grid cells have a value in the frame on
+screen (the last hours of a forecast, a pass that lost requests), the line
+says what share has one; prefectures and cells without a value stay
+uncoloured, and the legend says so.
 
 **What the page will not do.**
 
-- Present an interpolated colour as finer data. The footer, the legend and
-  the details panel all say one value per 0.1° cell, a model estimate.
+- Present drawing as finer data. The smooth view's readouts are the cell's
+  stored value; the legend says what one colour stands for in each view, and
+  the footer that a value is a model estimate for a cell.
+- Give a prefecture a number without saying what it is: the mean of its
+  cells, with the highest cell beside it.
 - Pass a measurement off as the model or the other way round: a square is a
   different shape, its popup says "measured" and "model (cell)" side by
   side, and squares exist only where and when a monitor reported.
-- Invent levels: the bands are the published ones, and a missing value is
-  "no data", never "none".
-- Colour the sea, or anywhere outside the grid: a click there says so.
+- Invent levels: the bands are the published ones, temperature and humidity
+  get none, and a missing value is "no data", never "none".
+- Colour the sea, or anywhere outside Greece.
 - Guess at the time range: slider and date picker are bounded by what the
-  backend says is stored, so a fresh installation (one collector pass) simply
-  shows fewer hours.
+  backend says is stored, so a fresh installation simply shows fewer hours.
 
-**Default view.** A signed-in participant with a profile starts on the
-allergen that affects them most (and sees their allergens marked). Otherwise
-the map opens on the pollen that is most pronounced right now relative to its
-scale, or, out of pollen season, whichever allergen is. The map never waits
-more than 1.5 s for the account before drawing.
+**Default view and URL.** A signed-in participant with a profile starts on
+the allergen that affects them most. Otherwise the map opens on the pollen
+that is most pronounced right now relative to its scale, or, out of pollen
+season, whichever allergen or particle is. The map never waits more than
+1.5 s for the account before drawing. It opens fitted to the country and
+stays fitted when its box changes size (a window resized, a phone turned)
+until the camera is moved by a gesture, a control or a selection; after
+that a resize leaves the camera alone. The URL records the whole view, so it
+can be shared: `?v=olive_pollen&mode=hourly&view=regions&t=2026-11-06T15:00:00Z`,
+`?v=temperature_2m&mode=daily&view=smooth&d=2026-10-20&stat=max&grid=1`.
 
-**Basemap.** OpenStreetMap's standard tiles in greyscale (CSS filter on the
-tile layer only), with the heat canvas blended by `mix-blend-mode: multiply`,
-so place names, roads and coastlines show through the colour instead of being
-covered. CARTO's label-free basemaps would be quieter, but their raster tiles
-have needed an API key since September 2026 (free for research use); the
-switch is a one-line change in `map.js` once a key exists. OSM's tile policy
-requires a Referer header, which is why the backend sets
-`Referrer-Policy: strict-origin-when-cross-origin` and nothing stricter.
+## Health status (`health.html`, `js/health.js`)
+
+A page that reads like a lab report about the air of one city today. Its
+data is one public request, `GET /api/status?city=` (`backend/README.md`,
+"Health status"): for each of the eleven factors the mean of today's hourly
+values, the published scale it is read against, the band it falls in,
+yesterday's value, the current hour and the next three days.
+
+- **The level of the day** is the highest band any allergen or pollutant
+  reaches, with the factor behind it named, on a ladder of the five levels
+  where today's step is marked with a pointer, a frame and heavier type (not
+  by colour alone); the same is given separately for pollen and for dust and
+  particles.
+- **Next three days**: the same, per day.
+- **Environmental panel**: one line per factor — the result, its reference
+  bands as a bar of equally wide blocks with a marker where the result
+  falls and the edges written under the boundaries, the level, the value
+  this hour, the change since yesterday and the next three days. The factor
+  that sets the level of the day is tagged in words. Temperature and
+  humidity are listed without bands or a level. On a phone each line
+  becomes a card.
+- **Your own day** (signed in): the personal risk score for today and the
+  next days (`Session.risk()`, the same request the alert banner uses) and a
+  summary of the participant's symptom reports in the last 30 days
+  (`GET /api/reports/me/summary`): how many, the mean and highest severity,
+  the last 7 days against the 7 before, one dot per report day, and the mean
+  of each symptom with its highest score as a tick. The chart is inline SVG,
+  not Chart.js. Visitors get an invitation to sign in instead.
+- **What you can do today**: the general precautions of the dashboard's
+  forecast card, listed for a group (pollen, particles) that is at moderate
+  or above today or tomorrow, and the statement that none of it is medical
+  advice.
+- **How to read this page**: how the figures are worked out, and the sources.
+
+The city comes from `?city=`, else the participant's profile, else Athens,
+and can be changed on the page. "Print this report" prints the page without
+its navigation; colour blocks are kept in print and every one has its word
+or number beside it. The status describes the environment and is the same
+for everyone; what a day means for one participant is the risk score, shown
+apart and labelled as theirs.
 
 ## Design system (`css/style.css`)
 
@@ -285,15 +432,20 @@ profession, not to that company.
 
 | Token | Value | Role |
 |--------|--------|------|
-| `--accent` | `#004380` | navbar, buttons, links, headings, focus rings |
+| `--accent` | `#004380` | header, buttons, links, headings, focus rings |
 | `--bg-canvas` / `--bg-surface` | `#f2f5f8` / `#ffffff` | page / cards |
 | `--text-primary` / `--text-secondary` | `#545454` / `#5f6b76` | body / muted |
 | `--radius` / `--radius-pill` | `10px` / `999px` | cards / buttons |
 
 Typeface is **Montserrat** -- the closest freely licensed geometric sans to the
-reference site's Gotham, and one of the few that ships a Greek subset, which
-this project needs. **IBM Plex Mono** stays for anything that is a reading
-rather than prose (symptom scores, codes, map values).
+reference site's Gotham. Montserrat has no Greek letters (an earlier version
+of this file said it did), so **Manrope**, a geometric sans of similar
+proportions that has them, follows it in the font stack: the browser takes
+every Greek character (a station's or a prefecture's name) from Manrope and
+everything else from Montserrat, instead of from whatever the system offers.
+The map's labels use the same pair, from files in `vendor/fonts`. **IBM Plex
+Mono** stays for anything that is a reading rather than prose (symptom scores,
+codes, map values).
 
 **Contrast:** every pairing used in the stylesheet was checked against WCAG 2.1
 AA with the relative-luminance formula. Brand blue on white is 9.9:1, body text
@@ -303,10 +455,19 @@ AA for body text, so ours is darkened to `#5f6b76`. Pairs added with the
 account pages and the map: muted text on `--bg-elevated` 4.7:1, on
 `--accent-tint` 4.7:1; brand blue on `--accent-tint` 8.5:1.
 
+Pair added with the header: the strip's text on `--accent-dark` 10.0:1.
+
 **Status surfaces are pale washes with dark ink** (`--success-tint` behind
-`--success`, and so on): success 4.8:1, warning 5.8:1, danger 5.6:1. The map's
-category badges use the same pairs and always carry a text label, so a level is
-never shown by colour alone.
+`--success`, and so on): success 4.8:1, warning 5.8:1, danger 5.6:1.
+
+**Levels and classes.** The class of a value is shown as a chip: the map's own
+class colour as a dot, beside the published level or the value range in words
+(`.level-chip`). The word carries the meaning and the dot only ties it to the
+map, so a level is never shown by colour alone. The five level colours are not
+text colours: on the map and the health page they are fills, and whatever
+marks a position on them (the selected step, the marker on a band bar, a
+station's border) is dark ink `#1f2a33`, 14.6:1 on white and at least 3.2:1
+on every level colour.
 
 **Chart.js:** `dashboard.js` reads `--text-secondary` and `--border` from the
 custom properties at load time and applies them as `Chart.defaults.color` /
@@ -344,10 +505,24 @@ day over the last 30 days (`GET /api/reports?city=&days=30`). A report belongs
 to the city nearest to its coordinates, so reports sent before the form had a
 city list are counted too.
 
-## Navbar
+## Header (`js/navbar.js`)
 
-Single shared markup block (`<nav class="navbar">`, copied identically across
-the pages -- there is no templating layer) and a single style block in
-`css/style.css`. `.navbar a.active` marks the current page. `navbar.js`
-replaces the "Sign in" link with a "Sign out" button once the server confirms a
-session; the account's email is shown on the profile page, not in the navbar.
+Every page carries only a placeholder that says which page it is, and the
+script that fills it, straight after it:
+
+    <header class="site-header" id="siteHeader" data-page="map"></header>
+    <script src="js/navbar.js"></script>
+
+`navbar.js` writes the header's markup there, so the menu exists in one place
+(until 21 November 2026 the same block was copied into every page). It has
+two tiers, as clinical sites do: a slim strip ("Research platform ·
+University of Patras · Information only, not medical advice"), and the main
+bar with the brand, the
+pages (Map, Health status, Dashboard, My profile; the current one marked with
+`aria-current="page"`), the one action the platform asks of a participant
+("Report symptoms") as a button, and the account: "Sign in", replaced by a
+"Sign out" button once the server confirms a session (the account's email is
+shown on the profile page, not here). The header sticks to the top with the
+strip scrolled away. Under 900 px the pages fold under a toggle (Escape
+closes it). The banners (demo account, high-risk day) are inserted under the
+header by the same script.

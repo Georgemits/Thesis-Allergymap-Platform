@@ -228,14 +228,16 @@ class FetchLocationsTests(unittest.TestCase):
 class RunCycleTests(unittest.TestCase):
     """The grid pass is patched out: it would otherwise reach Open-Meteo.
 
-    So is the stations gap fill (it would reach OpenAQ when a key is in
-    the environment); its own dispatch is tested in `StationsInCycleTests`.
+    So are the weather grid pass (the same reason; its dispatch is tested in
+    `WeatherGridInCycleTests`) and the stations gap fill (it would reach
+    OpenAQ when a key is in the environment; `StationsInCycleTests`).
     """
 
     def setUp(self):
-        patcher = mock.patch.object(scheduler, "run_stations_pass", return_value=0)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name in ("run_stations_pass", "run_weather_grid_pass"):
+            patcher = mock.patch.object(scheduler, name, return_value=0)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_all_three_passes_run_and_their_counts_are_summed(self):
         config = _base_config()
@@ -280,6 +282,20 @@ class RunCycleTests(unittest.TestCase):
             self.assertEqual(grid_pass.call_count, 1)
             scheduler.run_cycle(config, "mongodb://x/y")          # --once: by hand
             self.assertEqual(grid_pass.call_count, 2)
+
+    def test_the_due_rule_reaches_both_grid_passes(self):
+        config = _base_config()
+        for flags, expected in (({"only_if_due": True}, {"only_if_due": True}),
+                                ({"catching_up": True}, {"catching_up": True}),
+                                ({"only_if_due": True, "catching_up": True}, {"catching_up": True})):
+            with self.subTest(flags=flags), \
+                 mock.patch.object(scheduler, "run_pass", return_value=1), \
+                 mock.patch.object(scheduler, "run_grid_pass", return_value=0) as grid_pass, \
+                 mock.patch.object(scheduler, "run_weather_grid_pass", return_value=0) as weather_pass, \
+                 mock.patch.object(scheduler, "prune_output", return_value=0):
+                scheduler.run_cycle(config, "mongodb://x/y", **flags)
+                grid_pass.assert_called_once_with(config, "mongodb://x/y", dry_run=False, **expected)
+                weather_pass.assert_called_once_with(config, "mongodb://x/y", dry_run=False, **expected)
 
     def test_a_failing_grid_pass_keeps_the_city_counts(self):
         with mock.patch.object(scheduler, "run_pass", side_effect=[10, 5]), \
@@ -380,12 +396,20 @@ class ValidateGridConfigTests(unittest.TestCase):
                          ("hourly_call_limit", 5001), ("hourly_call_limit", 0),
                          ("backfill_chunk_days", 14), ("hourly_retention_days", -1),
                          ("min_request_interval_s", -1), ("call_budget", 0),
-                         ("variables", []), ("variables", "dust"), ("past_days", True)):
+                         ("variables", []), ("variables", "dust"), ("past_days", True),
+                         ("min_interval_hours", -1), ("min_interval_hours", 169),
+                         ("min_interval_hours", "16"), ("daily_call_limit", 0),
+                         ("daily_call_limit", True), ("daily_call_reserve", -1)):
             with self.subTest(key=key, bad=bad):
                 settings = dict(_base_config()["grid_pass"])
                 settings[key] = bad
                 with self.assertRaises(ValueError):
                     scheduler.validate_grid_config(settings)
+
+    def test_the_interval_and_the_daily_limit_can_be_switched_off(self):
+        settings = dict(_base_config()["grid_pass"], min_interval_hours=0, daily_call_limit=None,
+                        daily_call_reserve=0)
+        scheduler.validate_grid_config(settings)
 
     def test_validate_config_covers_the_grid_block(self):
         config = _base_config()
@@ -483,6 +507,9 @@ class RunGridBackfillTests(unittest.TestCase):
         self.addCleanup(connect.stop)
         self.now = datetime(2026, 11, 4, 16, tzinfo=UTC)
         self.config = _base_config()
+        # Only the grid pass runs each day here, so a chunk is the whole 13
+        # days; `BackfillAllowanceTests` covers the weather pass beside it.
+        self.config["weather_grid_pass"]["enabled"] = False
 
     @staticmethod
     def fake_fetch(grid, variables, *, start_date, end_date, **kwargs):
@@ -533,6 +560,378 @@ class RunGridBackfillTests(unittest.TestCase):
                                                 "mongodb://x/y", dry_run=True, now=self.now)
         self.assertEqual(total, 0)
         self.assertEqual(self.db[grid_store.DAILY_COLLECTION].count_documents({}), 0)
+
+
+class BackfillAllowanceTests(unittest.TestCase):
+    """What a backfill may spend beside the daily grid passes, and its chunks."""
+
+    def test_each_enabled_grid_pass_counts_once_a_day(self):
+        config = _base_config()
+        self.assertEqual(scheduler.daily_grid_pass_calls(config), 5910.0)     # 2 x 2,955 cells
+        config["weather_grid_pass"]["enabled"] = False
+        self.assertEqual(scheduler.daily_grid_pass_calls(config), 2955.0)
+        config["grid_pass"]["enabled"] = False
+        self.assertEqual(scheduler.daily_grid_pass_calls(config), 0.0)
+
+    def test_the_allowance_is_the_limit_less_the_reserve_and_the_passes(self):
+        config = _base_config()
+        self.assertEqual(scheduler.backfill_allowance(config, config["grid_pass"]), 3590.0)
+        config["weather_grid_pass"]["enabled"] = False
+        self.assertEqual(scheduler.backfill_allowance(config, config["grid_pass"]), 6545.0)
+        config["grid_pass"]["daily_call_limit"] = None
+        self.assertIsNone(scheduler.backfill_allowance(config, config["grid_pass"]))
+
+    def test_the_chunk_is_the_longest_the_allowance_covers(self):
+        self.assertEqual(scheduler.affordable_chunk_days(13, None, 2955, 9), 13)
+        self.assertEqual(scheduler.affordable_chunk_days(13, 6545, 2955, 9), 13)
+        self.assertEqual(scheduler.affordable_chunk_days(13, 3590, 2955, 9), 7)
+        self.assertEqual(scheduler.affordable_chunk_days(13, 2955, 2955, 9), 6)   # a 7-day request
+        self.assertEqual(scheduler.affordable_chunk_days(4, 6545, 2955, 9), 4)    # never above the setting
+        with self.assertRaises(ValueError) as caught:
+            scheduler.affordable_chunk_days(13, 2954, 2955, 9)
+        self.assertIn("daily_call_limit", str(caught.exception))
+
+    def test_three_passes_a_day_stay_under_the_daily_limit(self):
+        # The point of it all: grid pass + weather pass + one backfill chunk.
+        config = _base_config()
+        settings = config["grid_pass"]
+        days = scheduler.affordable_chunk_days(settings["backfill_chunk_days"],
+                                               scheduler.backfill_allowance(config, settings), 2955, 9)
+        chunk = 2955 * grid_fetcher.request_weight(days + 1, 9)
+        total = scheduler.daily_grid_pass_calls(config) + chunk
+        self.assertLessEqual(total + settings["daily_call_reserve"], settings["daily_call_limit"])
+        self.assertAlmostEqual(total, 9287, delta=1)
+
+
+@unittest.skipUnless(mongomock is not None, "mongomock is not installed (pip install mongomock)")
+class BackfillBesideTheWeatherPassTests(unittest.TestCase):
+    """`run_grid_backfill` with both grid passes enabled (the shipped configuration)."""
+
+    def setUp(self):
+        self.client = mongomock.MongoClient(tz_aware=True)
+        self.db = self.client["allergymap_test"]
+        patcher = mock.patch.object(grid_store, "_apply", grid_store.apply_one_by_one)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        connect = mock.patch.object(grid_store, "connect", return_value=(self.client, self.db))
+        connect.start()
+        self.addCleanup(connect.stop)
+        self.now = datetime(2026, 11, 21, 17, tzinfo=UTC)
+        self.config = _base_config()
+
+    @staticmethod
+    def fake_fetch(grid, variables, *, start_date, end_date, **kwargs):
+        """Answer a fixed window, charging the budget what Open-Meteo would."""
+        first = datetime.fromisoformat(start_date).replace(tzinfo=UTC)
+        last = datetime.fromisoformat(end_date).replace(tzinfo=UTC)
+        days = (last - first).days + 1
+        kwargs["budget"].reserve(len(grid["cells"]) * grid_fetcher.request_weight(days, len(variables)))
+        return _grid_result(first, days * 24, n_cells=len(grid["cells"]), variables=variables)
+
+    def test_chunks_are_seven_days_and_one_fits_the_day(self):
+        with mock.patch.object(grid_fetcher, "fetch_grid", side_effect=self.fake_fetch) as fetch, \
+             self.assertLogs(scheduler.LOGGER, level="INFO") as logs:
+            with self.assertRaises(grid_fetcher.CallBudgetExceeded) as caught:
+                scheduler.run_grid_backfill(self.config, "2026-05-27", "2026-11-04", "mongodb://x/y",
+                                            now=self.now)
+        windows = [(c.kwargs["start_date"], c.kwargs["end_date"]) for c in fetch.call_args_list]
+        self.assertEqual(windows, [("2026-05-26", "2026-06-02")])            # 27 May - 2 June, with its lead-in
+        budget = fetch.call_args.kwargs["budget"]
+        self.assertEqual(budget.limit, 3590.0)                               # not the 6,000 of call_budget
+        self.assertAlmostEqual(budget.spent, 3377, delta=1)
+        self.assertIn("rerun tomorrow with --grid-backfill 2026-06-03 2026-11-04", str(caught.exception))
+        self.assertTrue(any("chunks of 7 day(s) instead of 13" in r.getMessage() for r in logs.records))
+        dates = sorted(self.db[grid_store.DAILY_COLLECTION].distinct("date"))
+        self.assertEqual((dates[0], dates[-1], len(dates)), ("2026-05-27", "2026-06-02", 7))
+
+    def test_without_a_daily_limit_the_chunks_are_the_configured_ones(self):
+        self.config["grid_pass"]["daily_call_limit"] = None
+        self.config["grid_pass"]["call_budget"] = None
+        with mock.patch.object(grid_fetcher, "fetch_grid", side_effect=self.fake_fetch) as fetch, \
+             self.assertLogs(scheduler.LOGGER, level="INFO"):
+            scheduler.run_grid_backfill(self.config, "2026-05-01", "2026-05-20", "mongodb://x/y",
+                                        now=self.now)
+        windows = [(c.kwargs["start_date"], c.kwargs["end_date"]) for c in fetch.call_args_list]
+        self.assertEqual(windows, [("2026-04-30", "2026-05-13"), ("2026-05-13", "2026-05-20")])
+        self.assertIsNone(fetch.call_args.kwargs["budget"].limit)
+
+    def test_a_smaller_call_budget_still_rules(self):
+        self.config["grid_pass"]["call_budget"] = 3000
+        with mock.patch.object(grid_fetcher, "fetch_grid", side_effect=self.fake_fetch) as fetch, \
+             self.assertLogs(scheduler.LOGGER, level="INFO"):
+            with self.assertRaises(grid_fetcher.CallBudgetExceeded):
+                scheduler.run_grid_backfill(self.config, "2026-05-27", "2026-06-10", "mongodb://x/y",
+                                            now=self.now)
+        fetch.assert_not_called()          # a 7-day chunk (3,377 calls) does not fit 3,000
+
+    def test_no_room_at_all_is_a_configuration_error(self):
+        self.config["grid_pass"]["daily_call_limit"] = 8000      # 8,000 - 500 - 5,910 < 2,955
+        with mock.patch.object(grid_fetcher, "fetch_grid") as fetch:
+            with self.assertRaises(ValueError):
+                scheduler.run_grid_backfill(self.config, "2026-05-27", "2026-06-10", "mongodb://x/y",
+                                            now=self.now)
+        fetch.assert_not_called()
+
+
+@unittest.skipUnless(mongomock is not None, "mongomock is not installed (pip install mongomock)")
+class GridPassDueTests(unittest.TestCase):
+    """When a grid pass runs by itself: in its cycle, and when it is caught up."""
+
+    GRID_ID = "greece_0.1deg_v2"
+
+    def setUp(self):
+        self.client = mongomock.MongoClient(tz_aware=True)
+        self.db = self.client["allergymap_test"]
+        patcher = mock.patch.object(grid_store, "_apply", grid_store.apply_one_by_one)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        connect = mock.patch.object(grid_store, "connect", return_value=(self.client, self.db))
+        connect.start()
+        self.addCleanup(connect.stop)
+        self.config = _base_config()
+        # Saturday 21 November 2026, 10:00 in Athens.
+        self.now = datetime(2026, 11, 21, 10, tzinfo=ATHENS).astimezone(UTC)
+
+    def stored_pass(self, at: datetime, variable: str = "alder_pollen", days_ahead: int = 4):
+        """Frames as a pass at `at` leaves them: every hour up to some days ahead."""
+        start = at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        times = [start + timedelta(hours=index) for index in range(days_ahead * 24)]
+        values = {variable: np.full((len(times), 3), 1.0, dtype=np.float32)}
+        grid_store.upsert_hourly_frames(self.db, self.GRID_ID, times, values, at.astimezone(UTC))
+
+    def run_pass(self, run=None, **flags) -> bool:
+        """Whether the pass fetched."""
+        run = run or scheduler.run_grid_pass
+        result = _grid_result(self.now - timedelta(days=2), 24)
+        with mock.patch.object(grid_fetcher, "fetch_grid", return_value=result) as fetch, \
+             self.assertLogs(scheduler.LOGGER, level="INFO"):
+            run(self.config, "mongodb://x/y", now=self.now, **flags)
+        return fetch.called
+
+    def at(self, day: int, hour: int, minute: int = 0) -> datetime:
+        return datetime(2026, 11, day, hour, minute, tzinfo=ATHENS)
+
+    def test_by_hand_it_always_runs(self):
+        self.stored_pass(self.now - timedelta(minutes=5))
+        self.assertTrue(self.run_pass())
+
+    def test_a_cycle_leaves_out_a_pass_that_ran_within_the_interval(self):
+        self.stored_pass(self.now - timedelta(hours=8))            # caught up this morning
+        self.assertFalse(self.run_pass(only_if_due=True))
+
+    def test_a_cycle_runs_a_pass_that_is_a_day_old(self):
+        self.stored_pass(self.now - timedelta(hours=23, minutes=58))
+        self.assertTrue(self.run_pass(only_if_due=True))
+
+    def test_a_cycle_runs_it_on_an_empty_database(self):
+        self.assertTrue(self.run_pass(only_if_due=True))
+
+    def test_interval_zero_switches_the_rule_off(self):
+        self.config["grid_pass"]["min_interval_hours"] = 0
+        self.stored_pass(self.now - timedelta(minutes=5))
+        self.assertTrue(self.run_pass(only_if_due=True))
+
+    def test_catching_up_runs_the_pass_whose_slot_went_by(self):
+        # The grid pass belongs to 18:00. Thursday's ran; Friday the laptop was closed.
+        self.stored_pass(self.at(19, 18, 1))
+        self.assertTrue(self.run_pass(catching_up=True))
+
+    def test_catching_up_leaves_a_pass_alone_that_ran_at_its_slot(self):
+        # Friday 18:01 is after Friday 18:00, the latest slot before Saturday 10:00:
+        # nothing was missed, although the pass is 16 hours old.
+        self.stored_pass(self.at(20, 18, 1))
+        self.assertFalse(self.run_pass(catching_up=True))
+
+    def test_catching_up_runs_it_on_an_empty_database(self):
+        self.assertTrue(self.run_pass(catching_up=True))
+
+    def test_frames_that_no_longer_reach_the_present_count_as_no_pass(self):
+        # A pass of a week ago: its forecast ended days ago, the map is out of date.
+        self.stored_pass(self.at(14, 18, 1), days_ahead=4)
+        self.assertTrue(self.run_pass(catching_up=True))
+        self.assertTrue(self.run_pass(only_if_due=True))
+
+    def test_each_pass_is_judged_by_its_own_slot_and_frames(self):
+        weather = scheduler.run_weather_grid_pass
+        # The weather pass belongs to 06:00. Yesterday's ran at 10:05 (caught up),
+        # today's 06:00 went by: it is due again, 23.9 hours later.
+        self.stored_pass(self.at(20, 10, 5), variable="temperature_2m")
+        self.stored_pass(self.at(20, 18, 1))                        # the grid pass is not behind
+        self.assertTrue(self.run_pass(weather, catching_up=True))
+        self.assertFalse(self.run_pass(catching_up=True))
+        # After it ran this morning, tonight's catch-up finds nothing to do.
+        self.stored_pass(self.at(21, 9, 30), variable="temperature_2m")
+        self.assertFalse(self.run_pass(weather, catching_up=True))
+
+    def test_a_late_pass_is_not_followed_by_the_regular_one_the_same_day(self):
+        # Caught up at 10:00 for yesterday's 18:00; at 18:00 the cycle leaves it out
+        # (8 h < 16 h), and tomorrow's 18:00 runs it again.
+        self.stored_pass(self.at(21, 10, 0))
+        self.now = self.at(21, 18, 0).astimezone(UTC)
+        self.assertFalse(self.run_pass(only_if_due=True))
+        self.now = self.at(22, 18, 0).astimezone(UTC)
+        self.assertTrue(self.run_pass(only_if_due=True))
+
+    def test_the_reason_is_logged(self):
+        self.stored_pass(self.at(20, 18, 1))
+        result = _grid_result(self.now - timedelta(days=2), 24)
+        with mock.patch.object(grid_fetcher, "fetch_grid", return_value=result), \
+             self.assertLogs(scheduler.LOGGER, level="INFO") as logs:
+            scheduler.run_grid_pass(self.config, "mongodb://x/y", now=self.now, catching_up=True)
+        self.assertIn("[grid] left out: its pass of 2026-11-20T18:00+02:00 is done",
+                      logs.records[-1].getMessage())
+
+
+class PreviousRunTimeTests(unittest.TestCase):
+    def test_it_is_the_latest_slot_at_or_before_now(self):
+        at = lambda day, hour, minute=0: datetime(2026, 11, day, hour, minute, tzinfo=ATHENS)  # noqa: E731
+        slots = ["06:00", "18:00"]
+        self.assertEqual(scheduler.previous_run_time(at(21, 10), slots), at(21, 6))
+        self.assertEqual(scheduler.previous_run_time(at(21, 5, 59), slots), at(20, 18))
+        self.assertEqual(scheduler.previous_run_time(at(21, 18), slots), at(21, 18))
+        self.assertEqual(scheduler.previous_run_time(at(21, 10), ["18:00"]), at(20, 18))
+
+
+class DispatchTests(unittest.TestCase):
+    """What the loop runs when it wakes: on time, and after the machine slept."""
+
+    def setUp(self):
+        self.config = _base_config()
+        self.calls = []
+        cycle = mock.patch.object(scheduler, "run_cycle",
+                                  side_effect=lambda *a, **k: self.calls.append(("cycle", k)) or 0)
+        stations = mock.patch.object(scheduler, "run_stations_pass",
+                                     side_effect=lambda *a, **k: self.calls.append(("stations", k)) or 0)
+        self.cycle, self.stations = cycle.start(), stations.start()
+        self.addCleanup(cycle.stop)
+        self.addCleanup(stations.stop)
+
+    @staticmethod
+    def at(day: int, hour: int, minute: int = 0) -> datetime:
+        return datetime(2026, 11, day, hour, minute, tzinfo=ATHENS)
+
+    def kinds(self):
+        return [kind for kind, _ in self.calls]
+
+    def test_a_cycle_on_time_runs_in_its_slot_with_the_interval_rule(self):
+        scheduler.dispatch(self.config, "mongodb://x/y", self.at(21, 18), ("cycle",), self.at(21, 18))
+        self.assertEqual(self.kinds(), ["cycle"])
+        kwargs = self.calls[0][1]
+        self.assertEqual(kwargs["slot"], "18:00")
+        self.assertTrue(kwargs["only_if_due"])
+        self.assertNotIn("catching_up", kwargs)
+
+    def test_a_stations_pass_on_time_is_only_that(self):
+        scheduler.dispatch(self.config, "mongodb://x/y", self.at(21, 17, 20), ("stations",), self.at(21, 17, 20))
+        self.assertEqual(self.kinds(), ["stations"])
+        self.assertEqual(self.calls[0][1]["mode"], "latest")
+
+    def test_waking_after_a_cycle_time_adds_a_catch_up_cycle(self):
+        # The lid was closed at 01:10 (next event: stations at 01:20) and opened at 09:00.
+        with self.assertLogs(scheduler.LOGGER, level="INFO") as logs:
+            scheduler.dispatch(self.config, "mongodb://x/y", self.at(21, 1, 20), ("stations",), self.at(21, 9))
+        self.assertEqual(self.kinds(), ["cycle", "stations"])
+        kwargs = self.calls[0][1]
+        self.assertIsNone(kwargs["slot"])                 # every pass gets its turn
+        self.assertTrue(kwargs["catching_up"])            # the grid passes only if their slot was missed
+        self.assertNotIn("only_if_due", kwargs)
+        self.assertIn("catching up", logs.records[0].getMessage())
+
+    def test_a_cycle_that_is_itself_late_past_another_becomes_one_catch_up(self):
+        # Closed at 17:30 (next event: the 18:00 cycle), opened next morning at 10:00.
+        with self.assertLogs(scheduler.LOGGER, level="INFO"):
+            scheduler.dispatch(self.config, "mongodb://x/y", self.at(20, 18), ("cycle", "stations"), self.at(21, 10))
+        self.assertEqual(self.kinds(), ["cycle", "stations"])
+        self.assertIsNone(self.calls[0][1]["slot"])
+        self.assertTrue(self.calls[0][1]["catching_up"])
+
+    def test_a_cycle_that_is_only_a_little_late_keeps_its_slot(self):
+        # Closed at 17:30, opened at 19:05: no other cycle time in between.
+        scheduler.dispatch(self.config, "mongodb://x/y", self.at(21, 18), ("cycle",), self.at(21, 19, 5))
+        self.assertEqual(self.calls[0][1]["slot"], "18:00")
+        self.assertTrue(self.calls[0][1]["only_if_due"])
+
+    def test_the_skip_flags_reach_the_cycle(self):
+        scheduler.dispatch(self.config, "mongodb://x/y", self.at(21, 18), ("cycle",), self.at(21, 18),
+                           dry_run=True, skip_grid=True, skip_stations=True, skip_weather_grid=True)
+        kwargs = self.calls[0][1]
+        self.assertTrue(kwargs["dry_run"] and kwargs["skip_grid"] and kwargs["skip_stations"]
+                        and kwargs["skip_weather_grid"])
+
+    def test_a_failing_cycle_does_not_stop_the_stations_pass(self):
+        self.cycle.side_effect = RuntimeError("boom")
+        with self.assertLogs(scheduler.LOGGER, level="ERROR") as logs:
+            scheduler.dispatch(self.config, "mongodb://x/y", self.at(21, 18), ("cycle", "stations"), self.at(21, 18))
+        self.assertEqual(self.kinds(), ["stations"])
+        self.assertIn("Cycle failed", logs.records[0].getMessage())
+
+
+class CatchUpAtStartTests(unittest.TestCase):
+    def setUp(self):
+        self.config = _base_config()
+
+    def test_both_grid_passes_are_asked_whether_they_are_behind(self):
+        with mock.patch.object(scheduler, "run_grid_pass", return_value=4) as grid, \
+             mock.patch.object(scheduler, "run_weather_grid_pass", return_value=3) as weather:
+            total = scheduler.catch_up_grid_passes(self.config, "mongodb://x/y")
+        self.assertEqual(total, 7)
+        grid.assert_called_once_with(self.config, "mongodb://x/y", dry_run=False, catching_up=True)
+        weather.assert_called_once_with(self.config, "mongodb://x/y", dry_run=False, catching_up=True)
+
+    def test_skipped_and_disabled_passes_are_left_alone(self):
+        self.config["weather_grid_pass"]["enabled"] = False
+        with mock.patch.object(scheduler, "run_grid_pass", return_value=0) as grid, \
+             mock.patch.object(scheduler, "run_weather_grid_pass", return_value=0) as weather:
+            scheduler.catch_up_grid_passes(self.config, "mongodb://x/y", skip_grid=True)
+        grid.assert_not_called()
+        weather.assert_not_called()
+
+    def test_a_failure_does_not_stop_the_other_pass(self):
+        with mock.patch.object(scheduler, "run_grid_pass", side_effect=RuntimeError("no network")), \
+             mock.patch.object(scheduler, "run_weather_grid_pass", return_value=2) as weather, \
+             self.assertLogs(scheduler.LOGGER, level="ERROR") as logs:
+            total = scheduler.catch_up_grid_passes(self.config, "mongodb://x/y")
+        self.assertEqual(total, 2)
+        weather.assert_called_once()
+        self.assertIn("Catching up the grid pass failed", logs.records[0].getMessage())
+
+    def test_the_loop_catches_up_before_it_waits(self):
+        with mock.patch.object(scheduler, "catch_up_grid_passes", return_value=0) as catch_up, \
+             mock.patch.object(scheduler, "_STOP_REQUESTED", True), \
+             self.assertLogs(scheduler.LOGGER, level="INFO"):
+            scheduler.run_forever(self.config, "mongodb://x/y", skip_weather_grid=True)
+        catch_up.assert_called_once_with(self.config, "mongodb://x/y", dry_run=False, skip_grid=False,
+                                         skip_weather_grid=True)
+
+    def _run_one_iteration(self, clock: list):
+        """Run the loop through one sleep, with `_now` answering from `clock`; returns the dispatches."""
+        def stop(*_args):
+            scheduler._STOP_REQUESTED = True
+        self.addCleanup(setattr, scheduler, "_STOP_REQUESTED", False)
+        with mock.patch.object(scheduler, "catch_up_grid_passes", return_value=0), \
+             mock.patch.object(scheduler, "_now", side_effect=clock), \
+             mock.patch.object(scheduler, "_sleep_until", side_effect=stop), \
+             mock.patch.object(scheduler, "run_cycle", return_value=0) as cycle, \
+             mock.patch.object(scheduler, "run_stations_pass", return_value=0) as stations, \
+             self.assertLogs(scheduler.LOGGER, level="INFO"):
+            scheduler.run_forever(self.config, "mongodb://x/y")
+        return cycle, stations
+
+    def test_a_cycle_time_that_went_by_during_the_catch_up_is_made_up_for(self):
+        at = lambda hour, minute: datetime(2026, 11, 21, hour, minute, tzinfo=ATHENS)  # noqa: E731
+        # Started at 17:55; the two passes were done at 18:07 (the second had
+        # to wait for the next clock hour): the 18:00 cycle went by meanwhile.
+        cycle, stations = self._run_one_iteration([at(17, 55), at(18, 7), at(18, 8)])
+        cycle.assert_called_once()
+        self.assertIsNone(cycle.call_args.kwargs["slot"])
+        self.assertTrue(cycle.call_args.kwargs["catching_up"])
+        stations.assert_not_called()
+
+    def test_a_quick_catch_up_adds_nothing(self):
+        at = lambda hour, minute: datetime(2026, 11, 21, hour, minute, tzinfo=ATHENS)  # noqa: E731
+        cycle, stations = self._run_one_iteration([at(10, 0), at(10, 6), at(10, 6)])
+        cycle.assert_not_called()
+        stations.assert_not_called()
 
 
 class GridCliTests(unittest.TestCase):
@@ -740,7 +1139,8 @@ class StationsInCycleTests(unittest.TestCase):
     """How `run_cycle` dispatches the stations gap fill (the pass itself is patched)."""
 
     def setUp(self):
-        for name, value in (("run_pass", 1), ("run_grid_pass", 0), ("prune_output", 0)):
+        for name, value in (("run_pass", 1), ("run_grid_pass", 0), ("run_weather_grid_pass", 0),
+                            ("prune_output", 0)):
             patcher = mock.patch.object(scheduler, name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -802,6 +1202,7 @@ class StationsPassSkippedTests(unittest.TestCase):
         with mock.patch.object(station_store, "connect") as connect, \
              mock.patch.object(scheduler, "run_pass", return_value=1), \
              mock.patch.object(scheduler, "run_grid_pass", return_value=0), \
+             mock.patch.object(scheduler, "run_weather_grid_pass", return_value=0), \
              mock.patch.object(scheduler, "prune_output", return_value=0), \
              self.assertLogs(scheduler.LOGGER, level="ERROR") as logs:
             total = scheduler.run_cycle(config, "mongodb://x/y", dry_run=True)
@@ -1016,7 +1417,7 @@ class StationsCliTests(unittest.TestCase):
                                                       dry_run=False)),
             (("--once", "--no-stations"), "run_cycle",
              lambda m, cfg: m.assert_called_once_with(cfg, "mongodb://x/y", dry_run=False, skip_grid=False,
-                                                      skip_stations=True)),
+                                                      skip_stations=True, skip_weather_grid=False)),
         )
         for argv, target, check in cases:
             with self.subTest(argv=argv):
@@ -1033,7 +1434,8 @@ class StationsCliTests(unittest.TestCase):
              mock.patch.object(scheduler, "run_forever") as loop, \
              self.assertLogs(scheduler.LOGGER, level="INFO"):
             scheduler.main()
-        self.assertEqual(loop.call_args.kwargs, {"dry_run": False, "skip_grid": True, "skip_stations": True})
+        self.assertEqual(loop.call_args.kwargs, {"dry_run": False, "skip_grid": True,
+                                                 "skip_stations": True, "skip_weather_grid": False})
 
 
 class ActiveStationsTests(unittest.TestCase):
@@ -1064,3 +1466,203 @@ class ActiveStationsTests(unittest.TestCase):
         settings["active_within_days"] = 0
         with self.assertRaises(ValueError):
             scheduler.validate_stations_config(settings)
+
+
+# ---------------------------------------------------------------------------
+# Weather grid pass (temperature and humidity for the map's weather layer)
+# ---------------------------------------------------------------------------
+
+class ValidateWeatherGridConfigTests(unittest.TestCase):
+    def test_the_shipped_settings_pass(self):
+        scheduler.validate_grid_config(_base_config()["weather_grid_pass"], "weather_grid_pass")
+
+    def test_the_committed_config_file_names_the_same_pass(self):
+        committed = json.loads(scheduler.DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+        block = {key: value for key, value in committed["weather_grid_pass"].items()
+                 if not key.startswith("_")}
+        self.assertEqual(block, scheduler.DEFAULT_CONFIG["weather_grid_pass"])
+
+    def test_it_needs_no_backfill_chunk(self):
+        self.assertNotIn("backfill_chunk_days", scheduler.DEFAULT_CONFIG["weather_grid_pass"])
+
+    def test_bad_values_are_rejected_and_named_after_the_block(self):
+        for key, bad in (("past_days", 93), ("forecast_days", 8), ("variables", []),
+                         ("api", "tides"), ("run_at", "06:00"), ("call_budget", 0)):
+            with self.subTest(key=key, bad=bad):
+                settings = dict(_base_config()["weather_grid_pass"])
+                settings[key] = bad
+                with self.assertRaises(ValueError) as caught:
+                    scheduler.validate_grid_config(settings, "weather_grid_pass")
+                self.assertIn("weather_grid_pass", str(caught.exception))
+
+    def test_validate_config_covers_the_block_and_its_slots(self):
+        config = _base_config()
+        config["weather_grid_pass"]["run_at"] = ["12:00"]
+        with self.assertRaises(ValueError):
+            scheduler.validate_config(config)
+        config["weather_grid_pass"]["run_at"] = ["06:00"]
+        scheduler.validate_config(config)
+        config["weather_grid_pass"] = {"enabled": False, "past_days": 999}
+        scheduler.validate_config(config)
+
+    def test_the_two_grid_passes_run_in_different_cycles_by_default(self):
+        # Each costs about 3,000 calls; Open-Meteo allows 5,000 a clock hour.
+        defaults = scheduler.DEFAULT_CONFIG
+        self.assertFalse(set(defaults["grid_pass"]["run_at"]) & set(defaults["weather_grid_pass"]["run_at"]))
+        self.assertEqual(defaults["grid_pass"]["hourly_retention_days"],
+                         defaults["weather_grid_pass"]["hourly_retention_days"])
+        self.assertEqual(defaults["grid_pass"]["daily_retention_days"],
+                         defaults["weather_grid_pass"]["daily_retention_days"])
+
+
+class WeatherGridInCycleTests(unittest.TestCase):
+    """How `run_cycle` dispatches the weather grid pass (the pass itself is patched)."""
+
+    def setUp(self):
+        for name, value in (("run_pass", 1), ("run_grid_pass", 0), ("run_stations_pass", 0),
+                            ("prune_output", 0)):
+            patcher = mock.patch.object(scheduler, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_it_runs_in_its_slot_and_by_hand(self):
+        config = _base_config()
+        with mock.patch.object(scheduler, "run_weather_grid_pass", return_value=7) as weather:
+            scheduler.run_cycle(config, "mongodb://x/y", slot="18:00")
+            self.assertEqual(weather.call_count, 0)
+            total = scheduler.run_cycle(config, "mongodb://x/y", slot="06:00")
+            self.assertEqual(weather.call_count, 1)
+            scheduler.run_cycle(config, "mongodb://x/y")          # --once: by hand
+            self.assertEqual(weather.call_count, 2)
+        self.assertEqual(total, 2 + 7)
+        weather.assert_called_with(config, "mongodb://x/y", dry_run=False)
+
+    def test_disabled_or_skipped_it_does_not_run(self):
+        config = _base_config()
+        config["weather_grid_pass"]["enabled"] = False
+        with mock.patch.object(scheduler, "run_weather_grid_pass") as weather:
+            scheduler.run_cycle(config, "mongodb://x/y")
+            scheduler.run_cycle(_base_config(), "mongodb://x/y", skip_weather_grid=True)
+        weather.assert_not_called()
+
+    def test_a_failure_is_logged_and_the_cycle_completes(self):
+        with mock.patch.object(scheduler, "run_weather_grid_pass", side_effect=RuntimeError("boom")), \
+             self.assertLogs(scheduler.LOGGER, level="ERROR") as logs:
+            total = scheduler.run_cycle(_base_config(), "mongodb://x/y")
+        self.assertEqual(total, 2)
+        self.assertIn("Weather grid pass failed", logs.records[0].getMessage())
+
+
+@unittest.skipUnless(mongomock is not None, "mongomock is not installed (pip install mongomock)")
+class RunWeatherGridPassTests(unittest.TestCase):
+    def setUp(self):
+        self.client = mongomock.MongoClient(tz_aware=True)
+        self.db = self.client["allergymap_test"]
+        patcher = mock.patch.object(grid_store, "_apply", grid_store.apply_one_by_one)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        connect = mock.patch.object(grid_store, "connect", return_value=(self.client, self.db))
+        connect.start()
+        self.addCleanup(connect.stop)
+        self.now = datetime(2026, 11, 21, 4, tzinfo=UTC)
+        self.config = _base_config()
+
+    def _weather(self, start, hours):
+        return _grid_result(start, hours, value=18.5,
+                            variables=("temperature_2m", "relative_humidity_2m"))
+
+    def test_it_asks_the_weather_api_for_its_own_variables(self):
+        with mock.patch.object(grid_fetcher, "fetch_grid",
+                               return_value=self._weather(datetime(2026, 11, 19, tzinfo=UTC), 24)) as fetch:
+            scheduler.run_weather_grid_pass(self.config, "mongodb://x/y", now=self.now)
+        self.assertEqual(fetch.call_args.args[1], ["temperature_2m", "relative_humidity_2m"])
+        kwargs = fetch.call_args.kwargs
+        self.assertEqual(kwargs["api"], "weather")
+        self.assertEqual((kwargs["past_days"], kwargs["forecast_days"]), (2, 5))
+        self.assertEqual(kwargs["budget"].limit, 6000)
+
+    def test_the_grid_pass_still_asks_the_air_quality_api(self):
+        with mock.patch.object(grid_fetcher, "fetch_grid",
+                               return_value=_grid_result(datetime(2026, 11, 19, tzinfo=UTC), 24)) as fetch:
+            scheduler.run_grid_pass(self.config, "mongodb://x/y", now=self.now)
+        self.assertEqual(fetch.call_args.kwargs["api"], "air_quality")
+
+    def test_both_passes_count_their_calls_against_one_hourly_allowance(self):
+        # The two APIs are treated as one allowance: a cycle run by hand runs
+        # both passes in the same clock hour.
+        pacers = []
+        for run, result in ((scheduler.run_grid_pass, _grid_result(datetime(2026, 11, 19, tzinfo=UTC), 24)),
+                            (scheduler.run_weather_grid_pass, self._weather(datetime(2026, 11, 19, tzinfo=UTC), 24))):
+            with mock.patch.object(grid_fetcher, "fetch_grid", return_value=result) as fetch:
+                run(self.config, "mongodb://x/y", now=self.now)
+            pacers.append(fetch.call_args.kwargs["hourly"])
+        self.assertIs(pacers[0], pacers[1])
+        self.assertEqual(pacers[0].limit, 4800)
+
+    def test_another_hourly_limit_gets_a_pacer_of_its_own(self):
+        self.assertIs(scheduler.shared_hourly_pacer(4800), scheduler.shared_hourly_pacer(4800))
+        self.assertIsNot(scheduler.shared_hourly_pacer(4800), scheduler.shared_hourly_pacer(1000))
+        self.assertEqual(scheduler.shared_hourly_pacer(1000).limit, 1000)
+
+    def test_frames_are_stored_beside_the_grid_passs_and_the_variable_lists_add_up(self):
+        start = datetime(2026, 11, 19, tzinfo=UTC)
+        with mock.patch.object(grid_fetcher, "fetch_grid", return_value=_grid_result(start, 7 * 24)):
+            scheduler.run_grid_pass(self.config, "mongodb://x/y", now=self.now)
+        with mock.patch.object(grid_fetcher, "fetch_grid", return_value=self._weather(start, 7 * 24)):
+            affected = scheduler.run_weather_grid_pass(self.config, "mongodb://x/y", now=self.now)
+        self.assertGreater(affected, 0)
+        hourly = self.db[grid_store.HOURLY_COLLECTION]
+        self.assertEqual(hourly.count_documents({"variable": "temperature_2m"}), 7 * 24)
+        self.assertEqual(hourly.count_documents({"variable": "relative_humidity_2m"}), 7 * 24)
+        self.assertEqual(hourly.count_documents({"variable": "olive_pollen"}), 7 * 24)
+        daily = self.db[grid_store.DAILY_COLLECTION]
+        self.assertEqual(daily.count_documents({"variable": "temperature_2m"}), 6)
+        definitions = list(self.db[grid_store.GRIDS_COLLECTION].find())
+        self.assertEqual(len(definitions), 1)
+        self.assertEqual(set(definitions[0]["variables"]),
+                         {"olive_pollen", "dust", "temperature_2m", "relative_humidity_2m"}
+                         | set(self.config["grid_pass"]["variables"]))
+
+    def test_dry_run_writes_nothing(self):
+        with mock.patch.object(grid_fetcher, "fetch_grid",
+                               return_value=self._weather(datetime(2026, 11, 19, tzinfo=UTC), 24)):
+            affected = scheduler.run_weather_grid_pass(self.config, "mongodb://x/y", dry_run=True,
+                                                       now=self.now)
+        self.assertEqual(affected, 0)
+        self.assertEqual(self.db[grid_store.HOURLY_COLLECTION].count_documents({}), 0)
+
+
+class WeatherGridCliTests(unittest.TestCase):
+    def _args(self, *argv):
+        with mock.patch.object(sys, "argv", ["scheduler.py", *argv]):
+            return scheduler._parse_args()
+
+    def test_weather_grid_only_runs_one_pass(self):
+        args = self._args("--weather-grid-only", "--mongo-uri", "mongodb://x/y")
+        with mock.patch.object(scheduler, "_parse_args", return_value=args), \
+             mock.patch.object(scheduler, "run_weather_grid_pass", return_value=0) as run, \
+             self.assertLogs(scheduler.LOGGER, level="INFO"):
+            scheduler.main()
+        run.assert_called_once_with(scheduler.validate_and_build(args), "mongodb://x/y", dry_run=False)
+
+    def test_weather_grid_only_needs_the_pass_enabled(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump({"weather_grid_pass": {"enabled": False}}, handle)
+        self.addCleanup(lambda: Path(handle.name).unlink(missing_ok=True))
+        with self.assertRaises(ValueError):
+            scheduler.validate_and_build(self._args("--config", handle.name, "--weather-grid-only"))
+        scheduler.validate_and_build(self._args("--config", handle.name, "--once"))
+
+    def test_no_weather_grid_reaches_the_cycle_and_the_loop(self):
+        args = self._args("--once", "--no-weather-grid", "--mongo-uri", "mongodb://x/y")
+        with mock.patch.object(scheduler, "_parse_args", return_value=args), \
+             mock.patch.object(scheduler, "run_cycle", return_value=0) as cycle, \
+             self.assertLogs(scheduler.LOGGER, level="INFO"):
+            scheduler.main()
+        self.assertTrue(cycle.call_args.kwargs["skip_weather_grid"])
+        args = self._args("--no-weather-grid", "--mongo-uri", "mongodb://x/y")
+        with mock.patch.object(scheduler, "_parse_args", return_value=args), \
+             mock.patch.object(scheduler, "run_forever") as loop, \
+             self.assertLogs(scheduler.LOGGER, level="INFO"):
+            scheduler.main()
+        self.assertTrue(loop.call_args.kwargs["skip_weather_grid"])

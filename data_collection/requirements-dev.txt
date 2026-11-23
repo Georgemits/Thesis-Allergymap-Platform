@@ -3,5 +3,6 @@
 pytest==9.1.1
 # In-memory stand-in for MongoDB, used by the tests that apply the write rules.
 mongomock==4.3.0
-# Geometry for make_grid.py and its tests (the Greece grid and land boundary).
+# Geometry for make_grid.py, make_regions.py and their tests (the Greece grid,
+# the land boundary and the prefecture layer).
 shapely==2.2.0

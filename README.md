@@ -5,7 +5,8 @@ with environmental factors (pollen, air quality, weather) in Greece.
 
 Built as part of a university thesis. Users report their allergy symptoms through
 a simple form, which gets combined with real environmental data (pollen, humidity,
-dust, temperature) to produce live heatmaps and dashboards.
+dust, temperature) to produce a live map of Greece, a daily health status per city
+and dashboards.
 
 ---
 
@@ -37,6 +38,13 @@ It takes a few minutes and needs internet access. 92 days is the widest
 retroactive window Open-Meteo serves for pollen and dust. From then on the
 `collector` service keeps `env_snapshots` current on the schedule in
 `data_collection/collector_config.json`.
+
+The map's own data, the Greece-wide grid, needs no command: when the
+`collector` starts on a new database it runs its first grid pass and its
+first weather pass at once (about six minutes each; the second may wait for
+the next clock hour, Open-Meteo allows 5,000 calls an hour), and the map
+fills in as they finish. The same happens whenever the collector was not
+running, or the machine was asleep, at a pass's scheduled time.
 
 **API keys are optional.** With `GOOGLE_POLLEN_API_KEY` left empty, pollen comes
 from Open-Meteo and the platform is fully functional. Supplying a Google Maps
@@ -91,34 +99,43 @@ th-allergymap/
 │       │   ├── correlations.py ← GET /api/correlations   (symptoms vs environment)
 │       │   ├── reports.py     ← POST/GET /api/reports  (user symptom reports)
 │       │   ├── env_data.py    ← GET /api/env/...       (environmental data, landing map)
-│       │   ├── grid.py        ← GET /api/env/grid/...  (the Greece-wide heatmap frames)
-│       │   └── stations.py    ← GET /api/env/stations/... (measured values at the monitoring stations)
+│       │   ├── grid.py        ← GET /api/env/grid/...  (the Greece-wide map frames, per cell and per prefecture)
+│       │   ├── stations.py    ← GET /api/env/stations/... (measured values at the monitoring stations)
+│       │   └── status.py      ← GET /api/status        (a city's environmental health status today)
+│       ├── data/greece_regions.json ← Which grid cells make up each prefecture (from make_regions.py)
 │       ├── services/          ← Pure logic: correlation, statistics, time series, risk score,
-│       │                        personal model (ML), map readings, grid frames, station
-│       │                        observations, email codes, sessions, mailer
+│       │                        personal model (ML), map readings, grid frames, prefectures,
+│       │                        health status, symptom summary, station observations,
+│       │                        email codes, sessions, mailer
 │       └── utils/
 │           ├── auth.py        ← Sessions and @login_required
 │           ├── throttle.py    ← Limits on sign-in attempts and emailed codes
 │           └── geo.py         ← Location helper functions
 │
 ├── frontend/                  ← The website (plain HTML + JavaScript)
-│   ├── index.html             ← Main page: the whole of Greece coloured by allergen, hour by hour or day by day
+│   ├── index.html             ← Main page: the map of Greece by prefecture, grid cell or contours; allergens,
+│   │                            humidity and temperature, dust and particles; hour by hour or day by day
+│   ├── health.html            ← Health status: one city today as a lab report, plus your own risk and symptoms
 │   ├── report.html            ← Form where signed-in users submit their symptoms (VAS tool)
 │   ├── dashboard.html         ← Personal forecast, symptom-environment correlations, charts, date-range picker
 │   ├── login.html             ← Sign in, create an account, reset a password
 │   ├── profile.html           ← Allergy profile and account settings
 │   ├── css/style.css          ← Light clinical theme (WCAG AA contrast-checked, see frontend/README.md)
-│   ├── data/greece.geojson    ← Land boundary the heatmap is clipped to (from make_grid.py)
-│   ├── vendor/                ← Leaflet, copied in (see vendor/README.md)
+│   ├── data/                  ← The prefecture layer the map draws (regions, borders, outline, land;
+│   │                            from make_regions.py) and greece.geojson, the land the grid was cut from
+│   ├── vendor/                ← MapLibre GL JS, d3-contour and the map's fonts, copied in (see vendor/README.md)
 │   ├── README.md               ← Frontend-specific notes (design system, contrast notes)
 │   └── js/
 │       ├── api.js             ← Handles all communication with the backend
 │       ├── session.js         ← Who is signed in (asks the server once per page)
-│       ├── heatlayer.js       ← Leaflet canvas layer: the grid as a continuous field, clipped to land
-│       ├── map.js             ← The allergen map page: controls, frames, hover/click details, city ranking
+│       ├── scales.js          ← The colour classes: one flat colour per published level or value class
+│       ├── mapstyle.js        ← The basemap: the MapLibre style (vector tiles, or coastlines when offline)
+│       ├── maplayers.js       ← The data layers: a frame by prefecture, by grid cell or as contours
+│       ├── map.js             ← The map page: categories, views, time, legend, details, ranking
+│       ├── health.js          ← The health status page
 │       ├── auth.js            ← The sign-in page
 │       ├── profile.js         ← Allergy profile, password change, account deletion
-│       ├── navbar.js           ← Shared mobile nav toggle + account menu + alert / demo banners
+│       ├── navbar.js           ← The site header (one script draws it on every page) + alert / demo banners
 │       ├── report.js          ← Handles form submission + where the report was made (GPS, or a chosen city)
 │       ├── forecast.js        ← "Your forecast": personal risk for the next 3 days
 │       ├── correlations.js    ← "Symptoms and environment": the correlation results, the delays
@@ -136,11 +153,14 @@ th-allergymap/
     ├── google_pollen_fetcher.py ← Daily pollen UPI (0-5) from the Google Pollen API (primary source)
     ├── pollen_source.py         ← Normalizes both providers; Google primary, Open-Meteo fallback
     ├── mongo_importer.py        ← Imports combined CSVs into MongoDB
-    ├── scheduler.py             ← The scheduled collector: city passes, the Greece-wide grid pass, the hourly stations pass
-    ├── grid_fetcher.py          ← Open-Meteo for every cell of the Greece grid (the heatmap)
+    ├── scheduler.py             ← The scheduled collector: city passes, the two Greece-wide grid passes
+    │                              (air quality, weather), the hourly stations pass
+    ├── grid_fetcher.py          ← Open-Meteo for every cell of the Greece grid (the map)
     ├── grid_store.py            ← Stores the grid as hourly / daily frames in MongoDB
     ├── greece_grid.json         ← The 0.1° grid over Greece (2,955 cells, generated, committed)
     ├── make_grid.py             ← Builds the grid and frontend/data/greece.geojson from Natural Earth
+    ├── make_regions.py          ← Builds the prefecture layer (map files + which cells make up each prefecture)
+    │                              from Eurostat/GISCO boundaries
     ├── station_fetcher.py       ← Measured PM10/PM2.5 at the Greek monitoring stations (OpenAQ; adapter slot for NOA)
     ├── station_store.py         ← Stores stations and their hourly observations in MongoDB
     ├── probe_stations.py        ← Diagnostic: what the station provider returns for Greece (no database)
@@ -413,16 +433,20 @@ endpoint, so its daily UPI values exist only if something captured them on the
 day; that is the collector's main job. Configuration lives in
 `data_collection/collector_config.json`; see `data_collection/README.md`.
 
-Every cycle also runs the **grid pass**: the heatmap variables (six pollen
-species, dust, PM10, PM2.5) for all 2,955 cells of a 0.1° grid over Greece,
-stored as one frame per variable and hour (`env_grid_hourly`) and per
-Europe/Athens day (`env_grid_daily`). The map's months-back view needs daily
-frames from before the collector started:
+Once a day the collector also runs the **grid pass**: the map's allergen and
+particle variables (six pollen species, dust, PM10, PM2.5) for all 2,955
+cells of a 0.1° grid over Greece, stored as one frame per variable and hour
+(`env_grid_hourly`) and per Europe/Athens day (`env_grid_daily`). Once a day
+the **weather grid pass** does the same for air temperature and relative
+humidity. A pass whose time went by while the collector was off or the
+machine asleep is caught up when it starts or wakes. The map's months-back
+view needs daily frames from before the collector started:
 
 ```bash
-# Daily grid history for a range of past days: 13 days per run, within the
-# daily Open-Meteo allowance. Exits with code 3 and prints the command for
-# the next day.
+# Daily grid history for a range of past days: one chunk per run (7 days
+# beside the two daily passes, 13 with the weather pass off), sized to stay
+# within the daily Open-Meteo allowance. Exits with code 3 and prints the
+# command for the next day.
 python scheduler.py --grid-backfill 2026-05-01 2026-10-31
 ```
 
@@ -455,16 +479,19 @@ Once the backend is running, you can test these in your browser or with a tool l
 | DELETE | `/api/users/me`                  | Delete your account (password required; `?delete_reports=true` to drop the reports too) |
 | POST   | `/api/reports/`                  | Submit a symptom report (signed in): `lat` + `lon`, or a `city` when the browser gives no position |
 | GET    | `/api/reports`                   | Recent reports without personal fields (`?city=Athens&days=30&limit=50`); a report belongs to the city nearest to its coordinates |
+| GET    | `/api/reports/me/summary`        | A summary of your own symptom reports: how many, mean and highest severity, the last 7 days against the 7 before, each symptom's mean, one figure per report day (signed in; `?days=30`, up to 365) |
 | GET    | `/api/reports/heatmap`           | GeoJSON of report positions (rounded to ~1 km) and severity |
 | GET    | `/api/env/map`                   | One value per city and allergen for the landing map (`?offset_hours=0`, `24`, `48`) |
 | GET    | `/api/env/latest`                | Latest environmental data for each city       |
 | GET    | `/api/env/city/Athens`           | Time series for Athens (`?days=7`, or `?start_date=&end_date=YYYY-MM-DD`) |
 | GET    | `/api/env/capabilities`          | The range of hours the collection holds (for the dashboard's date pickers), plus the providers' own limits |
-| GET    | `/api/env/grid`                  | The Greece-wide grid behind the heatmap: its cells, the nine variables with their colour scales, and which hours and days are stored for each |
+| GET    | `/api/env/grid`                  | The Greece-wide grid behind the map: its cells, the eleven variables with the scale each is read on, the three map categories, the 52 prefectures, and which hours and days are stored for each variable |
 | GET    | `/api/env/grid/times`            | The hours (or days) stored for one variable (`?variable=olive_pollen&kind=hourly`, or `daily`) |
-| GET    | `/api/env/grid/hourly`           | One hourly frame: a value per grid cell (`?variable=olive_pollen&at=2026-11-06T17:00:00Z`; default now) |
-| GET    | `/api/env/grid/daily`            | One daily frame, the day's mean or maximum per cell (`?variable=dust&date=2026-11-05&stat=mean`, or `max`) |
-| GET    | `/api/env/grid/point`            | Every variable at one point, with its level on the published scale, the nearest city and the nearest measuring station within 30 km (`?lat=38.05&lon=23.83&at=...`) |
+| GET    | `/api/env/grid/hourly`           | One hourly frame: a value per grid cell and per prefecture (`?variable=olive_pollen&at=2026-11-06T17:00:00Z`; default now) |
+| GET    | `/api/env/grid/daily`            | One daily frame, the day's mean or maximum per cell and per prefecture (`?variable=dust&date=2026-11-05&stat=mean`, or `max`) |
+| GET    | `/api/env/grid/point`            | Every variable at one point, with its level on the published scale, its prefecture, the nearest city and the nearest measuring station within 30 km (`?lat=38.05&lon=23.83&at=...`) |
+| GET    | `/api/env/grid/region`           | Every variable over one prefecture: its mean and its highest cell, at one hour (`?id=EL300&at=...`; default now) or on one day (`?id=EL300&date=2026-11-05`) |
+| GET    | `/api/status`                    | The environmental health status of one city today: every factor's daily mean against its published scale, the highest level reached and what drives it, yesterday and the next three days (`?city=Athens`) |
 | GET    | `/api/env/stations`              | The monitoring stations measuring one variable, each with its measured hourly mean for one hour and the model value of its grid cell (`?variable=pm10&at=2026-11-09T12:00:00Z`; default now; 3-hour window) |
 | GET    | `/api/env/stations/<id>`         | One station's metadata and an hourly series of measured and modelled values, oldest first (`/api/env/stations/openaq:2162?variable=pm10&hours=168`; 24-720) |
 | GET    | `/api/env/stations/evaluation`   | Measured against modelled over the last days, per station and overall: n, means, bias, MAE, RMSE, Pearson r. Hour by hour (`?variable=pm10&days=30`; 1-180) or on daily means over Europe/Athens days with a per-day series (`?variable=pm10&resolution=daily&days=180`; 1-200); stations without a pair are left out unless `&include_empty=1` |
@@ -565,7 +592,7 @@ semantics; `frontend/README.md` documents the browser side.
 |--------------|-------------------------------------------------|
 | Backend      | Python 3.12, Flask 3, Flask-PyMongo             |
 | Database     | MongoDB 7 (with 2dsphere geo indexes)           |
-| Frontend     | Vanilla JS, Leaflet.js, Chart.js                |
+| Frontend     | Vanilla JS, MapLibre GL JS, Chart.js            |
 | Container    | Docker Compose (Flask + MongoDB + nginx)        |
 | Data source  | Google Pollen API (primary pollen) + Open-Meteo (weather + air quality + fallback/historical pollen) |
 

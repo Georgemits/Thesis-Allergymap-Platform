@@ -32,11 +32,14 @@ backend/
     │   ├── users.py          ← DELETE /api/users/me (erase the account)
     │   ├── profiles.py       ← GET/PUT/DELETE /api/profiles/me, GET /api/profiles/me/risk, GET /api/profiles/allergens
     │   ├── correlations.py   ← GET /api/correlations[/lags|/combinations|/me|/me/lags|/me/combinations]
-    │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/heatmap
+    │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/me/summary, GET /api/reports/heatmap
     │   ├── env_data.py       ← GET /api/env/latest, /city/<city>, /capabilities, /map
-    │   ├── grid.py           ← GET /api/env/grid[/times|/hourly|/daily|/point] (the Greece-wide heatmap frames)
+    │   ├── grid.py           ← GET /api/env/grid[/times|/hourly|/daily|/point|/region] (the Greece-wide map frames)
     │   ├── stations.py       ← GET /api/env/stations[/<id>|/evaluation] (measured values at the monitoring stations)
+    │   ├── status.py         ← GET /api/status (a city's environmental health status today)
     │   └── site.py           ← serves frontend/ from the same origin
+    ├── data/
+    │   └── greece_regions.json ← which grid cells make up each prefecture (written by data_collection/make_regions.py)
     ├── services/             ← no Flask, no MongoDB, directly testable
     │   ├── statistics.py      ← Pearson, Spearman, p-values (no SciPy at runtime)
     │   ├── correlation.py     ← report↔snapshot pairing, lags, combination tables
@@ -44,7 +47,10 @@ backend/
     │   ├── risk.py            ← risk score: published pollen / air-quality scales × declared severity
     │   ├── personal_model.py  ← per-participant logistic regression learned from their reports, blended with the risk score
     │   ├── map_snapshot.py    ← what the landing map shows for a given hour (the ten cities)
-    │   ├── grid_frames.py     ← the grid frames: decoding, the colour scales, cell lookup, payloads
+    │   ├── grid_frames.py     ← the grid frames: decoding, the scales and categories, cell lookup, payloads
+    │   ├── regions.py         ← one value per prefecture from a frame: area-weighted mean and highest cell
+    │   ├── health_status.py   ← a city's day read against the published scales: level of the day, per-factor lines, outlook
+    │   ├── symptom_summary.py ← a participant's own reports summarised: counts, means, last week against the one before
     │   ├── station_frames.py  ← station observations: the hour's measurement, the model value of the station's cell, agreement statistics
     │   ├── otp.py             ← 6-digit email codes: generation, keyed hashing, expiry rules
     │   ├── sessions.py        ← session tokens and their stored form
@@ -218,7 +224,10 @@ Addresses and IPs are stored hashed.
 `user_id` in the request body is ignored -- otherwise any client could submit
 reports as another participant. `GET /api/reports` returns only `timestamp`,
 `city`, `overall_severity` and `symptoms`; `/api/reports/heatmap` rounds
-positions to two decimals (about a kilometre).
+positions to two decimals (about a kilometre). `GET /api/reports/me/summary`
+(signed in, `?days=30`, at most 365, `Cache-Control: no-store`) summarises
+the participant's own reports for the health status page; see "Health
+status" below.
 
 **Where a report was made.** The body carries either `lat` and `lon` (the
 browser's position) or, when the browser gives none (location access refused,
@@ -485,58 +494,141 @@ draw and explain it. The logic is `app/services/map_snapshot.py`:
 - Values are model estimates at each city's coordinates, and the response says
   so (`note`, `sources`).
 
-## Greece-wide grid (heatmap frames)
+## Greece-wide grid
 
-The heatmap reads what the collector's grid pass stores
+The map reads what the collector's two grid passes store
 (`data_collection/grid_store.py`): for every cell of a 0.1° grid over Greece
 (2,955 cells, `env_grids`), one *frame* per variable and hour
 (`env_grid_hourly`) and one per variable and Europe/Athens day
 (`env_grid_daily`), each a zlib-compressed float32 array in the order of the
 grid's cells. `app/routes/grid.py` serves them; everything that turns a stored
-frame into what the page draws is `app/services/grid_frames.py`, which holds
-no Flask and no MongoDB code. Three decisions there:
+frame into what the page draws is `app/services/grid_frames.py` and
+`app/services/regions.py`, which hold no Flask and no MongoDB code. The
+decisions there:
 
-- **The colour scales are the risk score's.** A cell is coloured on the same
-  published thresholds the risk score reads a day on (`app/services/risk.py`:
-  the AAAAI National Allergy Bureau bands for pollen, the European Air Quality
-  Index bands for dust and particulates), so the map and a participant's score
-  can never disagree about what "high" means. Every response carries the band
-  edges and names (`scale`); the page paints the gradient between them.
+- **Eleven variables in three categories**, which are the map's three tabs
+  (`CATEGORIES`): *allergens* (the six pollen species), *humidity and
+  temperature* (air temperature and relative humidity at 2 m), and *dust and
+  particles* (Saharan dust, PM10, PM2.5).
+- **The levels are the risk score's.** An allergen or a particle is read on
+  the same published thresholds the risk score reads a day on
+  (`app/services/risk.py`: the AAAAI National Allergy Bureau bands for pollen,
+  the European Air Quality Index bands for dust and particulates), so the map
+  and a participant's score can never disagree about what "high" means.
+- **The weather has classes, not levels.** No allergy threshold is published
+  for air temperature or relative humidity, so they are served with plain
+  classes of equal width (`CLASS_SCALES`: 5 °C, 10 percentage points) and
+  `levels: null`: the page shows the numbers and never calls a temperature
+  "high". Every variable's `scale` says which kind it is (`kind`: `levels`
+  or `classes`) and carries its `edges`; the colours are the page's.
 - **A frame is served as it was stored.** Values are rounded to one decimal
   (the providers' own precision) and a cell without a value is `null`, never
-  zero. Nothing is interpolated here: smoothing between cell centres is the
-  page's doing, and the page labels it as such.
+  zero. Nothing is interpolated here: the contours of the page's "Smooth"
+  view are the page's doing, and the page labels them as such.
 - **The hour served is the hour asked for**, taken from the latest stored
   frame at or before it and never from more than 3 hours earlier -- the same
   rule as the city map. The response says which hour was stored
   (`timestamp`) and which was asked for (`requested_at`).
 
+**One value per prefecture (`app/services/regions.py`).** Every frame is
+also served reduced to the 51 prefectures (νομοί, as they stood until 2010:
+NUTS 2010 level 3) and Mount Athos. Which cells make up a prefecture is read
+from `app/data/greece_regions.json`, written by
+`data_collection/make_regions.py` from the Eurostat/GISCO boundaries: for
+each prefecture, the cells it reaches into and the share of each cell that is
+that prefecture's land. Two figures are computed from a frame:
+
+- `mean`: the average over the prefecture's land. A cell counts by the area
+  of it that lies in the prefecture: its share times the cell's own area
+  (cells are equal in degrees, so narrower towards the north: the cosine of
+  the latitude). A cell without a value is left out of the sum and of the
+  weights, so missing data never reads as zero. This is what a prefecture is
+  coloured by.
+- `max`: the highest cell among those that lie in the prefecture by at least
+  a tenth of their area (`PEAK_MIN_SHARE`), so that a cell which only brushes
+  the border does not speak for the neighbour's peak.
+
+A regional mean hides what the cells show, which is why both figures are
+served and why the page offers the cell view beside the prefecture view. The
+membership file is built for one grid (`grid_id`); with another grid in the
+database the prefecture fields are simply absent and the page falls back to
+the cells. The boundaries' licence asks for the notice "© EuroGeographics for
+the administrative boundaries"; the definition carries it
+(`regions.attribution`) and the page shows it.
+
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/env/grid` | The grid (`cells` as `[row, col, land]`, origin and cell size), the nine variables with their labels, units and scales, and `availability`: per variable, the first and last stored hour and day and how many frames there are. The page loads this once. |
+| `GET /api/env/grid` | The grid (`cells` as `[row, col, land]`, origin and cell size), the eleven `variables` with their labels, units, category and scale, the three `categories`, `regions` (the prefectures in the order of every `region_values` array: `index`, `code`, names in English and Greek, the administrative region, the label point, the area and the number of cells; with `attribution`, `source` and `note`), and `availability`: per variable, the first and last stored hour and day and how many frames there are. The page loads this once. |
 | `GET /api/env/grid/times` | The hours or days stored for one variable, oldest first. `?variable=` (required) and `?kind=hourly` (default) or `daily`. Hourly items carry `timestamp` and `is_forecast`; daily items `date`, `is_forecast` and `hours`. |
-| `GET /api/env/grid/hourly` | One hourly frame. `?variable=` and `?at=` (ISO-8601 date-time, e.g. `2026-11-06T17:00:00Z`; minutes are dropped; default now). Returns `values` (one number or null per cell, in cell order), `timestamp`, `requested_at`, `is_forecast` (the hour is after now), `coverage`, `fetched_at`, `unit` and `scale`. 404 when nothing is stored within 3 hours before that hour. |
+| `GET /api/env/grid/hourly` | One hourly frame. `?variable=` and `?at=` (ISO-8601 date-time, e.g. `2026-11-06T17:00:00Z`; minutes are dropped; default now). Returns `values` (one number or null per cell, in cell order), `region_values` (`mean` and `max`, one number or null per prefecture), `timestamp`, `requested_at`, `is_forecast` (the hour is after now), `coverage`, `fetched_at`, `unit` and `scale`. 404 when nothing is stored within 3 hours before that hour. |
 | `GET /api/env/grid/daily` | One daily frame. `?variable=`, `?date=YYYY-MM-DD` (a Europe/Athens calendar day; default today) and `?stat=mean` (default; the pollen scales are defined on daily values) or `max`. Same shape as the hourly frame plus `date`, `day_start`, `hours` and `timezone`. 404 when that day is not stored. |
-| `GET /api/env/grid/point` | Every variable at one point, for the details panel. `?lat=&lon=` and `?at=` as above. Returns the `cell` the point falls in (`index`, `row`, `col`, `land`, `centre`; `null` off the grid), the `nearest_city` of the ten with its distance, and `readings[variable]`: `value`, `unit`, `level` (`index` 0-4 and name on the variable's scale), `timestamp` and `is_forecast`, all null where nothing is stored. |
+| `GET /api/env/grid/point` | Every variable at one point, for the details panel. `?lat=&lon=` and `?at=` as above. Returns the `cell` the point falls in (`index`, `row`, `col`, `land`, `centre`; `null` off the grid), the `region` (prefecture) that holds most of that cell, the `nearest_city` of the ten with its distance, the `nearest_station`, and `readings[variable]`: `value`, `unit`, `level` (`index` 0-4 and name on the variable's scale; null for the weather), `timestamp` and `is_forecast`, all null where nothing is stored. |
+| `GET /api/env/grid/region` | Every variable over one prefecture. `?id=` is its code (`EL300`) or its index; `?at=` as above gives one hour, `?date=YYYY-MM-DD` gives the daily means of that day. Returns the `region` and `readings[variable]`: `mean`, `max`, `cells`, `unit`, `level` (of the mean), `timestamp` or `date`, and `is_forecast`. In the daily form `max` is the highest daily mean among the cells, not the day's peak hour. 404 for an unknown prefecture, or when the grid has no prefecture layer. |
 
 Bad parameters are a 400 with a message. Before the collector's first grid
-pass there is no grid definition, and every one of these answers 503.
+pass (it runs when the collector first starts, and takes about six minutes)
+there is no grid definition, and every one of these answers 503. A
+variable whose frames have not been collected yet (the weather, until the
+weather pass has run once) is listed with `availability` of `null` for
+`hourly` and `daily`, and its `/times` list is empty.
 
 **Caching.** Frames do not change once stored (the next pass replaces a
 forecast hour with an analysed one), so each worker keeps a served frame for
 five minutes and the grid definition with it, and sends a matching
 `Cache-Control: public, max-age=300`. The lists that grow with every pass --
-the stored times and the frames behind a point -- are kept for one minute
-(`max-age=60`). A miss (no grid yet, no frame for that hour or day, nothing at
-a point) is never remembered, so a pass that lands is seen by the next
-request. `clear_grid_cache()` empties the cache; the tests call it through
-`make_app()`.
+the stored times and the frames behind a point or a prefecture -- are kept
+for one minute (`max-age=60`). A miss (no grid yet, no frame for that hour or
+day, nothing at a point) is never remembered, so a pass that lands is seen by
+the next request. `clear_grid_cache()` empties the cache and the loaded
+prefecture file; the tests call it through `make_app()`.
 
 **Indexes.** The backend creates the same four indexes the collector does
 (`env_grid_hourly`: unique on `grid_id, variable, timestamp`, and
 `timestamp`; `env_grid_daily`: unique on `grid_id, variable, date`, and
 `day_start`), with the same key order and directions, so the two sides never
 build two indexes for one job.
+
+## Health status
+
+`GET /api/status?city=Athens` (public) is the data of the health status page:
+one collected city, today, read the way a lab report reads a sample. The
+logic is `app/services/health_status.py`; the route (`app/routes/status.py`)
+reads the city's snapshots from the start of yesterday to the end of the
+last outlook day and keeps the answer for five minutes per worker.
+
+For each of the eleven factors (six pollen species, Saharan dust, PM10,
+PM2.5, temperature, humidity) the answer gives:
+
+- `value`: the mean of today's hourly values for the city's local day
+  (`timeseries.daily_means`, which refuses a day with fewer than 18 hours).
+  The published pollen thresholds are defined on daily values, so this is
+  the number the level is read from. Forecast hours of the rest of today are
+  part of the stored day, so the figure exists from the morning on.
+- `level`: the band the value falls in on the factor's published scale
+  (`scale`: name, source, edges, level names) -- the risk score's scales.
+  Temperature and humidity have no scale and no level.
+- `previous` and `change`: yesterday's value and today's minus yesterday's.
+- `current`: the latest hourly value at or before now, at most 3 hours old.
+- `outlook`: value and level for each of the next three days.
+
+`overall` is the level of the day: the highest level any scaled factor
+reaches, with the factor behind it (`driver`, `label`, `value`); on a tie the
+factor further up its own scale is named. The same is given per group
+(`groups.pollen`, `groups.particles`), and `outlook` gives it for each of the
+next three days. `coverage` is `complete`, `partial` (some scaled factors
+have no value today) or `none` (nothing collected for today: `level` is null;
+this is a 200, and is not cached). A missing or unknown `city` is a 400 that
+lists the cities.
+
+The status describes a place and is the same for everyone. What a day means
+for one participant is the risk score (`GET /api/profiles/me/risk`); the page
+shows both, apart, with the participant's own reports summarised by
+`GET /api/reports/me/summary` (`app/services/symptom_summary.py`): the number
+of reports and report days in the window, the mean and highest overall
+severity, the last 7 days against the 7 before (`change`), each symptom's
+mean and highest score, the symptom with the highest mean, and one figure per
+report day. It is arithmetic on that participant's reports only; days are
+Europe/Athens days.
 
 ## Station observations (measured PM at the monitoring stations)
 
@@ -690,8 +782,20 @@ python -m unittest discover -s tests -v
 Pure-function tests cover `parse_date_range()`, the timestamp serialisation helpers, email/password validation, the
 `public_user` whitelist, email codes, session tokens, the mailer (texts, the
 Resend request and the SMTP exchange, no network), the map readings, the grid
-frames (`test_grid_frames.py`: decoding, the scales and band edges, the cell
-lookup on the synthetic and the real grid, `at=` parsing, the payloads), the
+frames (`test_grid_frames.py`: decoding, the scales and band edges, the
+weather's class scales and the categories, the cell lookup on the synthetic
+and the real grid, `at=` parsing, the payloads), the prefecture values
+(`test_regions.py`: the weighted mean and the highest cell on hand-computed
+frames, cells without a value, the border rule and its fallback, a
+membership file that is missing, broken or built for another grid, and the
+shipped file: 52 units, the boundary notice, the collector's grid), the
+health status (`test_health_status.py`: levels at the band edges, the weather
+without a level, a day with too few hours, the latest hourly value and its
+window, the level of the day and its tie rule, coverage, the outlook, the
+local day) and the symptom summary (`test_symptom_summary.py`: the window in
+local days, a report just after midnight in Athens, the two weeks compared
+and no change claimed without both, the heaviest symptom, reports without a
+timestamp or a score), the
 station observations (`test_station_frames.py`: the hour's measurement and
 the window edges, the nearest frame and its tie rule, one decode per frame,
 the agreement statistics on hand-computed pairs and their edge cases, the
@@ -705,11 +809,17 @@ values from SciPy) and the correlation engine's joining, lagging and banding.
 
 Route-level tests (`test_auth_routes.py`, `test_app_routes.py`,
 `test_correlation_routes.py`, `test_grid_routes.py`, `test_station_routes.py`,
-`test_throttle.py`) run the real app against **mongomock**, an in-memory
-MongoDB stand-in: the whole sign-up / sign-in / reset / erase cycle, the
-enumeration and limit rules, the cross-site check, the public report fields,
-the map endpoint, the grid endpoints (frames seeded as the collector writes
-them, the 3-hour rule, the cache and the 503 before the first pass), the
+`test_status_routes.py`, `test_throttle.py`) run the real app against
+**mongomock**, an in-memory MongoDB stand-in: the whole sign-up / sign-in /
+reset / erase cycle, the enumeration and limit rules, the cross-site check,
+the public report fields, the map endpoint, the grid endpoints (frames seeded
+as the collector writes them, the 3-hour rule, the cache and the 503 before
+the first pass, the prefectures in the definition and in every frame, the
+`/region` endpoint in both forms, a grid without a prefecture layer, the
+weather variables), the status endpoint and the symptom summary
+(`test_status_routes.py`: the city rule, the five-minute cache and the empty
+city that is not remembered, sign-in required, only the participant's own
+reports, the capped window, no caching and no free text in the answer), the
 station endpoints (stations and observations seeded as the collector writes
 them, the window and matching rules including a frame two hours away and none
 within three, the series' bounds and order, the evaluation's numbers on a

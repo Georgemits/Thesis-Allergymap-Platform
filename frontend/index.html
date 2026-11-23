@@ -3,51 +3,45 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AllergyMap — Allergen Map</title>
-  <meta name="description" content="Pollen, Saharan dust and particulates across the whole of Greece: a heatmap of model estimates for every 10 km cell, hour by hour for the coming days and day by day for the past months." />
-  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+  <title>AllergyMap — Environmental map of Greece</title>
+  <meta name="description" content="Pollen, Saharan dust, particulates, temperature and humidity across Greece: by prefecture, by 10 km grid cell or as a smooth field, hour by hour for the coming days and day by day for the past months." />
+  <link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body class="map-body">
-  <nav class="navbar">
-    <span class="brand">AllergyMap</span>
-    <button class="navbar-toggle" aria-label="Toggle navigation" aria-expanded="false">
-      <span></span><span></span><span></span>
-    </button>
-    <div class="navbar-links">
-      <a href="index.html" class="active">Map</a>
-      <a href="report.html">Report Symptoms</a>
-      <a href="dashboard.html">Dashboard</a>
-      <a href="profile.html">My Profile</a>
-      <a href="login.html" id="navAccount">Sign in</a>
-    </div>
-  </nav>
+  <header class="site-header" id="siteHeader" data-page="map"></header>
+  <script src="js/navbar.js"></script>
 
   <main class="map-layout">
     <aside class="map-panel" id="mapPanel" aria-label="Map controls and readings">
       <header class="panel-head">
-        <p class="panel-kicker">Allergen map</p>
-        <h1 class="panel-title">Pollen and dust across Greece</h1>
+        <p class="panel-kicker">Environmental map of Greece</p>
+        <h1 class="panel-title" id="panelTitle">Allergens and air</h1>
         <p class="panel-sub" id="dataAsOf">Loading the grid…</p>
       </header>
 
-      <div class="panel-controls">
-        <div class="control">
-          <label class="control-label" for="allergenSelect">Allergen</label>
-          <select id="allergenSelect" class="control-select" disabled>
-            <option>Loading…</option>
-          </select>
-        </div>
+      <div id="mapError" class="info-box error panel-error" role="alert" hidden>
+        <span id="mapErrorText">Could not load the map data.</span>
+        <button type="button" id="retryBtn" class="btn-secondary btn-small">Retry</button>
+      </div>
 
-        <div class="control">
-          <span class="control-label" id="modeLabel">View</span>
-          <div class="segmented segmented-2" role="group" aria-labelledby="modeLabel" id="modeControl">
-            <button type="button" data-mode="hourly" aria-pressed="true">Hour by hour</button>
-            <button type="button" data-mode="daily" aria-pressed="false">Past days</button>
-          </div>
+      <section class="panel-card" aria-labelledby="whatTitle">
+        <h2 id="whatTitle" class="card-title">Shown on the map</h2>
+        <div class="category-tabs" id="categoryTabs" role="group" aria-label="Map category">
+          <button type="button" class="category-tab" disabled>Loading…</button>
+        </div>
+        <div class="variable-chips" id="variableChips" role="group" aria-label="Variable"></div>
+        <p class="panel-note" id="categoryNote"></p>
+      </section>
+
+      <section class="panel-card" aria-labelledby="whenTitle">
+        <h2 id="whenTitle" class="card-title">Time</h2>
+        <div class="segmented segmented-2" role="group" aria-labelledby="whenTitle" id="modeControl">
+          <button type="button" data-mode="hourly" aria-pressed="true">Hour by hour</button>
+          <button type="button" data-mode="daily" aria-pressed="false">Past days</button>
         </div>
 
         <div class="control" id="hourlyControls">
@@ -79,87 +73,110 @@
           </div>
         </div>
 
-        <div class="control stations-control" id="stationsControl">
+        <div class="stations-control" id="stationsControl">
           <label class="toggle-row" for="stationsToggle">
             <input type="checkbox" id="stationsToggle" aria-describedby="stationsNote" disabled />
             <span class="toggle-text">Measuring stations</span>
           </label>
           <p class="panel-note stations-note" id="stationsNote">Loading…</p>
         </div>
-      </div>
 
-      <div id="mapError" class="info-box error panel-error" role="alert" hidden>
-        <span id="mapErrorText">Could not load the map data.</span>
-        <button type="button" id="retryBtn" class="btn-secondary btn-small">Retry</button>
-      </div>
-
-      <section class="panel-section legend-block" aria-labelledby="legendTitle">
-        <h2 id="legendTitle" class="section-title">Colour scale</h2>
-        <div class="legend-bands" id="legendBands" role="img" aria-label="Colour scale"></div>
-        <p id="legendSource" class="panel-note"></p>
-        <p id="legendStations" class="panel-note legend-station" hidden>
-          <span class="legend-station-glyph" aria-hidden="true"></span>
-          measured values at monitoring stations (hourly means), coloured on the same scale
-        </p>
-        <p id="legendNote" class="panel-note"></p>
         <p id="mapStatus" class="panel-status" role="status" hidden></p>
       </section>
 
-      <section id="pointDetails" class="panel-section city-details" aria-labelledby="detailsTitle" hidden>
+      <section id="pointDetails" class="panel-card details-card" aria-labelledby="detailsTitle" hidden>
         <div class="details-head">
           <div>
             <p class="panel-kicker" id="detailsKicker">Point</p>
             <h2 id="detailsTitle" class="details-title"></h2>
+            <p id="detailsSubtitle" class="details-subtitle" hidden></p>
           </div>
           <button type="button" id="detailsClose" class="icon-button" aria-label="Close details">×</button>
         </div>
         <p id="detailsTime" class="panel-note"></p>
         <div class="table-scroll">
-          <table class="readings-table">
-            <caption class="visually-hidden">Estimated allergen levels at this point</caption>
-            <thead>
-              <tr><th scope="col">Allergen</th><th scope="col" class="num">Value</th><th scope="col">Level</th></tr>
-            </thead>
+          <table class="readings-table" id="detailsTable">
+            <caption class="visually-hidden" id="detailsCaption">Readings for the selected place</caption>
+            <thead id="detailsHead"></thead>
             <tbody id="detailsRows"></tbody>
           </table>
         </div>
         <dl id="detailsContext" class="context-list"></dl>
+        <div id="detailsActions" class="details-actions"></div>
       </section>
 
-      <section class="panel-section" aria-labelledby="rankingTitle">
-        <h2 id="rankingTitle" class="section-title">Cities, highest first</h2>
-        <ol id="cityList" class="city-list" aria-busy="true">
+      <section class="panel-card" aria-labelledby="rankingTitle">
+        <div class="card-head">
+          <h2 id="rankingTitle" class="card-title">Highest first</h2>
+          <div class="segmented segmented-2 segmented-small" role="group" aria-label="Rank by" id="rankingControl">
+            <button type="button" data-ranking="regions" aria-pressed="true">Prefectures</button>
+            <button type="button" data-ranking="cities" aria-pressed="false">Cities</button>
+          </div>
+        </div>
+        <ol id="rankingList" class="city-list" aria-busy="true">
           <li class="skeleton-row"></li><li class="skeleton-row"></li>
           <li class="skeleton-row"></li><li class="skeleton-row"></li>
           <li class="skeleton-row"></li>
         </ol>
+        <button type="button" id="rankingMore" class="link-button ranking-more" hidden>Show all</button>
       </section>
 
       <footer class="panel-foot">
         <p id="estimateNote"></p>
         <ul id="sourceList" class="source-list"></ul>
-        <ul class="source-list" aria-label="Measurement sources">
-          <li id="stationSource">Measurements: Greek national air-quality network (ΕΔΠΑΡ) via EEA / OpenAQ — hourly means of reference monitors, shown as squares when "Measuring stations" is on.</li>
+        <ul class="source-list" aria-label="Other sources">
+          <li id="stationSource">Measurements: Greek national air-quality network (ΕΔΠΑΡ) via EEA / OpenAQ: hourly means of reference monitors, shown as squares when "Measuring stations" is on.</li>
+          <li id="boundarySource">Administrative boundaries: © EuroGeographics. Source: European Commission, Eurostat/GISCO.</li>
         </ul>
       </footer>
     </aside>
 
-    <div class="map-stage">
+    <div class="map-stage is-waiting" id="mapStage">
       <div id="map" role="region"
-           aria-label="Map of Greece, coloured by the selected allergen. Move over the map for values, select a point or a city for details."></div>
-      <p class="map-hint" id="mapHint">Move over the map for values, click a point for details.</p>
-      <button type="button" id="locateBtn" class="map-locate" aria-label="Show my location">
-        <span aria-hidden="true">⌖</span> My location
-      </button>
-      <div id="hoverReadout" class="hover-readout" aria-live="off" hidden></div>
+           aria-label="Map of Greece, coloured by the selected variable. Move over the map for values; select a prefecture, a point or a city for details. The same values are listed under 'Highest first'."></div>
+
+      <div class="map-toolbar" id="mapToolbar">
+        <div class="segmented view-switch" role="group" aria-label="Map view" id="viewControl">
+          <button type="button" data-view="regions" aria-pressed="true" title="One colour per prefecture (νομός): the average of its grid cells">Prefectures</button>
+          <button type="button" data-view="cells" aria-pressed="false" title="One colour per 0.1° grid cell: the values as stored">Grid cells</button>
+          <button type="button" data-view="smooth" aria-pressed="false" title="Filled contours, interpolated between cell centres">Smooth</button>
+        </div>
+        <label class="chip-toggle" for="gridToggle" title="Draw the outline of every 0.1° grid cell (about 11 × 9 km)">
+          <input type="checkbox" id="gridToggle" />
+          <span>Grid lines</span>
+        </label>
+        <p class="map-notice" id="basemapNote" role="note" hidden></p>
+      </div>
+
+      <p class="map-hint" id="mapHint">Move over the map for values, click for details.</p>
+      <div id="hoverReadout" class="hover-readout" aria-hidden="true" hidden></div>
+
+      <section class="map-legend" id="mapLegend" aria-labelledby="legendTitle">
+        <button type="button" class="legend-toggle" id="legendToggle" aria-expanded="true" aria-controls="legendBody">
+          <span class="legend-heading">
+            <span class="legend-title" id="legendTitle">Colour classes</span>
+            <span class="legend-unit" id="legendUnit"></span>
+          </span>
+          <span class="legend-caret" aria-hidden="true"></span>
+        </button>
+        <div class="legend-strip" id="legendStrip" aria-hidden="true"></div>
+        <div class="legend-body" id="legendBody">
+          <ol class="legend-classes" id="legendClasses"></ol>
+          <p id="legendStations" class="legend-note legend-station" hidden>
+            <span class="legend-station-glyph" aria-hidden="true"></span>
+            measured at a monitoring station (hourly mean)
+          </p>
+          <p id="legendNote" class="legend-note"></p>
+        </div>
+      </section>
     </div>
   </main>
 
-  <script src="vendor/leaflet/leaflet.js"></script>
-  <script src="js/navbar.js"></script>
+  <script src="vendor/d3/d3-array.min.js"></script>
+  <script src="vendor/d3/d3-contour.min.js"></script>
   <script src="js/api.js"></script>
   <script src="js/session.js"></script>
-  <script src="js/heatlayer.js"></script>
-  <script src="js/map.js"></script>
+  <script src="js/scales.js"></script>
+  <script type="module" src="js/map.js"></script>
 </body>
 </html>

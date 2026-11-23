@@ -45,6 +45,13 @@ included) and the backend runs with `TRUSTED_PROXY_COUNT=1`, so it sees the
 real client address for its sign-in limits. `nginx.conf` is mounted, not built
 in: after changing it, run `docker compose restart frontend`.
 
+nginx also compresses what it sends (`gzip`): the map engine in
+`frontend/vendor` is 1.7 MB of JavaScript, 0.46 MB on the wire. The frontend
+folder itself is a bind mount, so a changed page, script or style is live on
+the next reload; only the backend and the collector have to be rebuilt after
+a change (`docker compose up -d --build backend`, and the same for
+`collector`).
+
 ## Environment
 
 Copy the committed template — Docker Compose automatically loads `.env` for
@@ -122,6 +129,7 @@ docker compose logs -f collector          # watch it work
 docker compose run --rm collector python scheduler.py --backfill 92
 docker compose run --rm collector python scheduler.py --once
 docker compose run --rm collector python scheduler.py --grid-only
+docker compose run --rm collector python scheduler.py --weather-grid-only     # temperature and humidity for the map
 docker compose run --rm collector python scheduler.py --grid-backfill 2026-05-01 2026-10-31
 docker compose run --rm collector python probe_stations.py                    # check the OpenAQ feed
 docker compose run --rm collector python scheduler.py --stations-only         # latest station values
@@ -135,18 +143,35 @@ the correlation and evaluation work a real dataset immediately.
 
 The Greece-wide heatmap has its own history load, `--grid-backfill START END`
 (daily frames for every cell, see `data_collection/README.md`, *Greece-wide
-grid*). It loads 13 days per run (one chunk, about an hour and a quarter
-including a pause for Open-Meteo's hourly limit), exits with code 3 and
-prints the command to continue with the next day; six months take about
-fifteen evenings. The regular cycles keep the grid current from then on.
+grid*). One run loads one chunk, exits with code 3 and prints the command to
+continue with the next day. The chunk is what Open-Meteo's daily allowance
+(10,000 calls) leaves after the two daily grid passes: 7 days (about seven
+minutes) with the shipped configuration, 13 days (about an hour and a
+quarter, with a pause for the hourly limit) if the weather pass is switched
+off for the duration. Six months take about 27 evenings, or about 15. The
+regular cycles keep the grid current from then on.
 
 `--grid-only` runs a single grid pass (about six minutes) and is the way to
-check the pass after a change, or to fill today's frames without waiting for
-the next scheduled cycle. Open-Meteo allows 5,000 calls per clock hour and
-10,000 a day; a pass is ~3,000 and a backfill chunk ~5,900, so on a day with
-a backfill run nothing else should be started, and a `--grid-only` belongs
-in a different clock hour from the 18:00 cycle. A run that collides waits
-for the next hour by itself, or stops for the day with exit code 3.
+check the pass after a change. Open-Meteo allows 5,000 calls per clock hour
+and 10,000 a day; a pass is ~3,000, so a pass by hand is an extra on that
+day's allowance and belongs in a different clock hour from another pass or
+a backfill. A run that collides waits for the next hour by itself, or stops
+for the day with exit code 3.
+
+The map's weather layer has a pass of its own, in the 06:00 cycle
+(`weather_grid_pass`, another ~3,000 calls; `--weather-grid-only` runs it
+once, also about six minutes).
+
+**The grid passes look after themselves.** There is normally nothing to run
+by hand: when the `collector` container starts, and when the machine wakes
+after sleeping through 06:00 or 18:00, a grid pass whose time went by
+without it runs at once, and a pass that is not behind is left alone
+(`data_collection/README.md`, *A pass that was missed*). On a laptop that
+means: open Docker, and a few minutes later the map is up to date. On a new
+database the first two passes run at start; the weather pass may wait for
+the next clock hour for the part that does not fit the hourly limit.
+`docker compose logs -f collector` shows what it decided, for example
+`[grid] left out: its pass of 2026-11-21T18:00+02:00 is done`.
 
 The measuring stations need `OPENAQ_API_KEY` in `.env` (or `-e
 OPENAQ_API_KEY=...` on a `run`). Run `probe_stations.py` first: it lists the

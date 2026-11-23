@@ -904,7 +904,7 @@ form[aria-busy="true"] { cursor: progress; }
 /* The map and what lies on it. z-index, bottom to top: the map's own
    controls (2, MapLibre), the page's overlays (5), popups (6), the readout
    under the pointer (7). */
-.map-stage { position: relative; min-height: 0; overflow: hidden; background: #d7e4ee; }
+.map-stage { position: relative; min-height: 0; overflow: hidden; background: #a9c8de; }
 /* Until there is a map (the grid still loading, or not collected yet), its
    overlays stay out of sight. */
 .map-stage.is-waiting .map-toolbar,

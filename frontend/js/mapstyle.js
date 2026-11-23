@@ -51,16 +51,16 @@ export const BASEMAP_ATTRIBUTION =
 /** The basemap's few colours. The data scales (js/scales.js) are the rest. */
 export const COLOURS = {
   land: "#f3f4f2",
-  sea: "#d7e4ee",
-  coast: "#a9bccb",
-  river: "#c3d6e4",
+  sea: "#a9c8de",
+  coast: "#6f93b0",
+  river: "#a9c8de",
   roadCasing: "rgba(72, 88, 104, 0.28)",
   road: "rgba(255, 255, 255, 0.82)",
   border: "#7c8894",
   label: "#2c3944",
   labelMinor: "#4a5864",
   labelCountry: "#7c8894",
-  labelWater: "#5d85a4",
+  labelWater: "#2f5d82",
   halo: "rgba(255, 255, 255, 0.92)",
 };
 
@@ -179,7 +179,8 @@ function vectorBaseLayers() {
     { id: "bm-water", type: "fill", source: "basemap", "source-layer": "water",
       filter: ["all", ["match", ["geometry-type"], ["Polygon", "MultiPolygon"], true, false],
         ["!=", ["get", "brunnel"], "tunnel"]],
-      paint: { "fill-color": COLOURS.sea, "fill-antialias": true } },
+      // The outline is the coastline: one darker pixel between sea and land.
+      paint: { "fill-color": COLOURS.sea, "fill-antialias": true, "fill-outline-color": COLOURS.coast } },
     line("bm-waterway", "waterway", ["match", ["get", "class"], ["river", "canal"], true, false],
       { "line-color": COLOURS.river, "line-width": zoomRamp(8, 0.6, 12, 2) }, { minzoom: 8 }),
 
@@ -300,7 +301,7 @@ export function buildStyle({ basemap, fontsUrl, sources, layers, land = null }) 
       { id: "fb-sea", type: "fill", source: "fallback-sea",
         paint: { "fill-color": COLOURS.sea, "fill-antialias": true } },
       { id: "fb-coast", type: "line", source: "fallback-land",
-        paint: { "line-color": COLOURS.coast, "line-width": 0.7 } },
+        paint: { "line-color": COLOURS.coast, "line-width": 0.8 } },
       ...layers.lines,
       ...layers.labels,
     ];

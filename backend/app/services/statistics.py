@@ -74,7 +74,7 @@ def rank(values):
     """Return fractional ranks, tied values sharing their average rank.
 
     Ties are the normal case here, not an edge case: symptom scores are
-    integers on a 0-10 scale and pollen readings are frequently zero, so a
+    integers on a 0-12 scale and pollen readings are frequently zero, so a
     naive ordinal ranking would invent an ordering between equal values and
     quietly bias rho.
 

@@ -289,6 +289,28 @@ legend {
   font-weight: 600; text-align: right; font-size: var(--font-lg);
   transition: color .15s;
 }
+/* The daily questions of the VAS tool are sentences: each on its own line
+   above its slider. */
+.symptom-row.vas-row { grid-template-columns: minmax(0, 1fr) 2.5rem; row-gap: .15rem; }
+.symptom-row.vas-row label { grid-column: 1 / -1; font-weight: 600; }
+.symptom-row.is-off { opacity: .45; }
+.symptom-row.is-off input[type=range] { cursor: not-allowed; }
+.work-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.1rem; padding: .2rem 0; }
+.work-label { font-size: var(--font-sm); font-weight: 600; color: var(--text-primary); }
+.work-option { display: inline-flex; align-items: center; gap: .35rem; font-size: var(--font-sm); cursor: pointer; }
+.work-option input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.fieldset-hint { margin: 0 0 var(--space-2); }
+/* The small map of the report form: where the report is placed. */
+.pin-map {
+  height: 280px; margin-top: var(--space-2); border: 1px solid var(--border-firm);
+  border-radius: var(--radius); overflow: hidden; background: #a9c8de;
+}
+.pin-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: .4rem var(--space-2); min-height: 1.6rem; margin-top: .4rem;
+}
+.pin-readout { font-size: var(--font-xs); color: var(--text-secondary); }
+.pin-note { margin: .3rem 0 0; }
 .sev-low  { color: var(--success); }
 .sev-mid  { color: var(--warn); }
 .sev-high { color: var(--danger); }
@@ -478,7 +500,7 @@ legend {
 }
 
 /* Combinations: nine cells, each an average, a bar that repeats it and the
-   number of reports behind it. The bar is drawn on the full 0-10 scale in
+   number of reports behind it. The bar is drawn on the full 0-12 scale in
    every table, never stretched to the table's own range, so a small
    difference stays small and two tables can be compared. One colour, as in
    the table above (--accent on white 9.9:1). */
@@ -723,10 +745,6 @@ form[aria-busy="true"] { cursor: progress; }
 .readings-table .factor-unit, .readings-table .group-unit {
   font-size: .7rem; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--text-secondary);
 }
-.mine-tag {
-  display: inline-block; margin-left: .35rem; padding: 0 .4rem; border-radius: var(--radius-pill);
-  background: var(--accent-tint); color: var(--accent); font-size: .68rem; font-weight: 700; vertical-align: middle;
-}
 .context-list {
   display: grid; grid-template-columns: auto 1fr; gap: .3rem .8rem;
   margin-top: var(--space-2); font-size: var(--font-sm);
@@ -833,10 +851,6 @@ form[aria-busy="true"] { cursor: progress; }
 .variable-chip[aria-pressed="true"] { background: var(--accent-tint); border-color: var(--accent); color: var(--accent); }
 .variable-chip.is-empty { border-style: dashed; color: var(--text-secondary); }
 .variable-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.chip-mine {
-  padding: 0 .35rem; border-radius: var(--radius-pill);
-  background: var(--accent); color: var(--text-on-accent); font-size: .62rem; font-weight: 700;
-}
 
 /* Time controls: the hour slider with play / now, and the day picker. */
 .time-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
@@ -953,6 +967,62 @@ form[aria-busy="true"] { cursor: progress; }
   background: var(--warn-tint); color: var(--warn); box-shadow: var(--shadow);
   font-size: var(--font-xs); font-weight: 600; cursor: help;
 }
+
+/* The map has two sources (js/map.js `setSource`): what is in the air, and
+   what participants report (js/crowdmap.js). Everything that belongs to one
+   of them carries data-for and is out of the page while the other is on. */
+.map-layout[data-source="env"] [data-for="crowd"],
+.map-layout[data-source="crowd"] [data-for="env"] { display: none !important; }
+/* The collected cities and the measuring stations belong to the environment. */
+.map-layout[data-source="crowd"] .city-marker,
+.map-layout[data-source="crowd"] .station-marker { display: none; }
+.source-switch { grid-template-columns: repeat(2, auto); }
+.source-switch button { padding-left: .9rem; padding-right: .9rem; }
+.crowd-view-switch { grid-template-columns: repeat(2, auto); }
+.crowd-sim-badge { cursor: help; }
+.crowd-report-link { justify-self: start; margin-top: var(--space-2); display: inline-block; }
+.summary-note { font-size: var(--font-xs); color: var(--text-secondary); }
+.panel-status.is-error { color: var(--danger); font-weight: 600; }
+/* The heat view's legend: the continuous ramp of the mean score, with the
+   class edges as ticks under it. */
+.crowd-ramp { display: grid; gap: .15rem; padding: .1rem 0 1.05rem; }
+.crowd-ramp-ends { display: flex; justify-content: space-between; font-size: .62rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); }
+.crowd-ramp-bar {
+  display: block; height: .85rem; border-radius: 3px; outline: 1px solid rgba(31, 42, 51, .35);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.crowd-ramp-ticks { position: relative; display: block; height: 0; }
+.crowd-ramp-tick {
+  position: absolute; top: 2px; transform: translateX(-50%);
+  font-family: var(--font-mono); font-size: .62rem; color: var(--text-secondary);
+}
+.crowd-ramp-tick:first-child { transform: none; }
+.crowd-ramp-tick:last-child { transform: translateX(-100%); }
+/* Density in the legend: one colour at the opacity of one report, a few, many. */
+.density-legend {
+  display: flex; align-items: center; justify-content: space-between; gap: .6rem;
+  margin-top: .5rem; padding-top: .45rem; border-top: 1px solid var(--border);
+}
+.density-title { font-weight: 600; }
+.density-steps { display: flex; align-items: flex-end; gap: .5rem; }
+.density-step { display: grid; justify-items: center; gap: .1rem; }
+.density-swatch {
+  width: 1.5rem; height: .9rem; border-radius: 3px; outline: 1px solid rgba(31, 42, 51, .35);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.density-label { font-family: var(--font-mono); font-size: .62rem; color: var(--text-secondary); }
+/* The popup of an area of the symptom reports map. */
+.crowd-popup { min-width: 15rem; }
+.crowd-simulated-note { color: var(--warn); font-weight: 600; }
+.crowd-table { width: 100%; border-collapse: collapse; font-size: var(--font-xs); margin: .2rem 0; }
+.crowd-table th, .crowd-table td { padding: .22rem .3rem; border-bottom: 1px solid var(--border); text-align: left; }
+.crowd-table tr:first-child th {
+  font-size: .62rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-secondary);
+}
+.crowd-table th[scope="row"] { font-weight: 600; color: var(--text-primary); }
+.crowd-table .num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.crowd-table tr.is-current th[scope="row"] { color: var(--accent); }
+.crowd-table tr:last-child th, .crowd-table tr:last-child td { border-bottom: 0; }
 
 /* The value under the pointer: follows it (js/map.js sets the transform). */
 .hover-readout {

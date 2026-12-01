@@ -32,7 +32,7 @@ class SummariseTests(unittest.TestCase):
         self.assertIsNone(summary["top_symptom"])
         self.assertEqual(set(summary["symptoms"]), set(VAS_FIELDS))
         self.assertEqual(summary["symptoms"]["cough"], {"mean": None, "max": None})
-        self.assertEqual(summary["scale_max"], 10)
+        self.assertEqual(summary["scale_max"], 12)
 
     def test_counts_days_and_the_first_and_last_report(self):
         reports = [report(0.1, 4), report(0.2, 6), report(3, 2), report(10, 8)]

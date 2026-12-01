@@ -40,6 +40,8 @@ const ENV_CHART_IDS = ["pollenChart", "aqiChart", "temperatureChart", "humidityC
 
 /** The severity chart's window; the card's heading says the same. */
 const SEVERITY_DAYS = 30;
+/** Top of the VAS scale the report form uses (0 to 12, as in the Allergymap papers). */
+const VAS_MAX = 12;
 
 /**
  * Chart colors.
@@ -192,7 +194,7 @@ async function buildSeverityChart(city) {
       },
       options: {
         responsive: true,
-        scales: { y: { min: 0, max: 10 } },
+        scales: { y: { min: 0, max: VAS_MAX } },   // the VAS scale of the report form
         plugins: { legend: { position: "bottom" } },
       },
     });

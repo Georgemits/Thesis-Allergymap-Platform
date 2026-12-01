@@ -66,6 +66,9 @@ class ReportDayTests(unittest.TestCase):
         self.assertEqual(worst_symptom({"symptoms": {"sneezing": 2, "itchy_eyes": 8}}), 8.0)
         self.assertIsNone(worst_symptom({"symptoms": {}}))
         self.assertEqual(worst_symptom({"symptoms": {"cough": True, "wheezing": 3}}), 3.0)
+        # The VAS questions count too: the six symptoms are optional on the form.
+        self.assertEqual(worst_symptom({"symptoms": {"sneezing": 0}, "overall_severity": 9}), 9.0)
+        self.assertEqual(worst_symptom({"symptoms": {}, "vas": {"asthma": 7, "work_impact": 11}}), 7.0)
 
     def test_one_observation_per_local_day_keeping_the_worst(self):
         morning = datetime(2026, 6, 1, 6, 0, tzinfo=timezone.utc)
@@ -81,7 +84,7 @@ class ReportDayTests(unittest.TestCase):
         self.assertFalse(days[date(2026, 6, 2)]["bad"])
 
     def test_bad_day_threshold_is_half_the_scale(self):
-        self.assertEqual(SYMPTOMATIC_VAS, 5)
+        self.assertEqual(SYMPTOMATIC_VAS, 6)   # of 12
 
 
 class FeatureTests(unittest.TestCase):

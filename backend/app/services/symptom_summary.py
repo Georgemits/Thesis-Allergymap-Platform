@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from ..models.report import VAS_FIELDS, VAS_MAX
+from ..models.report import VAS_ANSWER_FIELDS, VAS_FIELDS, VAS_MAX
 from .correlation import as_utc
 from .timeseries import LOCAL_TIMEZONE, local_date
 
@@ -56,8 +56,10 @@ def summarise(reports, now: datetime, days: int = DEFAULT_DAYS, tz=LOCAL_TIMEZON
 
     Returns:
         ``{"days", "from", "to", "reports", "report_days", "first_report_at",
-        "last_report_at", "overall", "symptoms", "top_symptom", "series",
-        "scale_max"}``. `overall` holds the mean and maximum of the overall
+        "last_report_at", "overall", "vas", "symptoms", "top_symptom",
+        "series", "scale_max"}``. `vas` gives, for each disease question and
+        the work question, how many reports answered it and their mean and
+        maximum. `overall` holds the mean and maximum of the overall
         score and the means of the last `TREND_WINDOW_DAYS` days and of the
         `TREND_WINDOW_DAYS` before them, with their difference (`change`,
         None unless both weeks have a report). `symptoms` gives mean and
@@ -92,6 +94,14 @@ def summarise(reports, now: datetime, days: int = DEFAULT_DAYS, tz=LOCAL_TIMEZON
         scores = [score for score in (_score((report.get("symptoms") or {}).get(field))
                                       for _, _, report in kept) if score is not None]
         symptoms[field] = {"mean": _mean(scores), "max": max(scores) if scores else None}
+    # The disease and work questions of the VAS tool: only the reports that
+    # answered them (the form asks them since December 2026).
+    answers = {}
+    for field in VAS_ANSWER_FIELDS:
+        scores = [score for score in (_score((report.get("vas") or {}).get(field))
+                                      for _, _, report in kept) if score is not None]
+        answers[field] = {"n": len(scores), "mean": _mean(scores),
+                          "max": max(scores) if scores else None}
     ranked = [(entry["mean"], field) for field, entry in symptoms.items() if entry["mean"]]
     top_symptom = max(ranked)[1] if ranked else None
 
@@ -115,6 +125,7 @@ def summarise(reports, now: datetime, days: int = DEFAULT_DAYS, tz=LOCAL_TIMEZON
             "change": (None if recent is None or earlier is None
                        else round(recent - earlier, SCORE_DECIMALS)),
         },
+        "vas": answers,
         "symptoms": symptoms,
         "top_symptom": top_symptom,
         "series": [{"date": day.isoformat(), "reports": len(scores), "overall": _mean(scores)}

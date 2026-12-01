@@ -37,6 +37,9 @@ const Scales = (() => {
     // below 20, 20-30, ..., 80-90, 90 and above
     humidity_10pct: ["#efe2c4", "#e6dab2", "#d3dfbd", "#b4dbc5", "#8fcfca",
                      "#66bbc8", "#4aa0c1", "#3b81b2", "#2f5f99"],
+    // Mean symptom score on the 0-12 VAS scale, in quarters of the scale
+    // (app/services/crowd_map.py): the four level colours after "none".
+    vas_12: ["#52b256", "#f7d44a", "#f29a2e", "#d93b2b"],
   };
 
   //: A neutral ramp for a class scale this file has no palette for.

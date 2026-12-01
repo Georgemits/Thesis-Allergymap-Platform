@@ -23,7 +23,7 @@ from app.services.statistics import (  # noqa: E402
     spearman,
 )
 
-# A pollen-like sample (many zeros, long tail) against a 0-10 symptom score.
+# A pollen-like sample (many zeros, long tail) against a symptom score.
 POLLEN = [12.0, 4.0, 0.0, 33.0, 21.0, 8.0, 0.0, 45.0, 17.0, 2.0]
 SYMPTOM = [7.0, 3.0, 1.0, 9.0, 6.0, 4.0, 0.0, 10.0, 5.0, 2.0]
 SCIPY_PEARSON = 0.9316293229760522

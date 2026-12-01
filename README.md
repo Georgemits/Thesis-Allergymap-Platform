@@ -116,7 +116,7 @@ th-allergymap/
 │   ├── index.html             ← Main page: the map of Greece by prefecture, grid cell or contours; allergens,
 │   │                            humidity and temperature, dust and particles; hour by hour or day by day
 │   ├── health.html            ← Health status: one city today as a lab report, plus your own risk and symptoms
-│   ├── report.html            ← Form where signed-in users submit their symptoms (VAS tool)
+│   ├── report.html            ← Form where signed-in users submit their symptoms (VAS tool, 0-12) at an exact position
 │   ├── dashboard.html         ← Personal forecast, symptom-environment correlations, charts, date-range picker
 │   ├── login.html             ← Sign in, create an account, reset a password
 │   ├── profile.html           ← Allergy profile and account settings
@@ -477,10 +477,12 @@ Once the backend is running, you can test these in your browser or with a tool l
 | DELETE | `/api/profiles/me`               | Delete it, keeping the account                |
 | GET    | `/api/profiles/me/risk`          | Your risk for today and the next 3 days, with the first alert day; personalised by your reports once you have 10 days of them (signed in; `?city=`) |
 | DELETE | `/api/users/me`                  | Delete your account (password required; `?delete_reports=true` to drop the reports too) |
-| POST   | `/api/reports/`                  | Submit a symptom report (signed in): `lat` + `lon`, or a `city` when the browser gives no position |
+| POST   | `/api/reports/`                  | Submit a symptom report (signed in): `lat` + `lon` (exact position), the VAS answers `vas` (0-12), `at_work`, and the six `symptoms` |
 | GET    | `/api/reports`                   | Recent reports without personal fields (`?city=Athens&days=30&limit=50`); a report belongs to the city nearest to its coordinates |
 | GET    | `/api/reports/me/summary`        | A summary of your own symptom reports: how many, mean and highest severity, the last 7 days against the 7 before, each symptom's mean, one figure per report day (signed in; `?days=30`, up to 365) |
 | GET    | `/api/reports/heatmap`           | GeoJSON of report positions (rounded to ~1 km) and severity |
+| GET    | `/api/reports/crowd`             | The symptom reports map (crowdsensing): reports per cell with their number (density) and mean score (intensity). `?hours=168&measure=overall&zoom=6&bbox=&simulated=1` |
+| GET    | `/api/reports/crowd/cell`        | Every VAS question for the cell of one position (`?lat=&lon=&zoom=`) |
 | GET    | `/api/env/map`                   | One value per city and allergen for the landing map (`?offset_hours=0`, `24`, `48`) |
 | GET    | `/api/env/latest`                | Latest environmental data for each city       |
 | GET    | `/api/env/city/Athens`           | Time series for Athens (`?days=7`, or `?start_date=&end_date=YYYY-MM-DD`) |
@@ -511,13 +513,26 @@ curl -c cookies.txt -H "Content-Type: application/json" \
   -d '{"email":"you@example.com","password":"your password"}' \
   http://localhost:5000/api/auth/login
 curl -b cookies.txt -H "Content-Type: application/json" \
-  -d '{"lat":37.98,"lon":23.73,"symptoms":{"sneezing":7,"cough":3}}' \
+  -d '{"lat":37.98,"lon":23.73,"vas":{"overall":8,"rhinitis":9,"asthma":0,"conjunctivitis":5},"symptoms":{"sneezing":7,"cough":3}}' \
   http://localhost:5000/api/reports/
 ```
 
-Without a position, send the city instead of `lat` and `lon`
+Scores run from 0 to 12, the scale of the Allergymap VAS tool. Without a
+position, a client may send a city instead of `lat` and `lon`
 (`{"city":"Athens","symptoms":{...}}`): it must be one of the ten collected
 cities, and the report is placed at that city's reference point.
+
+**The symptom reports map.** The map's toolbar switches between
+*Environment* and *Symptom reports*: where participants reported symptoms,
+coloured by the mean score and more opaque where there are more reports. To
+see it working before there are participants, write a simulated crowd
+(labelled as simulated on the map, and kept out of every analysis):
+
+```bash
+cd docker
+docker compose run --rm backend python scripts/seed_crowd_reports.py            # 100 000 simulated reports
+docker compose run --rm backend python scripts/seed_crowd_reports.py --remove   # delete them
+```
 
 ---
 

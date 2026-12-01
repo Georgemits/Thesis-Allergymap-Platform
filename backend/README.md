@@ -32,7 +32,7 @@ backend/
     │   ├── users.py          ← DELETE /api/users/me (erase the account)
     │   ├── profiles.py       ← GET/PUT/DELETE /api/profiles/me, GET /api/profiles/me/risk, GET /api/profiles/allergens
     │   ├── correlations.py   ← GET /api/correlations[/lags|/combinations|/me|/me/lags|/me/combinations]
-    │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/me/summary, GET /api/reports/heatmap
+    │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/me/summary, /heatmap, /crowd and /crowd/cell (the symptom reports map)
     │   ├── env_data.py       ← GET /api/env/latest, /city/<city>, /capabilities, /map
     │   ├── grid.py           ← GET /api/env/grid[/times|/hourly|/daily|/point|/region] (the Greece-wide map frames)
     │   ├── stations.py       ← GET /api/env/stations[/<id>|/evaluation] (measured values at the monitoring stations)
@@ -47,6 +47,7 @@ backend/
     │   ├── risk.py            ← risk score: published pollen / air-quality scales × declared severity
     │   ├── personal_model.py  ← per-participant logistic regression learned from their reports, blended with the risk score
     │   ├── map_snapshot.py    ← what the landing map shows for a given hour (the ten cities)
+    │   ├── crowd_map.py       ← the symptom reports map: reports into cells, mean score and count per cell
     │   ├── grid_frames.py     ← the grid frames: decoding, the scales and categories, cell lookup, payloads
     │   ├── regions.py         ← one value per prefecture from a frame: area-weighted mean and highest cell
     │   ├── health_status.py   ← a city's day read against the published scales: level of the day, per-factor lines, outlook
@@ -229,14 +230,15 @@ positions to two decimals (about a kilometre). `GET /api/reports/me/summary`
 the participant's own reports for the health status page; see "Health
 status" below.
 
-**Where a report was made.** The body carries either `lat` and `lon` (the
-browser's position) or, when the browser gives none (location access refused,
-or not supported), a `city` that is one of the ten collected cities. A report
-of the second kind is stored at that city's reference point, which is all the
-analysis needs: it matches every report with its nearest city anyway. The
+**Where a report was made.** The body carries `lat` and `lon`: the browser's
+position or, with `location_source: "pin"`, a pin the participant put on the
+form's map. A client may still send a `city` (one of the ten collected
+cities) instead; such a report is stored at that city's reference point. The
 stored `city` is always a collected city -- the one nearest to the
 coordinates, whatever the body says, or the one picked -- and
-`location_source` records which case it was (`device` or `city`). Coordinates
+`location_source` records which case it was (`device`, `pin` or `city`). The
+correlation analysis matches every report with its nearest city either way;
+the symptom reports map uses the coordinates themselves. Coordinates
 that are not numbers, not finite or off the globe, half a position, and a
 missing or unknown city are a 400. Reports stored before October 2026 have no
 `location_source`, and their `city` is whatever was typed in the old form.
@@ -248,6 +250,99 @@ views, and the `city` it returns is that collected city, never the typed text.
 `?days=` (default 30, at most 400) is the window and `?limit=` (default 100,
 at most 500) counts the reports that passed the city filter, newest first. The
 dashboard's "Reports Severity" chart reads this with `days=30`.
+
+### What a report holds: the VAS tool, 0 to 12
+
+A report follows the VAS tool of the Allergymap papers (Kalogiros et al.
+2018, Fig. 2; "A Complementary Sensing Platform for a holistic approach to
+Allergic Rhinitis monitoring", Fig. 4 and section IV.A: "The scale ranges
+from zero to twelve (0-12), where zero corresponds to the absence of
+symptoms and twelve to a severe allergic outbreak"). `app/models/report.py`
+holds the scale (`VAS_MAX = 12`) and the questions (`VAS_QUESTIONS`):
+
+| Body | Stored as | Question |
+|------|-----------|----------|
+| `vas.overall` | `overall_severity` | Symptoms today? |
+| `vas.rhinitis`, `vas.asthma`, `vas.conjunctivitis` | `vas.<same>` | Rhinitis / Asthma / Conjunctivitis (eyes) symptoms today? |
+| `at_work` | `at_work` | Work/School today? |
+| `vas.work_impact` | `vas.work_impact` | Allergy symptoms affect your work today? (kept only with `at_work: true`) |
+| `symptoms.<six>` | `symptoms.<same>` | The six single symptoms, as detail |
+
+Every score is a whole number cut to 0-12. A question the client did not
+answer is absent, not zero. Without `vas.overall` (an older client),
+`overall_severity` is the rounded mean of the six symptoms, as before. The
+three disease questions are symptoms the correlation engine can be asked
+for (`?symptom=rhinitis`), and the participant's summary gives their means.
+
+**Reports stored on the old 0-10 scale** are converted when the backend
+starts (`app/db_upgrades.py`, next to the indexes and for the same reason:
+no command to remember). A report without `vas_max` is on the old scale;
+each score moves to the same share of the new one (5 of 10 becomes 6 of 12,
+10 becomes 12) and `vas_max: 12` is written, which is what keeps a report
+from being converted twice, also when two gunicorn workers start together.
+`RUN_DATA_UPGRADES=false` turns the step off. The bad-day threshold of the
+personal model moved with the scale: the middle of it, 6 of 12.
+
+### The symptom reports map (crowdsensing)
+
+`GET /api/reports/crowd` and `app/services/crowd_map.py` serve the second
+source of the map: where symptoms were reported, how many reports, how
+strong. The reports of a window are put into cells, and a cell carries two
+separate numbers, as the Allergymap paper describes its allergens map (the
+colour from "the level of the allergen affection scale", the transparency
+from "the dense of location traces"): the **mean score** of its reports,
+which the page colours, and their **number**, which the page turns into
+opacity.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `hours` | The window, back from now (default 168; at most 8784) |
+| `measure` | `overall` (default), `rhinitis`, `asthma` or `conjunctivitis`; a cell counts the reports that answered it |
+| `zoom` | The map's zoom, which decides the cell size (default 6) |
+| `bbox` | `west,south,east,north`: only the cells touching it |
+| `simulated` | `1` to include the simulated crowd |
+
+The answer holds `cells` (`[lat, lon, n, mean, max]`, the position being the
+cell's centre), the cell size, the classes of the mean (`scale`: edges 3, 6,
+9 on the 0-12 scale; no classification is published for it, so the classes
+carry ranges and no names), `reports` (all, real, simulated), `max_count`
+and `density_reference` (the count at which the page draws a cell solid:
+the 90th percentile of the counts, at least 5; a percentile, so that one
+very busy cell does not turn every other one faint). The last three
+describe the whole map, not only the box. `GET /api/reports/crowd/cell
+?lat=&lon=` gives one cell in full: every measure's count, mean and highest
+score, the work question, and the time of the last report to the hour.
+
+**Exact positions in, cells out.** Reports are stored at the position the
+device gave (or the pin). Nothing of that leaves these routes: a cell is
+`0.128°` of latitude at zoom 6 and halves with every level down to `0.004°`
+(about 445 m) from zoom 11 on, the papers' "inside a 400-meter radius of
+the initial user position". `user_id` and `notes` are never read. The
+reports of a window are kept in each worker for up to two minutes, and their
+cells per measure and zoom level, so panning and zooming do not read the
+collection or walk the reports again. The copy is dropped as soon as the
+collection changes: every request compares two cheap numbers, the count of
+reports and the id of the newest one, so a report sent through another
+worker, or a crowd written by the seeding script, is on the map at the next
+request. The browser is told not to keep the answer.
+
+**The simulated crowd.** With the handful of reports a project in
+development has, the map cannot be judged. `scripts/seed_crowd_reports.py`
+writes a simulated crowd (100 000 reports over 30 days by default, each at an
+exact position: around a hundred Greek cities, towns and suburbs in
+proportion to their population, some scattered over the country, on land;
+stronger in some areas that build up towards today) and labels it:
+`synthetic: true` keeps the reports out of every view of real participants
+(`PUBLIC_REPORT_FILTER`), and `simulated_crowd: true` is what lets this map,
+and only this map, draw them when asked with `simulated=1`. No report is
+linked to an account. Running it again replaces the crowd; `--remove`
+deletes it.
+
+```bash
+python scripts/seed_crowd_reports.py                        # 100 000 reports, 30 days
+python scripts/seed_crowd_reports.py --count 300000 --days 60
+python scripts/seed_crowd_reports.py --remove
+```
 
 ### Indexes and the old data
 
@@ -302,7 +397,7 @@ House dust mite, pet dander and mould are the notable omissions -- clinically
 important, but indoor allergens that no environmental feed here reports.
 
 Severity is an ordinal 0-3 (`not affected` / `mild` / `moderate` / `severe`),
-not the 0-10 VAS used for symptoms: an allergy is a stable property of the
+not the 0-12 VAS used for symptoms: an allergy is a stable property of the
 person rather than a measurement of a moment, four levels are about as fine as
 anyone answers consistently, and the values double as weights in the risk
 score. Severity 0 is stored as *absence from the document*, so the correlation
@@ -350,7 +445,7 @@ Spearman with tie-averaged ranks, and two-sided p-values through a
 hand-written regularized incomplete beta. SciPy is not a runtime dependency;
 it is used during development to *check* this code, and
 `tests/test_statistics.py` pins the reference values that comparison produced.
-Both coefficients are reported because a bounded 0-10 symptom scale flattens at
+Both coefficients are reported because a bounded 0-12 symptom scale flattens at
 the top: a real dose-response can be strongly monotonic and only moderately
 linear.
 
@@ -421,7 +516,7 @@ Item #8 (supervisor TODO #3, AI/ML). The risk score reads what a participant
 `app/services/personal_model.py` learns that difference, per participant:
 
 - **One example per report day.** The target is a *bad day*: the worst symptom
-  reported that day reached 5/10 (a VAS of 50/100 marks moderate-to-severe
+  reported that day reached 6/12 (a VAS of 50/100 marks moderate-to-severe
   allergic rhinitis, Klimek et al., Allergo J Int 2017). The features are the
   day's concentration of each declared allergen (log scale) plus temperature
   and humidity, in the city the report came from.
@@ -795,7 +890,14 @@ window, the level of the day and its tie rule, coverage, the outlook, the
 local day) and the symptom summary (`test_symptom_summary.py`: the window in
 local days, a report just after midnight in Athens, the two weeks compared
 and no change claimed without both, the heaviest symptom, reports without a
-timestamp or a score), the
+timestamp or a score), the 0-12 scale (`test_report_scale.py`: clamping, the
+VAS questions in a report, the work question without work, the conversion of
+old reports and that it happens once), the symptom reports map
+(`test_crowd_map.py`: cell sizes and the privacy floor, intensity and density
+kept apart, the mean of the chosen measure, the box, the density reference,
+that nothing identifying leaves the routes, the simulated crowd only on
+request and never in a view of real participants, seeding and removing it),
+the
 station observations (`test_station_frames.py`: the hour's measurement and
 the window edges, the nearest frame and its tie rule, one decode per frame,
 the agreement statistics on hand-computed pairs and their edge cases, the

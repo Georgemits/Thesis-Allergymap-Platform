@@ -267,6 +267,25 @@ const API = (() => {
       ),
 
     /**
+     * The crowdsensing map: symptom reports put into cells, each with how
+     * many reports it holds (density) and their mean score (intensity).
+     * @param {{hours?: number, measure?: string, zoom?: number, bbox?: number[], simulated?: boolean}} [options]
+     *   `bbox`: [west, south, east, north]; `simulated`: include the simulated crowd.
+     */
+    getCrowdMap: ({ hours, measure, zoom, bbox, simulated } = {}) =>
+      request(`/api/reports/crowd${query({
+        hours, measure, zoom,
+        bbox: bbox ? bbox.map((value) => value.toFixed(4)).join(",") : undefined,
+        simulated: simulated ? 1 : undefined,
+      })}`),
+
+    /** Every measure for the cell of the crowdsensing map a position falls in. */
+    getCrowdCell: ({ lat, lon, hours, zoom, simulated } = {}) =>
+      request(`/api/reports/crowd/cell${query({
+        lat: lat.toFixed(5), lon: lon.toFixed(5), hours, zoom, simulated: simulated ? 1 : undefined,
+      })}`),
+
+    /**
      * The range of hours the collection holds (`collected.from` / `collected.to`,
      * which the dashboard's date pickers offer), and the providers' own limits.
      */

@@ -3,6 +3,9 @@ Routes:
   POST /api/reports             — submit a symptom report (signed in)
   GET  /api/reports             — list recent reports (public; optional ?city=&days=&limit=)
   GET  /api/reports/heatmap     — GeoJSON FeatureCollection of recent reports (public)
+  GET  /api/reports/crowd       — the crowdsensing map: reports per cell, with how many
+                                   and how strong (public; ?hours=&measure=&zoom=&bbox=&simulated=)
+  GET  /api/reports/crowd/cell  — every measure for the cell of one position (public)
   GET  /api/reports/me/summary  — the signed-in participant's own reports, summarised
                                    for the health status page (?days=30)
 
@@ -12,21 +15,31 @@ Otherwise any client could submit reports "as" another participant, and the
 per-participant correlation and alerting built on top of this collection
 would be describing a person who never reported.
 
-A report is placed either by the coordinates the browser measured or, when
-the browser has none to give (location access refused, or not supported), by
-one of the collected cities the participant picks. The second kind sits at
-that city's reference point, which is all the analysis needs: it matches every
-report with its nearest city anyway (`app.services.correlation.report_city`).
-Which of the two it was is stored as `location_source`.
+A report is placed by exact coordinates: the ones the browser measured, or
+the ones of a pin the participant put on the form's map (to correct a wrong
+fix, or when the browser has no position to give). A client may still send
+one of the collected cities instead of coordinates; such a report sits at
+that city's reference point and is stored as `location_source: "city"`. The
+analysis matches every report with its nearest city either way
+(`app.services.correlation.report_city`); the crowdsensing map uses the
+coordinates themselves.
 
 The two public routes return only what a public chart needs, and never the
 demo account's simulated reports (`PUBLIC_REPORT_FILTER`). They never
 include `user_id` (it would link one person's reports together), `notes`
 (free text a participant may have written about themselves) or exact
 coordinates (a report sent from home is a home address). The heatmap rounds
-positions to two decimal places, roughly one kilometre.
+positions to two decimal places, roughly one kilometre, and the crowdsensing
+map gives cells of at least 440 m with a count and a mean, never a report
+(`app.services.crowd_map`).
+
+The crowdsensing map can also draw the simulated crowd
+(scripts/seed_crowd_reports.py), but only when the request asks for it
+(`simulated=1`), and its answer says how many of the reports behind it are
+simulated so that the page can label them.
 """
 import math
+import time
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, g, jsonify, request
@@ -35,10 +48,12 @@ from ..extensions import mongo
 from ..models.report import (
     LOCATION_FROM_CITY,
     LOCATION_FROM_DEVICE,
+    LOCATION_FROM_PIN,
     PUBLIC_REPORT_FILTER,
+    SIMULATED_CROWD_FIELD,
     build_report,
 )
-from ..services import symptom_summary
+from ..services import crowd_map, symptom_summary
 from ..services.correlation import report_city
 from ..utils.auth import login_required
 from ..utils.geo import GREEK_CITIES, nearest_city
@@ -48,7 +63,7 @@ from ..utils.validation import parse_positive_int
 bp = Blueprint("reports", __name__)
 
 #: The parts of a report the participant's own summary reads.
-SUMMARY_PROJECTION = {"_id": 0, "timestamp": 1, "symptoms": 1, "overall_severity": 1}
+SUMMARY_PROJECTION = {"_id": 0, "timestamp": 1, "symptoms": 1, "vas": 1, "overall_severity": 1}
 
 #: Fields a public listing may show.
 PUBLIC_REPORT_PROJECTION = {
@@ -69,6 +84,107 @@ MAX_LISTING_DAYS = 400
 
 #: Decimal places kept in public report coordinates (0.01° ≈ 1.1 km).
 PUBLIC_COORDINATE_DECIMALS = 2
+
+#: What the crowdsensing map reads of a report.
+CROWD_PROJECTION = {"_id": 0, "location": 1, "overall_severity": 1, "vas": 1,
+                    "timestamp": 1, SIMULATED_CROWD_FIELD: 1}
+#: Real reports plus the simulated crowd's (never the demo account's).
+WITH_SIMULATED_CROWD = {"$or": [PUBLIC_REPORT_FILTER, {SIMULATED_CROWD_FIELD: True}]}
+#: The reports of a window are kept this long at most (the window itself
+#: moves with the clock). Within that time they are read again only when the
+#: collection changed: see `_reports_fingerprint`.
+CROWD_CACHE_SECONDS = 120
+CROWD_CACHE_MAX_ENTRIES = 12
+_crowd_cache: dict = {}
+
+
+def clear_crowd_cache() -> None:
+    """Forget the cached reports of the crowdsensing map (tests, new reports)."""
+    _crowd_cache.clear()
+
+
+def _reports_fingerprint() -> tuple:
+    """Two cheap numbers that change whenever a report is added or removed.
+
+    The number of reports (from the collection's metadata) and the id of the
+    newest one (from the `_id` index). Every gunicorn worker keeps its own
+    cache; comparing this on each request is what lets a report sent through
+    one worker, or a crowd written by the seeding script, appear on the map
+    served by another at the next request, without reading the whole window
+    again each time.
+    """
+    newest = mongo.db.reports.find_one({}, {"_id": 1}, sort=[("_id", -1)])
+    return mongo.db.reports.estimated_document_count(), newest["_id"] if newest else None
+
+
+def crowd_window(hours: int, with_simulated: bool) -> dict:
+    """The reports of the last `hours` hours, reduced for the map, from the cache.
+
+    Args:
+        hours: Length of the window.
+        with_simulated: Whether to include the simulated crowd.
+
+    Returns:
+        The cache entry: ``{"points", "since", "now", "cells"}``. `points`
+        are `app.services.crowd_map.point_of` results; `cells` holds the
+        aggregations already made of them, by measure and zoom level
+        (`crowd_cells`).
+    """
+    key = (hours, with_simulated)
+    fingerprint = _reports_fingerprint()
+    cached = _crowd_cache.get(key)
+    if cached and cached["expires"] > time.monotonic() and cached["fingerprint"] == fingerprint:
+        return cached
+
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=hours)
+    visible = WITH_SIMULATED_CROWD if with_simulated else PUBLIC_REPORT_FILTER
+    points = []
+    for doc in mongo.db.reports.find({"timestamp": {"$gte": since}, **visible}, CROWD_PROJECTION):
+        point = crowd_map.point_of(doc)
+        if point is not None:
+            points.append(point)
+
+    if len(_crowd_cache) >= CROWD_CACHE_MAX_ENTRIES:
+        _crowd_cache.clear()
+    entry = {"expires": time.monotonic() + CROWD_CACHE_SECONDS, "fingerprint": fingerprint,
+             "points": points, "since": since, "now": now, "cells": {}}
+    _crowd_cache[key] = entry
+    return entry
+
+
+def crowd_cells(window: dict, zoom, measure: str) -> dict:
+    """The cells of a cached window for one measure and zoom, made once.
+
+    Panning the map asks for the same cells again with another box; only the
+    first request of a (measure, zoom level) walks the reports.
+    """
+    key = (measure, crowd_map.cell_zoom(zoom))
+    if key not in window["cells"]:
+        window["cells"][key] = crowd_map.aggregate(window["points"], zoom, measure)
+    return window["cells"][key]
+
+
+def _crowd_arguments() -> tuple:
+    """Read the parameters the two crowd routes share.
+
+    Returns:
+        ``(hours, zoom, with_simulated)``.
+
+    Raises:
+        ValueError: With a message for the client.
+    """
+    hours = parse_positive_int(request.args, "hours", default=crowd_map.DEFAULT_HOURS,
+                               maximum=crowd_map.MAX_HOURS)
+    raw_zoom = request.args.get("zoom")
+    try:
+        zoom = float(raw_zoom) if raw_zoom not in (None, "") else float(crowd_map.MIN_ZOOM)
+    except ValueError:
+        raise ValueError("zoom must be a number.")
+    if not math.isfinite(zoom):
+        raise ValueError("zoom must be a number.")
+    with_simulated = request.args.get("simulated") in ("1", "true", "yes")
+    return hours, zoom, with_simulated
 
 
 def _serialize(doc: dict) -> dict:
@@ -117,7 +233,10 @@ def resolve_location(data: dict) -> tuple:
     if not (math.isfinite(lat) and math.isfinite(lon)
             and -90 <= lat <= 90 and -180 <= lon <= 180):
         raise ValueError("lat must be between -90 and 90, and lon between -180 and 180.")
-    return lat, lon, nearest_city(lat, lon), LOCATION_FROM_DEVICE
+    # A pin the participant placed is as exact as a measured position, but it
+    # is their statement, not the device's: the two are told apart.
+    source = LOCATION_FROM_PIN if data.get("location_source") == LOCATION_FROM_PIN else LOCATION_FROM_DEVICE
+    return lat, lon, nearest_city(lat, lon), source
 
 
 @bp.post("/")
@@ -126,9 +245,12 @@ def submit_report():
     """Store one symptom report for the signed-in participant.
 
     Body:
-        symptoms (dict of 0-10 scores), notes (str, optional), and a position:
-        either lat (float) and lon (float), or city (str, one of the collected
-        cities) when the browser could not give coordinates.
+        symptoms (dict of 0-12 scores for the six symptoms); vas (dict,
+        optional): the answers to the daily questions of the VAS tool, 0-12
+        each (overall, rhinitis, asthma, conjunctivitis, work_impact);
+        at_work (bool, optional): "Work/School today?"; notes (str,
+        optional); and a position: lat (float) and lon (float), or city
+        (str, one of the collected cities).
 
     Returns:
         201 ``{"inserted_id": "...", "city": "...", "location_source": "..."}``;
@@ -140,6 +262,10 @@ def submit_report():
         return jsonify({"error": "Missing fields: ['symptoms']"}), 400
     if not isinstance(data.get("symptoms"), dict):
         return jsonify({"error": "symptoms must be an object of symptom -> score."}), 400
+    if data.get("vas") is not None and not isinstance(data["vas"], dict):
+        return jsonify({"error": "vas must be an object of question -> score."}), 400
+    if data.get("at_work") is not None and not isinstance(data["at_work"], bool):
+        return jsonify({"error": "at_work must be true or false."}), 400
 
     try:
         lat, lon, city, location_source = resolve_location(data)
@@ -155,11 +281,14 @@ def submit_report():
             city=city,
             notes=data.get("notes", ""),
             location_source=location_source,
+            vas=data.get("vas"),
+            at_work=data.get("at_work"),
         )
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return jsonify({"error": "Symptom scores must be numbers."}), 400
 
     result = mongo.db.reports.insert_one(doc)
+    clear_crowd_cache()   # the new report is on the map at the next request
     return jsonify({
         "inserted_id": str(result.inserted_id),
         "city": city,
@@ -285,3 +414,87 @@ def heatmap_geojson():
             "properties": {"severity": d.get("overall_severity", 0)},
         })
     return jsonify({"type": "FeatureCollection", "features": features}), 200
+
+
+@bp.get("/crowd")
+def crowd():
+    """The crowdsensing map: reports per cell, with their number and mean score.
+
+    Query params:
+        hours (int): Length of the window, counted back from now (default
+            168, a week; max 8784).
+        measure (str): What the mean is taken of: ``overall`` (default),
+            ``rhinitis``, ``asthma`` or ``conjunctivitis``.
+        zoom (number): The map's zoom; decides the cell size (default 6).
+        bbox (str): ``west,south,east,north``: only the cells touching it.
+        simulated (str): ``1`` to include the simulated crowd.
+
+    Returns:
+        200 with `app.services.crowd_map.map_payload` plus the window
+        (`window_hours`, `from`, `to`), whether simulated reports were
+        included and how many of them the window holds; 400 on a bad
+        parameter.
+    """
+    try:
+        hours, zoom, with_simulated = _crowd_arguments()
+        bbox = crowd_map.parse_bbox(request.args.get("bbox"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    measure = request.args.get("measure") or "overall"
+    if measure not in crowd_map.MEASURES:
+        return jsonify({"error": f"measure must be one of: {', '.join(crowd_map.MEASURES)}."}), 400
+
+    window = crowd_window(hours, with_simulated)
+    since, now = window["since"], window["now"]
+    body = crowd_map.map_payload(window["points"], zoom, measure, bbox,
+                                 cells=crowd_cells(window, zoom, measure))
+    body.update({
+        "window_hours": hours,
+        "from": since,
+        "to": now,
+        "measures": [{"key": key, "label": crowd_map.MEASURE_LABELS[key]}
+                     for key in crowd_map.MEASURES],
+        "simulated_included": with_simulated,
+        # Whether there is a simulated crowd to offer at all, so that the page
+        # shows its switch only where it does something.
+        "simulated_available": (
+            body["reports"]["simulated"] if with_simulated
+            else mongo.db.reports.count_documents(
+                {"timestamp": {"$gte": since}, SIMULATED_CROWD_FIELD: True}, limit=1)) > 0,
+    })
+    response = jsonify(serialize_nested(body))
+    # Not kept by the browser: someone who has just sent a report opens the
+    # map to see it there.
+    response.headers["Cache-Control"] = "no-cache"
+    return response, 200
+
+
+@bp.get("/crowd/cell")
+def crowd_cell():
+    """Every measure for the cell one position falls in.
+
+    Query params:
+        lat, lon (float): The position (a click on the map).
+        hours, zoom, simulated: As for `/crowd`.
+
+    Returns:
+        200 with `app.services.crowd_map.cell_details` and the window; the
+        time of the last report is given to the hour. 400 on a bad parameter.
+    """
+    try:
+        hours, zoom, with_simulated = _crowd_arguments()
+        lat, lon = float(request.args.get("lat", "")), float(request.args.get("lon", ""))
+        if not (math.isfinite(lat) and math.isfinite(lon)
+                and -90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError
+    except ValueError as exc:
+        return jsonify({"error": str(exc) or "lat and lon must be numbers within range."}), 400
+
+    window = crowd_window(hours, with_simulated)
+    since, now = window["since"], window["now"]
+    body = crowd_map.cell_details(window["points"], zoom, lat, lon)
+    if body["last_report_at"] is not None:
+        body["last_report_at"] = body["last_report_at"].replace(minute=0, second=0, microsecond=0)
+    body.update({"window_hours": hours, "from": since, "to": now,
+                 "simulated_included": with_simulated})
+    return jsonify(serialize_nested(body)), 200

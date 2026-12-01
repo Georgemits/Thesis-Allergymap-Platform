@@ -10,7 +10,7 @@ Training data
 One example per local day on which the participant reported:
 
 * **target** -- 1 if the worst symptom reported that day reached
-  `SYMPTOMATIC_VAS` (5 of 10), otherwise 0. A VAS of 50 on 100 marks moderate
+  `SYMPTOMATIC_VAS` (6 of 12), otherwise 0. A VAS of 50 on 100 marks moderate
   to severe allergic rhinitis (Klimek et al., Allergo J Int 2017). The worst
   symptom rather than the mean: a day of streaming eyes and nothing else is a
   bad day, and the mean of six symptoms would call it a 1.7.
@@ -67,13 +67,14 @@ from datetime import date
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
-from ..models.report import VAS_FIELDS
+from ..models.report import DISEASE_FIELDS, VAS_FIELDS, VAS_MAX
 from .correlation import ALLERGEN_VARIABLES, as_utc, report_city
 from .risk import allergen_level, risk_band, score_day
 from .timeseries import LOCAL_TIMEZONE, local_date
 
-#: Worst symptom (0-10) from which a day counts as a bad day.
-SYMPTOMATIC_VAS = 5
+#: Worst symptom from which a day counts as a bad day: the middle of the
+#: scale (6 of 12).
+SYMPTOMATIC_VAS = VAS_MAX // 2
 
 #: Usable report days needed before a personal model is fitted, and how many
 #: of them must be bad days and good days each.
@@ -103,9 +104,18 @@ TRAINING_WINDOW_DAYS = 120
 
 
 def worst_symptom(report: dict):
-    """Return the highest symptom score in a report, or None if it has none."""
+    """Return the highest score in a report, or None if it has none.
+
+    The six symptoms, the three disease questions of the VAS tool and the
+    answer to "Symptoms today?" all count: the six symptoms are optional on
+    the form, and a participant who answers only the questions has still said
+    how bad the day was.
+    """
     symptoms = report.get("symptoms") or {}
-    scores = [symptoms.get(field) for field in VAS_FIELDS]
+    answers = report.get("vas") or {}
+    scores = ([symptoms.get(field) for field in VAS_FIELDS]
+              + [answers.get(field) for field in DISEASE_FIELDS]
+              + [report.get("overall_severity")])
     scores = [float(s) for s in scores
               if isinstance(s, (int, float)) and not isinstance(s, bool)]
     return max(scores) if scores else None

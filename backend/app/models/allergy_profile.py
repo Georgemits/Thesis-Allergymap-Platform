@@ -56,7 +56,7 @@ PROFILE_SCHEMA_VERSION = 2
 
 #: Severity is a stable property of the participant ("how badly does olive
 #: pollen affect you"), not a measurement of a moment, so it is a small ordinal
-#: scale rather than the 0-10 VAS used for reporting symptoms. Four levels are
+#: scale rather than the 0-12 VAS used for reporting symptoms. Four levels are
 #: about as fine as anyone can answer consistently, and they double as the
 #: weights 0..3 in the risk score.
 SEVERITY_LEVELS = {

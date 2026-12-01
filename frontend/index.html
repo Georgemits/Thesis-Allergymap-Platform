@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AllergyMap — Environmental map of Greece</title>
+  <title>AllergyMap — Environment and symptom reports across Greece</title>
   <meta name="description" content="Pollen, Saharan dust, particulates, temperature and humidity across Greece: by prefecture, by 10 km grid cell or as a smooth field, hour by hour for the coming days and day by day for the past months." />
   <link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -15,12 +15,17 @@
   <header class="site-header" id="siteHeader" data-page="map"></header>
   <script src="js/navbar.js"></script>
 
-  <main class="map-layout">
+  <main class="map-layout" id="mapLayout" data-source="env">
     <aside class="map-panel" id="mapPanel" aria-label="Map controls and readings">
-      <header class="panel-head">
+      <header class="panel-head" data-for="env">
         <p class="panel-kicker">Environmental map of Greece</p>
         <h1 class="panel-title" id="panelTitle">Allergens and air</h1>
         <p class="panel-sub" id="dataAsOf">Loading the grid…</p>
+      </header>
+      <header class="panel-head" data-for="crowd">
+        <p class="panel-kicker">Symptom reports across Greece · crowdsensing</p>
+        <h1 class="panel-title" id="crowdTitle">Symptom reports</h1>
+        <p class="panel-sub" id="crowdSub">Loading the reports…</p>
       </header>
 
       <div id="mapError" class="info-box error panel-error" role="alert" hidden>
@@ -28,7 +33,52 @@
         <button type="button" id="retryBtn" class="btn-secondary btn-small">Retry</button>
       </div>
 
-      <section class="panel-card" aria-labelledby="whatTitle">
+      <!-- ── Symptom reports (js/crowdmap.js) ─────────────────────────── -->
+      <section class="panel-card" data-for="crowd" aria-labelledby="crowdWhatTitle">
+        <h2 id="crowdWhatTitle" class="card-title">Shown on the map</h2>
+        <div class="variable-chips" id="crowdMeasures" role="group" aria-label="What the reports are read by"></div>
+        <p class="panel-note">
+          How participants say they feel, where they are. <strong>Colour</strong> is the mean score of
+          the reports in an area (VAS 0–12). <strong>Opacity</strong> is how many reports the area has:
+          one report is faint, a busy area is solid.
+        </p>
+      </section>
+
+      <section class="panel-card" data-for="crowd" aria-labelledby="crowdWhenTitle">
+        <h2 id="crowdWhenTitle" class="card-title">Period</h2>
+        <div class="segmented" role="group" aria-labelledby="crowdWhenTitle" id="crowdWindow">
+          <button type="button" data-hours="24" aria-pressed="false">24 hours</button>
+          <button type="button" data-hours="168" aria-pressed="true">7 days</button>
+          <button type="button" data-hours="720" aria-pressed="false">30 days</button>
+        </div>
+        <div class="stations-control" id="crowdSimulatedRow" hidden>
+          <label class="toggle-row" for="crowdSimulated">
+            <input type="checkbox" id="crowdSimulated" aria-describedby="crowdSimNote" checked />
+            <span class="toggle-text">Simulated reports</span>
+          </label>
+          <p class="panel-note" id="crowdSimNote"></p>
+        </div>
+        <p id="crowdStatus" class="panel-status" role="status" hidden></p>
+      </section>
+
+      <section class="panel-card" data-for="crowd" aria-labelledby="crowdSummaryTitle">
+        <h2 id="crowdSummaryTitle" class="card-title">In this period</h2>
+        <dl id="crowdSummary" class="context-list"></dl>
+        <a class="btn-secondary btn-small crowd-report-link" href="report.html">Report your symptoms</a>
+      </section>
+
+      <footer class="panel-foot" data-for="crowd">
+        <p>Reports are stored at the exact position they were made from. The map never shows a single
+          report: it counts them in areas that follow the zoom and are never smaller than about 450 m.</p>
+        <ul class="source-list">
+          <li>Method: colour by the level of the reported scores and opacity by the density of reports,
+            as in the Allergymap allergens map (Kalogiros, Lagouvardos, Nikoletseas, Papadopoulos, Tzamalis, 2018).</li>
+          <li>Scores: the VAS tool of the same platform, 0 (no symptoms) to 12 (a severe allergic outbreak).</li>
+        </ul>
+      </footer>
+
+      <!-- ── Environment (js/map.js) ──────────────────────────────────── -->
+      <section class="panel-card" data-for="env" aria-labelledby="whatTitle">
         <h2 id="whatTitle" class="card-title">Shown on the map</h2>
         <div class="category-tabs" id="categoryTabs" role="group" aria-label="Map category">
           <button type="button" class="category-tab" disabled>Loading…</button>
@@ -37,7 +87,7 @@
         <p class="panel-note" id="categoryNote"></p>
       </section>
 
-      <section class="panel-card" aria-labelledby="whenTitle">
+      <section class="panel-card" data-for="env" aria-labelledby="whenTitle">
         <h2 id="whenTitle" class="card-title">Time</h2>
         <div class="segmented segmented-2" role="group" aria-labelledby="whenTitle" id="modeControl">
           <button type="button" data-mode="hourly" aria-pressed="true">Hour by hour</button>
@@ -84,7 +134,7 @@
         <p id="mapStatus" class="panel-status" role="status" hidden></p>
       </section>
 
-      <section id="pointDetails" class="panel-card details-card" aria-labelledby="detailsTitle" hidden>
+      <section id="pointDetails" class="panel-card details-card" data-for="env" aria-labelledby="detailsTitle" hidden>
         <div class="details-head">
           <div>
             <p class="panel-kicker" id="detailsKicker">Point</p>
@@ -105,7 +155,7 @@
         <div id="detailsActions" class="details-actions"></div>
       </section>
 
-      <section class="panel-card" aria-labelledby="rankingTitle">
+      <section class="panel-card" data-for="env" aria-labelledby="rankingTitle">
         <div class="card-head">
           <h2 id="rankingTitle" class="card-title">Highest first</h2>
           <div class="segmented segmented-2 segmented-small" role="group" aria-label="Rank by" id="rankingControl">
@@ -121,7 +171,7 @@
         <button type="button" id="rankingMore" class="link-button ranking-more" hidden>Show all</button>
       </section>
 
-      <footer class="panel-foot">
+      <footer class="panel-foot" data-for="env">
         <p id="estimateNote"></p>
         <ul id="sourceList" class="source-list"></ul>
         <ul class="source-list" aria-label="Other sources">
@@ -133,25 +183,60 @@
 
     <div class="map-stage is-waiting" id="mapStage">
       <div id="map" role="region"
-           aria-label="Map of Greece, coloured by the selected variable. Move over the map for values; select a prefecture, a point or a city for details. The same values are listed under 'Highest first'."></div>
+           aria-label="Map of Greece. 'Environment' colours it by the selected variable; 'Symptom reports' shows where participants reported symptoms, coloured by the mean score and more opaque where there are more reports. Move over the map for values; select a place for details."></div>
 
       <div class="map-toolbar" id="mapToolbar">
-        <div class="segmented view-switch" role="group" aria-label="Map view" id="viewControl">
+        <!-- The two maps in one: what is in the air, and what people report. -->
+        <div class="segmented view-switch source-switch" role="group" aria-label="What the map shows" id="sourceControl">
+          <button type="button" data-source="env" aria-pressed="true" title="What the models and the measuring stations say is in the air">Environment</button>
+          <button type="button" data-source="crowd" aria-pressed="false" title="Where participants reported symptoms: how many reports, and how strong">Symptom reports</button>
+        </div>
+        <div class="segmented view-switch crowd-view-switch" role="group" aria-label="How the reports are drawn" id="crowdViewControl" data-for="crowd">
+          <button type="button" data-crowd-view="heat" aria-pressed="true" title="One continuous surface: neighbouring areas are blended">Heat</button>
+          <button type="button" data-crowd-view="cells" aria-pressed="false" title="The areas exactly as the reports are counted in them">Cells</button>
+        </div>
+        <p class="map-notice crowd-sim-badge" id="crowdSimBadge" role="note" data-for="crowd" hidden
+           title="These reports were made by a script (backend/scripts/seed_crowd_reports.py) to show the map working. Nobody sent them.">Includes simulated reports</p>
+        <div class="segmented view-switch" role="group" aria-label="Map view" id="viewControl" data-for="env">
           <button type="button" data-view="regions" aria-pressed="true" title="One colour per prefecture (νομός): the average of its grid cells">Prefectures</button>
           <button type="button" data-view="cells" aria-pressed="false" title="One colour per 0.1° grid cell: the values as stored">Grid cells</button>
           <button type="button" data-view="smooth" aria-pressed="false" title="Filled contours, interpolated between cell centres">Smooth</button>
         </div>
-        <label class="chip-toggle" for="gridToggle" title="Draw the outline of every 0.1° grid cell (about 11 × 9 km)">
+        <label class="chip-toggle" for="gridToggle" data-for="env" title="Draw the outline of every 0.1° grid cell (about 11 × 9 km)">
           <input type="checkbox" id="gridToggle" />
           <span>Grid lines</span>
         </label>
         <p class="map-notice" id="basemapNote" role="note" hidden></p>
       </div>
 
-      <p class="map-hint" id="mapHint">Move over the map for values, click for details.</p>
+      <p class="map-hint" id="mapHint" data-for="env">Move over the map for values, click for details.</p>
       <div id="hoverReadout" class="hover-readout" aria-hidden="true" hidden></div>
 
-      <section class="map-legend" id="mapLegend" aria-labelledby="legendTitle">
+      <section class="map-legend" id="crowdLegend" data-for="crowd" aria-labelledby="crowdLegendTitle">
+        <button type="button" class="legend-toggle" id="crowdLegendToggle" aria-expanded="true" aria-controls="crowdLegendBody">
+          <span class="legend-heading">
+            <span class="legend-title" id="crowdLegendTitle">Symptom reports</span>
+            <span class="legend-unit" id="crowdLegendUnit"></span>
+          </span>
+          <span class="legend-caret" aria-hidden="true"></span>
+        </button>
+        <div class="legend-strip" id="crowdLegendStrip" aria-hidden="true"></div>
+        <div class="legend-body" id="crowdLegendBody">
+          <ol class="legend-classes" id="crowdLegendClasses" aria-label="Colour classes of the mean score, highest first, with the number of areas on screen in each"></ol>
+          <div class="crowd-ramp" id="crowdLegendRamp" hidden>
+            <span class="crowd-ramp-ends" aria-hidden="true"><span>Low</span><span>High</span></span>
+            <span class="crowd-ramp-bar" id="crowdRampBar" role="img" aria-label="Colour of the mean score, from green at 0 through yellow and orange to red at 12"></span>
+            <span class="crowd-ramp-ticks" id="crowdRampTicks" aria-hidden="true"></span>
+          </div>
+          <div class="density-legend">
+            <span class="density-title">Reports in an area</span>
+            <span class="density-steps" id="crowdLegendDensity"></span>
+          </div>
+          <p id="crowdLegendNote" class="legend-note"></p>
+        </div>
+      </section>
+
+      <section class="map-legend" id="mapLegend" data-for="env" aria-labelledby="legendTitle">
         <button type="button" class="legend-toggle" id="legendToggle" aria-expanded="true" aria-controls="legendBody">
           <span class="legend-heading">
             <span class="legend-title" id="legendTitle">Colour classes</span>

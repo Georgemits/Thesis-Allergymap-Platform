@@ -120,6 +120,9 @@ class BaseConfig:
     TRUSTED_PROXY_COUNT = _env_int("TRUSTED_PROXY_COUNT", 0)
     #: Create/refresh MongoDB indexes when the app starts (app/db_indexes.py).
     ENSURE_INDEXES = _env_bool("ENSURE_INDEXES", True)
+    #: Bring stored documents up to date when the app starts
+    #: (app/db_upgrades.py): symptom reports from the 0-10 scale to 0-12.
+    RUN_DATA_UPGRADES = _env_bool("RUN_DATA_UPGRADES", True)
 
     # ── Email (see app/services/mailer.py) ────────────────────────────────
     #: "console" prints messages to the backend log (development, review);
@@ -166,6 +169,7 @@ class TestingConfig(BaseConfig):
     SECRET_KEY = "test-secret-key"
     MONGO_URI = "mongodb://localhost:27017/allergymap_test"
     ENSURE_INDEXES = False     # the tests build indexes on mongomock themselves
+    RUN_DATA_UPGRADES = False  # and run the upgrades themselves, where they test them
     MAIL_BACKEND = "memory"
     MAIL_ASYNC = False
     SESSION_COOKIE_SECURE = False

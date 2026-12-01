@@ -52,6 +52,11 @@
     sneezing: "Sneezing", runny_nose: "Runny nose", itchy_eyes: "Itchy eyes",
     cough: "Cough", skin_rash: "Skin rash", wheezing: "Wheezing",
   };
+  //: The disease and work questions of the VAS tool (report.html).
+  const VAS_LABELS = {
+    rhinitis: "Rhinitis", asthma: "Asthma", conjunctivitis: "Conjunctivitis (eyes)",
+    work_impact: "Effect on work",
+  };
   //: Allergy-profile keys -> the factors of this page they stand for.
   const PROFILE_TO_FACTORS = { saharan_dust: ["dust"], particulates: ["pm10", "pm2_5"] };
   //: General precautions, the same texts as the forecast card on the dashboard.
@@ -322,7 +327,6 @@
       const row = el("tr");
       const name = el("th", "factor-cell", reading.label);
       name.scope = "row";
-      if (isMine(reading.key)) name.appendChild(el("span", "mine-tag", "yours"));
       // The factor behind the level of the day is said to be, in words.
       if (body.overall.driver === reading.key && body.overall.level?.index > 0) {
         row.classList.add("is-driver");
@@ -541,7 +545,7 @@
     };
     const from = dayOf(summary.from).getTime();
     const to = dayOf(summary.to).getTime();
-    const top = summary.scale_max || 10;
+    const top = summary.scale_max || 12;
     const x = (iso) => pad.left + ((dayOf(iso).getTime() - from) / Math.max(1, to - from)) * (width - pad.left - pad.right);
     const y = (value) => pad.top + (1 - value / top) * (height - pad.top - pad.bottom);
 
@@ -604,7 +608,7 @@
       return block;
     }
 
-    const top = summary.scale_max || 10;
+    const top = summary.scale_max || 12;
     const figures = el("dl", "figures");
     figures.appendChild(figure("Reports", String(summary.reports),
       `on ${summary.report_days} day${summary.report_days === 1 ? "" : "s"}`));
@@ -627,7 +631,12 @@
     block.appendChild(severityChart(summary));
 
     const bars = el("ul", "symptom-bars");
-    Object.entries(summary.symptoms).forEach(([key, stats]) => {
+    // The disease questions first (only once a report has answered them),
+    // then the six symptoms.
+    const answered = Object.keys(VAS_LABELS)
+      .filter((key) => summary.vas && summary.vas[key] && summary.vas[key].n > 0)
+      .map((key) => [key, summary.vas[key]]);
+    [...answered, ...Object.entries(summary.symptoms)].forEach(([key, stats]) => {
       const row = el("li", "symptom-bar-row");
       const track = el("span", "symptom-track");
       track.setAttribute("aria-hidden", "true");
@@ -641,11 +650,11 @@
       }
       const value = el("span", "symptom-value", stats.mean === null || stats.mean === undefined ? "—" : formatValue(stats.mean));
       value.title = stats.max === null || stats.max === undefined ? "" : `highest ${formatValue(stats.max)}`;
-      row.append(el("span", "symptom-name", SYMPTOM_LABELS[key] || key), track, value);
+      row.append(el("span", "symptom-name", VAS_LABELS[key] || SYMPTOM_LABELS[key] || key), track, value);
       bars.appendChild(row);
     });
     block.appendChild(bars);
-    block.appendChild(el("p", "fine-print", `Bars: mean score of each symptom, 0 to ${top}; the tick is the highest score reported.`));
+    block.appendChild(el("p", "fine-print", `Bars: mean score of each question and symptom, 0 to ${top}; the tick is the highest score reported.`));
     block.appendChild(reportLink());
     return block;
   }

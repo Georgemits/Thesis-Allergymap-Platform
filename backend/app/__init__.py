@@ -10,6 +10,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import check_config, config_by_name
 from .db_indexes import safe_ensure_indexes
+from .db_upgrades import safe_run_upgrades
 from .extensions import mongo
 
 #: Methods that change state. Only these need the cross-site request check.
@@ -80,6 +81,8 @@ def create_app(config_name: str = None) -> Flask:
     mongo.init_app(app)
     if app.config["ENSURE_INDEXES"]:
         safe_ensure_indexes(mongo.db)
+    if app.config["RUN_DATA_UPGRADES"]:
+        safe_run_upgrades(mongo.db)
 
     @app.before_request
     def reject_cross_site_writes():

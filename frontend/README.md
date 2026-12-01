@@ -12,7 +12,7 @@ session cookie, which the browser only sends to the address that set it.
 |-------------------|------------------------------------------------------|
 | `index.html`       | The map: the whole of Greece coloured by one variable of three categories (allergens, humidity and temperature, dust and particles), by prefecture, by 0.1° grid cell or as filled contours, hour by hour for the stored days and the forecast, or day by day for the past months; hover for values, click a prefecture, a cell or a city for every factor there; ranking; measured values from the monitoring stations on request |
 | `health.html`      | Health status: one city today as a lab report — the level of the day, the next three days, every factor with its reference bands and level, and for a signed-in participant their own risk and symptom summary |
-| `report.html`       | Symptom report form (VAS 0-10 sliders; placed by the browser's location or by a chosen city). Needs sign-in |
+| `report.html`       | Symptom report form: the daily questions of the Allergymap VAS tool and six single symptoms, all on 0-12 sliders, placed at an exact position (the browser's, shown as a pin that can be moved). Needs sign-in |
 | `dashboard.html`     | "Your forecast" (personal risk for today + 3 days), "Symptoms and environment" (the correlation results, the delays side by side, combinations with temperature or humidity), then the environmental charts (Chart.js) with a relative "Days" window or a custom date-range picker |
 | `profile.html`       | Allergy profile, account (password change, sign out) and data deletion. Needs sign-in |
 | `login.html`         | Sign in, create an account (emailed code), reset a forgotten password |
@@ -31,7 +31,8 @@ session cookie, which the browser only sends to the address that set it.
 | `health.js`         | The health status page: level of the day, outlook, the panel of factors, the participant's own risk and symptom summary, precautions. Draws its bars and its small chart itself (no Chart.js) |
 | `auth.js`           | The sign-in page's views and flows                            |
 | `profile.js`        | Allergy profile form (built from the API's allergen catalogue), password change, erasure |
-| `report.js`         | Form sliders, where the report was made (browser location, or a city from the list), submission, sign-in gate |
+| `report.js`         | The VAS sliders, where the report is made (the browser's position as a movable pin on a small map, or a pin placed by hand), submission, sign-in gate |
+| `crowdmap.js`       | The symptom reports view of the map (ES module): reports per cell from `/api/reports/crowd`, drawn with colour for the mean score and opacity for the number of reports, as heat or as cells; its legend, readout, popup and controls |
 | `forecast.js`       | The "Your forecast" card: risk per day, what drives it, and whether it comes from the declared profile or from what the participant's reports taught the model. Draws no chart, so it works even if Chart.js fails to load |
 | `correlations.js`   | The "Symptoms and environment" card: how closely each environmental factor moves with one symptom, for all participants, one city or the signed-in participant's own reports, at a chosen exposure lag; the same coefficients at every lag side by side; and the average score per band of one factor and of temperature or humidity. Draws no chart either |
 | `dashboard.js`      | Chart.js charts (pollen, air quality, temperature, humidity, report severity) and date-range picker wiring |
@@ -92,18 +93,35 @@ sign-in prompt to visitors instead of the form, and handle a 401 later on (an
 expired session) the same way. `report.html` asks for the browser's location
 only once someone is signed in.
 
-**Where a report was made** (`report.js`). The form sends the browser's
-position when it has one. When it has none (access refused, not supported, no
-answer within ten seconds), the status line says so and the City list becomes
-required: the participant picks one of the collected cities (the list comes
-from `GET /api/profiles/allergens`), and the report is filed under it. If
-their allergy profile names a city, that one is offered first and the status
-line says where it came from. A city can also be picked while a position is
-available, to correct a wrong detected location or to report without sending
-an exact position; a picked city is sent alone, without coordinates. The
-confirmation names the city the report was filed under. On a phone each
-symptom's name sits above its slider, so the form fits the screen instead of
-scrolling sideways.
+**What a report asks** (`report.html`). The form follows the VAS tool of the
+Allergymap papers (Kalogiros et al. 2018, Fig. 2; "A Complementary Sensing
+Platform for a holistic approach to Allergic Rhinitis monitoring", Fig. 4):
+"Symptoms today?", "Rhinitis symptoms today?", "Asthma symptoms today?",
+"Conjunctivitis (eyes) symptoms today?", "Work/School today?" (yes or no)
+and, for those who were there, "Allergy symptoms affect your work today?".
+Every slider runs from Low to High on the papers' scale, 0 to 12 ("zero
+corresponds to the absence of symptoms and twelve to a severe allergic
+outbreak"). The six single symptoms the form asked before are kept under
+them as optional detail, on the same scale. The answers are sent as `vas`
+(and `at_work`), the six symptoms as `symptoms`.
+
+**Where a report is made** (`report.js`). A report carries an exact position:
+the symptom reports map is built from where reports were made, not from
+which city they belong to. The form asks the browser for the position and
+shows it as a pin on a small map (MapLibre, loaded on demand; the same
+basemap as the main map), with the coordinates under it. The participant
+checks it and, if it is wrong, drags the pin or clicks the map (the papers'
+"Is this your location?" step); "Use my location" goes back to the browser's
+answer. When the browser gives no position (access refused, not supported,
+no answer within ten seconds) the status line says so and the participant
+places the pin; the map then opens on the city of their allergy profile, if
+it names one. A moved or hand-placed pin is sent with
+`location_source: "pin"`. Only when the small map itself cannot be drawn (no
+WebGL 2) does the form fall back to the list of collected cities. The note
+under the map says what happens to the position: it is stored exactly, and
+the public map never shows single reports, only areas of about 450 m and
+larger. On a phone each question sits above its slider, so the form fits the
+screen instead of scrolling sideways.
 
 **Profile page.** `profile.js` builds the allergen form from
 `GET /api/profiles/allergens` instead of hard-coding the list, which the
@@ -155,7 +173,7 @@ reports and period (`/lags` and `/combinations`, or `/me/lags` and
   the average symptom score in each of the nine low / medium / high cells,
   with the number of reports behind it. Bands are thirds of the values in
   these reports, with their limits shown. Each cell has a bar that repeats the
-  average on the full 0-10 scale, never stretched to the table's own range, so
+  average on the full 0-12 scale, never stretched to the table's own range, so
   a small difference stays small. A cell with fewer than 5 reports shows a
   dash and its count.
 
@@ -193,8 +211,8 @@ them on land) and one per prefecture, written by the collector
 *Humidity and temperature*, and *Dust and particles* (Saharan dust, PM₁₀,
 PM₂.₅) are tabs; under them the variables of the chosen category are chips,
 and one variable is on the map at a time. The page remembers the variable
-last looked at in each category. A participant's own allergens are marked
-"yours".
+last looked at in each category. A chip of an allergen in the participant's
+own profile says so in its tooltip.
 
 **Three ways to see a frame** (the switch on the map, `view=` in the URL):
 
@@ -377,6 +395,69 @@ until the camera is moved by a gesture, a control or a selection; after
 that a resize leaves the camera alone. The URL records the whole view, so it
 can be shared: `?v=olive_pollen&mode=hourly&view=regions&t=2026-11-06T15:00:00Z`,
 `?v=temperature_2m&mode=daily&view=smooth&d=2026-10-20&stat=max&grid=1`.
+
+## Symptom reports on the map (`js/crowdmap.js`)
+
+The map has two sources, switched with **Environment / Symptom reports** in
+its toolbar (`src=crowd` in the URL; `setSource` in `map.js`). The first is
+everything above: what models and stations say is in the air. The second is
+mobile crowdsensing, the subjective half of the platform: what participants
+say they feel, from where they are. While it is on, the environmental layers,
+markers, controls and legend are out of the page (elements carry `data-for`),
+and the map may be zoomed further in (16 instead of 12).
+
+**Colour is intensity, opacity is density.** The view follows the allergens
+map of the Allergymap paper (Kalogiros et al. 2018, IV.A): "there are two
+factors that yield the colors of the heatmap. The first one is the level of
+the allergen affection scale that each user inserted into the database. The
+second one is the dense of location traces located in a specific area. The
+more the traces the lower the transparency of the color layer is." So an
+area's colour is the mean of its reports' scores, in four flat classes of
+three points on the 0-12 scale (the level colours of `scales.js`, `vas_12`),
+and its opacity is the number of reports in it: one report is faint, a busy
+area is solid. The two are never blended into one number, because one strong
+report in an empty area and a hundred mild ones in a city are different
+facts. The count at which an area is solid (`density_reference`, the 90th
+percentile of the counts) comes with the data, so the same count looks the
+same wherever the map is panned; the legend shows both scales.
+
+**Data.** `GET /api/reports/crowd?hours=&measure=&zoom=&bbox=&simulated=`
+returns, per cell, its centre, the number of reports and their mean and
+highest score. Reports are stored at their exact position, but the page never
+receives one. Cells follow the zoom: each level halves them, from about 14 km
+for the whole country down to about 445 m from zoom 11 on, which is the floor
+(the papers present a position "inside a 400-meter radius"). The page asks
+again when the map stops moving, unless the last answer still covers the
+screen. A click asks `/api/reports/crowd/cell` for the cell's popup: every
+question's count, mean and highest score.
+
+**Controls.** What the mean is taken of (all symptoms, rhinitis, asthma,
+conjunctivitis); the period (24 hours, 7 days, 30 days); and how the cells
+are drawn, *Heat* or *Cells*. `ch`, `cm`, `cv` and `sim` in the URL.
+
+**Heat is one continuous surface.** Drawing every cell as its own disc or
+square gives a speckled picture, because neighbouring cells with a few
+reports each have different means. In the heat view every cell is instead
+spread over its neighbourhood with a bell-shaped weight (a Gaussian 1.15
+cell widths wide, times the cell's number of reports), and at each point the
+page takes the weighted mean of the scores around it and the weighted number
+of reports around it. The mean gives the colour, on a continuous
+green-yellow-orange-red ramp that passes through the class colours at the
+middle of each class; the number of reports gives the opacity, on the same
+reference count as the cells. The surface is computed in the page on a small
+canvas (`_renderSurface`), handed to the map as an image laid over the
+screen's area and its margin, under the sea like every other fill, and
+drawn again whenever the map stops moving. It is drawing, not data: the
+readout and the popup always give a cell's own count and mean, and *Cells*
+shows the squares exactly as counted, one flat colour per class. The legend
+follows the view: the ramp with the class edges as ticks, or the classes
+with the number of areas in each.
+
+**Simulated reports.** `backend/scripts/seed_crowd_reports.py` writes a
+simulated crowd so that the map can be judged before there are participants.
+The switch "Simulated reports" appears only when such reports are stored;
+while it is on, the toolbar carries a notice, and every count says how many
+of its reports are simulated. With it off the map shows real reports only.
 
 ## Health status (`health.html`, `js/health.js`)
 

@@ -42,7 +42,7 @@ from bisect import bisect_left
 from datetime import datetime, timedelta, timezone
 
 from ..models.allergy_profile import ALLERGENS
-from ..models.report import VAS_FIELDS
+from ..models.report import DISEASE_FIELDS, VAS_FIELDS
 from ..utils.geo import nearest_city
 from .statistics import (
     MIN_SAMPLES,
@@ -88,9 +88,9 @@ ENV_VARIABLES = {
 #: humidity, which is what the combination table crosses.
 MODIFIER_VARIABLES = ("temperature", "humidity")
 
-#: Everything a report can be correlated against: the six symptoms plus the
-#: computed overall severity.
-SYMPTOM_KEYS = VAS_FIELDS + ("overall_severity",)
+#: Everything a report can be correlated against: the six symptoms, the three
+#: disease questions of the VAS tool, and the overall score.
+SYMPTOM_KEYS = VAS_FIELDS + DISEASE_FIELDS + ("overall_severity",)
 
 
 def _variable_for_path(path: str):
@@ -209,6 +209,10 @@ def symptom_value(report: dict, symptom: str):
     """
     if symptom == "overall_severity":
         value = report.get("overall_severity")
+    elif symptom in DISEASE_FIELDS:
+        # A disease question; reports made before the questions were asked
+        # do not carry it and are left out of its correlation.
+        value = get_path(report, f"vas.{symptom}")
     else:
         value = get_path(report, f"symptoms.{symptom}")
     return None if value is None else float(value)

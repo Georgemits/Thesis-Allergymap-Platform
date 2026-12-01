@@ -45,6 +45,13 @@
  * switched off and said to be, and a category without stored frames says so
  * instead of showing an empty map without a reason.
  *
+ * The same map has a second source, switched to with "Symptom reports" in
+ * the toolbar: where participants reported symptoms, how many reports and
+ * how strong (js/crowdmap.js, mobile crowdsensing). This file owns the map
+ * and the switch (`setSource`); while the reports are on, its own layers,
+ * markers and controls are out of the way and the pointer belongs to that
+ * module.
+ *
  * An ES module (MapLibre 6 ships as one). `API`, `Session`, `Scales` and
  * `midSentence` (navbar.js) are the globals of the classic scripts
  * index.html loads before it.
@@ -52,6 +59,7 @@
 import * as maplibregl from "../vendor/maplibre-gl/maplibre-gl.esm.js";
 import { buildStyle, probeBasemap, PLACE_LABEL_ZOOMS } from "./mapstyle.js";
 import { DataLayers, dataLayers, dataSources } from "./maplayers.js";
+import { CrowdMap, crowdLayers, crowdSources } from "./crowdmap.js";
 
 maplibregl.setWorkerUrl(new URL("../vendor/maplibre-gl/maplibre-gl-worker.esm.js", import.meta.url).href);
 
@@ -71,6 +79,8 @@ const FONTS_URL = new URL("../vendor/fonts/", import.meta.url).href;
 //: station squares are on the map. The panel's footer names every source in full.
 const ATTRIBUTIONS = ["© EuroGeographics for the administrative boundaries", "Data: CAMS, Open-Meteo"];
 const STATIONS_ATTRIBUTION = "Stations: ΕΔΠΑΡ/EEA via OpenAQ";
+//: The credits while the symptom reports are on the map.
+const CROWD_ATTRIBUTIONS = ["© EuroGeographics for the administrative boundaries", "Symptom reports: AllergyMap participants"];
 
 const PLAY_INTERVAL_MS = 900;
 const PREFETCH_FRAMES = 3;
@@ -130,7 +140,15 @@ const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").match
 //: Wide enough for the legend to float on the map, opened (css: the same width).
 const wideScreen = window.matchMedia("(min-width: 1101px)");
 
+//: Layers of the environmental view that are hidden while the symptom
+//: reports are shown (the prefecture borders stay, for orientation).
+const ENV_ONLY_LAYERS = ["regions-fill", "regions-hover-fill", "cells-fill", "contours-fill", "cells-lines",
+  "region-labels", "regions-hover-line", "regions-selected-line", "focus-cell-halo", "focus-cell"];
+//: How far in each source may be zoomed: the grid is 10 km cells, a report is a street.
+const MAX_ZOOM = { env: 12, crowd: 16 };
+
 const state = {
+  source: "env",          // "env" (what is in the air) | "crowd" (symptom reports)
   def: null,
   scales: {},             // variable -> Scales.build(...)
   categories: [],         // [{key, label, description, variables: [keys]}]
@@ -178,6 +196,7 @@ const state = {
 
 let map = null;           // the MapLibre map, or null when it could not be created
 let layers = null;        // DataLayers, once the grid is known
+let crowd = null;         // CrowdMap: the symptom reports, once there is a page to draw on
 const cityMarkers = {};   // city name -> {marker, element}
 const stationMarkers = {};  // station id -> {marker, element}
 let locationMarker = null;
@@ -449,10 +468,7 @@ function renderCategories() {
       button.type = "button";
       button.dataset.variable = key;
       button.title = `${meta.label} (${meta.unit})`;
-      if (state.profile[meta.allergen]) {
-        button.appendChild(el("span", "chip-mine", "yours"));
-        button.title += " · in your allergy profile";
-      }
+      if (state.profile[meta.allergen]) button.title += " · in your allergy profile";
       if (!hasFrames(key)) {
         button.classList.add("is-empty");
         button.title += " · no frames stored yet";
@@ -713,6 +729,10 @@ let overMarker = false;
 
 function updateHover() {
   hoverPending = false;
+  if (state.source === "crowd") {
+    if (pointer && crowd) crowd.hover(pointer.point, pointer.lngLat);
+    return;
+  }
   if (!layers || !pointer || overMarker || !state.frame) {
     if (!overMarker) hideReadout();
     layers?.hover({});
@@ -1261,7 +1281,6 @@ function factorHeader(variable, withUnit = true) {
   label.scope = "row";
   label.title = variable.label;
   if (withUnit) label.append(" ", el("small", "factor-unit", variable.unit));
-  if (state.profile[variable.allergen]) label.appendChild(el("span", "mine-tag", "yours"));
   return label;
 }
 
@@ -1909,7 +1928,44 @@ function syncUrl() {
   if (state.mode === "daily" && state.date) { params.set("d", state.date); params.set("stat", state.stat); }
   if (state.gridLines) params.set("grid", "1"); else params.delete("grid");
   if (state.stations.wanted) params.set("st", "1"); else params.delete("st");
+  if (state.source === "crowd") params.set("src", "crowd"); else params.delete("src");
+  crowd?.writeUrl(params);
   history.replaceState(null, "", `${window.location.pathname}?${params}`);
+}
+
+/**
+ * Switch the map between its two sources: the environment (what models and
+ * stations say is in the air) and the symptom reports (what participants
+ * say they feel, js/crowdmap.js).
+ */
+function setSource(source) {
+  if (!["env", "crowd"].includes(source) || source === state.source || !crowd) return;
+  state.source = source;
+  const toCrowd = source === "crowd";
+  $("mapLayout").dataset.source = source;
+  setPressed($("sourceControl"), "source", source);
+  stopPlaying();
+  hideReadout();
+  closeDetails();
+  if (map) {
+    ENV_ONLY_LAYERS.forEach((id) => {
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", toCrowd ? "none" : "visible");
+    });
+    // Back in the environment, the view decides which of its fills is on.
+    if (!toCrowd && layers) { layers.setView(state.view); layers.setGridLines(state.gridLines); applyLabelZooms(); }
+    if (toCrowd) {
+      Object.keys(PLACE_LABEL_ZOOMS).forEach((id) => {
+        if (map.getLayer(id)) map.setLayerZoomRange(id, PLACE_LABEL_ZOOMS[id].normal, 24);
+      });
+    }
+    map.setMaxZoom(MAX_ZOOM[source]);
+    setCredits(toCrowd ? false : stationsVisible() && state.stations.items.length > 0);
+  }
+  crowd.setActive(toCrowd);
+  document.title = toCrowd
+    ? "AllergyMap — Symptom reports across Greece"
+    : "AllergyMap — Environmental map of Greece";
+  syncUrl();
 }
 
 /** Show another variable (and, with it, its category). */
@@ -1956,6 +2012,11 @@ function setView(view) {
   renderLegend();
   syncUrl();
 }
+
+$("sourceControl").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-source]");
+  if (button) setSource(button.dataset.source);
+});
 
 $("categoryTabs").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-category]");
@@ -2083,7 +2144,9 @@ $("dayNext").addEventListener("click", () => { state.date = shiftDay(state.date,
 $("retryBtn").addEventListener("click", () => (state.def ? showFrame() : init()));
 $("detailsClose").addEventListener("click", closeDetails);
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && state.selection) closeDetails();
+  if (event.key !== "Escape") return;
+  if (state.source === "crowd") crowd?.closeSelection();
+  else if (state.selection) closeDetails();
 });
 
 /** Show where the visitor is: the grid cell around their position. */
@@ -2143,12 +2206,15 @@ class LocateControl {
 let creditControls = [];
 let creditsWithStations = null;
 function setCredits(withStations) {
-  if (!map || withStations === creditsWithStations) return;
-  creditsWithStations = withStations;
+  // While the symptom reports are shown the credits are theirs.
+  const key = state.source === "crowd" ? "crowd" : Boolean(withStations);
+  if (!map || key === creditsWithStations) return;
+  creditsWithStations = key;
   creditControls.forEach((control) => map.removeControl(control));
   creditControls = [
     new maplibregl.AttributionControl({
-      customAttribution: withStations ? [...ATTRIBUTIONS, STATIONS_ATTRIBUTION] : ATTRIBUTIONS,
+      customAttribution: key === "crowd" ? CROWD_ATTRIBUTIONS
+        : withStations ? [...ATTRIBUTIONS, STATIONS_ATTRIBUTION] : ATTRIBUTIONS,
     }),
     new maplibregl.ScaleControl({ maxWidth: 110, unit: "metric" }),
   ];
@@ -2183,10 +2249,18 @@ async function createMap(def) {
   }
 
   try {
+    // The symptom reports are drawn in the same slots as the environmental
+    // data: their fills under the sea (and under the mask that covers the
+    // neighbouring countries), their outlines above it.
+    const own = dataLayers();
+    const reports = crowdLayers();
+    const mask = own.data.findIndex((layer) => layer.id === "mask-outside");
+    own.data.splice(mask < 0 ? own.data.length : mask, 0, ...reports.data);
+    own.lines.push(...reports.lines);
     const style = buildStyle({
       basemap, land, fontsUrl: FONTS_URL,
-      sources: dataSources({ grid: def, regions, borders, outline }),
-      layers: dataLayers(),
+      sources: { ...dataSources({ grid: def, regions, borders, outline }), ...crowdSources() },
+      layers: own,
     });
     map = new maplibregl.Map({
       container: "map", style,
@@ -2235,6 +2309,7 @@ async function createMap(def) {
     map.on("movestart", hideReadout);
     map.on("click", (event) => {
       hideHint();
+      if (state.source === "crowd") { crowd?.click(event.lngLat); return; }
       if (!layers) return;
       const region = regionUnder(event.point, event.lngLat);
       const inside = layers.regions.length ? region !== null : layers.covers(event.lngLat.lat, event.lngLat.lng);
@@ -2255,6 +2330,7 @@ async function createMap(def) {
   }
 
   layers = new DataLayers(map, def, regions, { regionView });
+  crowd = new CrowdMap({ map, maplibregl, $, showReadout, hideReadout, onChange: syncUrl });
 }
 
 // ── Start ──────────────────────────────────────────────────────────────────
@@ -2297,6 +2373,8 @@ async function init() {
   if (!wideScreen.matches) {
     $("mapLegend").classList.add("is-collapsed");
     $("legendToggle").setAttribute("aria-expanded", "false");
+    $("crowdLegend").classList.add("is-collapsed");
+    $("crowdLegendToggle").setAttribute("aria-expanded", "false");
   }
 
   const cities = API.getMapReadings(0).catch(() => null);
@@ -2339,6 +2417,10 @@ async function init() {
   } else {
     await reposition({ keepTime: false });
   }
+
+  // The address may ask for the symptom reports instead (…?src=crowd).
+  crowd.readUrl(params);
+  if (params.get("src") === "crowd") setSource("crowd");
 
   await profile;
   if (Object.keys(state.profile).length) { renderCategories(); renderDetails(); }

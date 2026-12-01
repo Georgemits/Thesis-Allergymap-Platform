@@ -63,7 +63,7 @@ SNAPSHOT_PROJECTION = {
 }
 REPORT_PROJECTION = {
     "_id": 0, "user_id": 1, "timestamp": 1, "city": 1,
-    "location": 1, "symptoms": 1, "overall_severity": 1,
+    "location": 1, "symptoms": 1, "vas": 1, "overall_severity": 1,
 }
 
 

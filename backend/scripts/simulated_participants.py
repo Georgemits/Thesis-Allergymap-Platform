@@ -48,6 +48,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.models.allergy_profile import ALLERGENS  # noqa: E402
 from app.services.correlation import ALLERGEN_VARIABLES  # noqa: E402
+from app.models.report import VAS_MAX  # noqa: E402
 from app.services.personal_model import SYMPTOMATIC_VAS  # noqa: E402
 from app.services.risk import LEVEL_NAMES, SCALES, VARIABLE_SCALES, allergen_level  # noqa: E402
 from app.services.statistics import quantile  # noqa: E402
@@ -166,6 +167,7 @@ def simulate_days(rng: random.Random, participant: dict, rows: dict, days: list)
     for day in days:
         p = true_probability(participant, rows[day]["value"])
         bad = rng.random() < p
-        worst = rng.randint(SYMPTOMATIC_VAS, 9) if bad else rng.randint(0, SYMPTOMATIC_VAS - 1)
+        worst = (rng.randint(SYMPTOMATIC_VAS, VAS_MAX - 1) if bad
+                 else rng.randint(0, SYMPTOMATIC_VAS - 1))
         history[day] = {"p": p, "bad": bad, "worst": float(worst), "city": participant["city"]}
     return history

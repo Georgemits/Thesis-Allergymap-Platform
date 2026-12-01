@@ -65,7 +65,7 @@ from simulated_participants import (  # noqa: E402
 
 from app.models.allergy_profile import COLLECTION_NAME as PROFILES  # noqa: E402
 from app.models.allergy_profile import build_profile_upsert  # noqa: E402
-from app.models.report import VAS_FIELDS  # noqa: E402
+from app.models.report import VAS_FIELDS, VAS_MAX, VAS_SCALE_FIELD  # noqa: E402
 from app.models.user import COLLECTION_NAME as USERS  # noqa: E402
 from app.models.user import build_user, normalize_email, validate_password  # noqa: E402
 from app.services.personal_model import fit_for_participant  # noqa: E402
@@ -108,8 +108,16 @@ def _report(rng: random.Random, user_id: str, city: str, day, worst: float) -> d
         "timestamp": start + timedelta(hours=rng.randint(18, 21), minutes=rng.randint(0, 59)),
         "location": {"type": "Point", "coordinates": [lon, lat]},
         "city": city,
+        # "Symptoms today?" is answered with how bad the day was; the three
+        # disease questions follow the symptoms that belong to each.
+        "overall_severity": int(worst),
+        "vas": {
+            "rhinitis": max(symptoms["sneezing"], symptoms["runny_nose"]),
+            "asthma": max(symptoms["cough"], symptoms["wheezing"]),
+            "conjunctivitis": symptoms["itchy_eyes"],
+        },
         "symptoms": symptoms,
-        "overall_severity": round(sum(symptoms.values()) / len(VAS_FIELDS)),
+        VAS_SCALE_FIELD: VAS_MAX,
         "notes": NOTE,
         "synthetic": True,
     }

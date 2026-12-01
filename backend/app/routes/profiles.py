@@ -62,7 +62,8 @@ RISK_SNAPSHOT_FIELDS = {
 }
 
 #: The parts of a report the personal model learns from.
-MODEL_REPORT_FIELDS = {"_id": 0, "timestamp": 1, "location": 1, "city": 1, "symptoms": 1}
+MODEL_REPORT_FIELDS = {"_id": 0, "timestamp": 1, "location": 1, "city": 1, "symptoms": 1,
+                       "vas": 1, "overall_severity": 1}
 
 
 def _serialize(doc: dict) -> dict:

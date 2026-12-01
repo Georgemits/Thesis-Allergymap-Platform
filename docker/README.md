@@ -141,6 +141,26 @@ Run the 92-day backfill once when the stack is first brought up: it is the
 widest retroactive window Open-Meteo serves for pollen and dust, and it gives
 the correlation and evaluation work a real dataset immediately.
 
+### The simulated crowd (symptom reports map)
+
+The map's "Symptom reports" view counts symptom reports in small areas. To see
+it working before there are participants, write a simulated crowd: 100 000
+reports over the last 30 days by default, each at an exact position, labelled
+as simulated on the map and kept out of every analysis of real reports
+(`backend/README.md`, *The symptom reports map*). Running it again replaces
+the crowd, with the newest reports dated now.
+
+```bash
+docker compose run --rm backend python scripts/seed_crowd_reports.py
+docker compose run --rm backend python scripts/seed_crowd_reports.py --count 300000 --days 60
+docker compose run --rm backend python scripts/seed_crowd_reports.py --remove
+```
+
+After an update that changes the backend, rebuild it first
+(`docker compose up -d --build backend`). The first start after December 2026
+also converts stored symptom reports from the old 0-10 scale to 0-12, once
+(`backend/app/db_upgrades.py`); the backend's log says how many.
+
 The Greece-wide heatmap has its own history load, `--grid-backfill START END`
 (daily frames for every cell, see `data_collection/README.md`, *Greece-wide
 grid*). One run loads one chunk, exits with code 3 and prints the command to

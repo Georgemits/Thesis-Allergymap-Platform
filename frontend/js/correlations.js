@@ -47,6 +47,9 @@
   /** Same names as the report form (report.html). */
   const SYMPTOM_LABELS = {
     overall_severity: "Overall severity",
+    rhinitis: "Rhinitis symptoms",
+    asthma: "Asthma symptoms",
+    conjunctivitis: "Conjunctivitis (eyes) symptoms",
     sneezing: "Sneezing",
     runny_nose: "Runny nose",
     itchy_eyes: "Itchy eyes",
@@ -72,7 +75,7 @@
   const DEFAULT_MIN_PAIRS = 20;
 
   /** Symptom scores run from 0 to this (the report form's sliders). */
-  const SCORE_MAX = 10;
+  const SCORE_MAX = 12;
 
   /** Only the latest request may render, so a slow answer never overwrites a newer one. */
   let latest = 0;

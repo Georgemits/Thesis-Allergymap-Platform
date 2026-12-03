@@ -588,7 +588,7 @@ legend {
 .info-box.warn-box { background: var(--warn-tint); border-left-color: var(--warn); color: var(--warn); }
 .form-group small.hint { margin-bottom: 0; }
 
-/* ─── Allergy profile (profile.html) ─────────────────────────────────────── */
+/* ─── Allergy profile ("My allergy data" in myhealth.html) ───────────────── */
 .allergen-group { margin-bottom: var(--space-4); }
 .allergen-group:last-of-type { margin-bottom: var(--space-2); }
 .allergen-group h3 {
@@ -1291,7 +1291,39 @@ form[aria-busy="true"] { cursor: progress; }
   .station-square { inset: -1px; }    /* 14 px squares for touch */
 }
 
-/* ─── Health status page (health.html, js/health.js) ─────────────────────────
+/* ─── myHealth (myhealth.html, js/myhealth.js) ───────────────────────────────
+   One page with five sections, shown one at a time under a strip of tabs:
+   Today, My symptoms, Symptoms and environment, Environment, My allergy
+   data. The open tab is marked by the brand colour and a rule under it, and
+   by aria-selected for assistive technology. On a narrow screen the strip
+   scrolls sideways instead of wrapping. */
+.myhealth-page { max-width: 1080px; }
+.myhealth-head .hint { margin-bottom: var(--space-3); max-width: 46rem; }
+.tab-list {
+  display: flex; gap: .25rem; margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-firm);
+  overflow-x: auto; scrollbar-width: thin;
+}
+.tab-list [role="tab"] {
+  flex: none; padding: .6rem .95rem; margin-bottom: -1px;
+  border: none; border-bottom: 3px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent; color: var(--text-secondary);
+  font: inherit; font-size: var(--font-sm); font-weight: 600; white-space: nowrap; cursor: pointer;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.tab-list [role="tab"]:hover { color: var(--accent); background: var(--accent-tint); }
+.tab-list [role="tab"][aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.tab-list [role="tab"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tab-panel[hidden] { display: none; }
+.tab-panel:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-sm); }
+/* A link to something inside a section (#forecast, #account) lands under
+   the part of the header that stays on screen, not behind it. */
+.tab-panel [id] { scroll-margin-top: calc(var(--mainbar-height) + var(--space-3)); }
+.panel-heading { font-size: var(--font-xl); line-height: 1.2; color: var(--accent); font-weight: 700; letter-spacing: -.01em; }
+.tab-panel > .panel-heading { margin-bottom: var(--space-1); }
+
+/* ─── Health status ("Today" in myhealth.html, js/health.js) ─────────────────
    Laid out like a lab report: a headline result (the level of the day),
    then a table of factors where every line has its result, the reference
    bands it is read against and the level it falls in. Colours are the
@@ -1307,7 +1339,7 @@ form[aria-busy="true"] { cursor: progress; }
   display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap;
   gap: var(--space-2) var(--space-3); margin-bottom: var(--space-3);
 }
-.report-head h1 { margin: .1rem 0 .15rem; }
+.report-head .panel-heading { margin: .1rem 0 .15rem; }
 .report-head .hint { margin-bottom: 0; }
 .report-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
 .report-controls .control-select { width: auto; min-width: 11rem; }
@@ -1503,7 +1535,8 @@ form[aria-busy="true"] { cursor: progress; }
 @media print {
   body { background: #ffffff; }
   .site-header { position: static; box-shadow: none; min-height: 0; }
-  .utility-bar, .site-nav, .nav-toggle, .site-banner, .report-controls, .health-page .btn-secondary, .health-page .btn-primary { display: none !important; }
+  .utility-bar, .site-nav, .nav-toggle, .site-banner, .report-controls, .health-page .btn-secondary, .health-page .btn-primary,
+  .myhealth-head, .tab-list { display: none !important; }
   .main-bar { height: auto; padding: 0 0 .5rem; }
   .container { margin: 0 auto; max-width: none; padding: 0; }
   .card { box-shadow: none; break-inside: avoid; }
@@ -1515,5 +1548,5 @@ form[aria-busy="true"] { cursor: progress; }
 @media (prefers-reduced-motion: reduce) {
   .skeleton-row { animation: none; }
   .city-dot, .station-square, .legend-caret, .nav-links a, .nav-cta, .nav-account,
-  .category-tab, .variable-chip, .health-page .card { transition: none; }
+  .category-tab, .variable-chip, .health-page .card, .tab-list [role="tab"] { transition: none; }
 }

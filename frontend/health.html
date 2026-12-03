@@ -1,111 +1,15 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-moved-to="myhealth.html" data-section="today">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AllergyMap — Health status</title>
-  <meta name="description" content="The environmental health status of a Greek city today: every allergen and pollutant read against its published scale, the outlook for the next three days, and for participants their own risk and symptom summary." />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css" />
+  <title>AllergyMap — myHealth</title>
+  <!-- Health status is now the "Today" section of myHealth. This file only
+       sends old links on (js/moved.js). -->
+  <script src="js/moved.js"></script>
+  <noscript><meta http-equiv="refresh" content="0; url=myhealth.html#today" /></noscript>
 </head>
-<body class="health-body">
-  <header class="site-header" id="siteHeader" data-page="health"></header>
-  <script src="js/navbar.js"></script>
-
-  <main class="container health-page">
-    <header class="report-head">
-      <div class="report-title">
-        <p class="panel-kicker">Environmental health status</p>
-        <h1 id="statusTitle">Health status</h1>
-        <p class="hint" id="statusSub">Loading today's readings…</p>
-      </div>
-      <div class="report-controls">
-        <label class="control-label" for="citySelect">City</label>
-        <select id="citySelect" class="control-select" disabled>
-          <option>Loading…</option>
-        </select>
-        <button type="button" id="printBtn" class="btn-secondary btn-small">Print this report</button>
-      </div>
-    </header>
-
-    <div id="statusError" class="info-box error" role="alert" hidden></div>
-
-    <!-- 1. The day in one word: the highest level any factor reaches. -->
-    <section class="card status-hero" id="statusHero" aria-labelledby="heroLabel" aria-live="polite" aria-busy="true">
-      <div class="hero-main">
-        <p class="hero-label" id="heroLabel">Today's environmental level</p>
-        <p class="hero-level" id="heroLevel"><span class="skeleton-row hero-skeleton"></span></p>
-        <p class="hero-cause" id="heroCause"></p>
-        <ol class="level-ladder" id="levelLadder" aria-label="The five levels, lowest first; today's is marked"></ol>
-      </div>
-      <dl class="hero-groups" id="heroGroups"></dl>
-    </section>
-
-    <!-- 2. The coming days, on the same scale. -->
-    <section class="card" aria-labelledby="outlookTitle">
-      <h2 id="outlookTitle">Next three days</h2>
-      <ol class="outlook-days" id="outlookDays"></ol>
-    </section>
-
-    <!-- 3. Every factor as a line of a lab report: result, reference bands, flag. -->
-    <section class="card" aria-labelledby="panelTitle">
-      <h2 id="panelTitle">Environmental panel</h2>
-      <p class="card-intro" id="panelIntro">Each factor's result for today, the bands it is read against and the level it falls in.</p>
-      <div class="table-scroll">
-        <table class="lab-table" id="labTable">
-          <caption class="visually-hidden">Today's result for every environmental factor, with its reference bands, its level, the current hour, the change since yesterday and the next three days</caption>
-          <thead>
-            <tr>
-              <th scope="col">Factor</th>
-              <th scope="col" class="num">Result today</th>
-              <th scope="col">Reference bands</th>
-              <th scope="col">Level</th>
-              <th scope="col" class="num">This hour</th>
-              <th scope="col" class="num">Since yesterday</th>
-              <th scope="col">Next 3 days</th>
-            </tr>
-          </thead>
-          <tbody id="labRows">
-            <tr><td colspan="7"><span class="skeleton-row"></span></td></tr>
-            <tr><td colspan="7"><span class="skeleton-row"></span></td></tr>
-            <tr><td colspan="7"><span class="skeleton-row"></span></td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="fine-print" id="panelNote"></p>
-    </section>
-
-    <!-- 4. The participant's own day (signed in), or an invitation. -->
-    <section class="card" id="personalCard" aria-labelledby="personalTitle">
-      <h2 id="personalTitle">Your own day</h2>
-      <div id="personalBody"><p class="forecast-note">Checking your sign-in…</p></div>
-    </section>
-
-    <!-- 5. What follows from today's levels. -->
-    <section class="card" aria-labelledby="guidanceTitle">
-      <h2 id="guidanceTitle">What you can do today</h2>
-      <div id="guidanceBody"></div>
-      <p class="fine-print">General precautions, not medical advice. Follow the instructions of your own doctor.</p>
-    </section>
-
-    <!-- 6. How the page is worked out. -->
-    <section class="card" aria-labelledby="methodTitle">
-      <h2 id="methodTitle">How to read this page</h2>
-      <ul class="method-list" id="methodList">
-        <li>A factor's <strong>result</strong> is the mean of today's hourly values in the city; its <strong>level</strong> is the band of its published scale that the result falls in.</li>
-        <li>The <strong>level of the day</strong> is the highest level any factor reaches, and the factor behind it is named. It describes the environment, not a person.</li>
-        <li>Temperature and humidity are reported without a level: no allergy scale is published for them.</li>
-      </ul>
-      <p class="fine-print" id="methodNote"></p>
-      <ul class="source-list" id="methodSources"></ul>
-    </section>
-  </main>
-
-  <script src="js/api.js"></script>
-  <script src="js/session.js"></script>
-  <script src="js/scales.js"></script>
-  <script src="js/health.js"></script>
+<body>
+  <p>This page moved: <a href="myhealth.html#today">myHealth, Today</a>.</p>
 </body>
 </html>

@@ -115,11 +115,13 @@ th-allergymap/
 ├── frontend/                  ← The website (plain HTML + JavaScript)
 │   ├── index.html             ← Main page: the map of Greece by prefecture, grid cell or contours; allergens,
 │   │                            humidity and temperature, dust and particles; hour by hour or day by day
-│   ├── health.html            ← Health status: one city today as a lab report, plus your own risk and symptoms
+│   ├── myhealth.html          ← myHealth, five sections under tabs: Today (health status of a city as a lab
+│   │                            report, plus your own risk), My symptoms, Symptoms and environment (personal
+│   │                            forecast, correlations), Environment (charts, date-range picker), My allergy
+│   │                            data (allergy profile and account settings)
 │   ├── report.html            ← Form where signed-in users submit their symptoms (VAS tool, 0-12) at an exact position
-│   ├── dashboard.html         ← Personal forecast, symptom-environment correlations, charts, date-range picker
 │   ├── login.html             ← Sign in, create an account, reset a password
-│   ├── profile.html           ← Allergy profile and account settings
+│   ├── health.html, dashboard.html, profile.html ← Old addresses; each sends on to its section of myHealth
 │   ├── css/style.css          ← Light clinical theme (WCAG AA contrast-checked, see frontend/README.md)
 │   ├── data/                  ← The prefecture layer the map draws (regions, borders, outline, land;
 │   │                            from make_regions.py) and greece.geojson, the land the grid was cut from
@@ -132,15 +134,17 @@ th-allergymap/
 │       ├── mapstyle.js        ← The basemap: the MapLibre style (vector tiles, or coastlines when offline)
 │       ├── maplayers.js       ← The data layers: a frame by prefecture, by grid cell or as contours
 │       ├── map.js             ← The map page: categories, views, time, legend, details, ranking
-│       ├── health.js          ← The health status page
+│       ├── myhealth.js        ← The sections (tabs) of myHealth; a section loads when first opened
+│       ├── moved.js           ← Sends the three old addresses on to myhealth.html
+│       ├── health.js          ← myHealth, "Today" (the health status) and "My symptoms"
 │       ├── auth.js            ← The sign-in page
-│       ├── profile.js         ← Allergy profile, password change, account deletion
+│       ├── profile.js         ← myHealth, "My allergy data": allergy profile, password change, account deletion
 │       ├── navbar.js           ← The site header (one script draws it on every page) + alert / demo banners
 │       ├── report.js          ← Handles form submission + where the report was made (GPS, or a chosen city)
 │       ├── forecast.js        ← "Your forecast": personal risk for the next 3 days
 │       ├── correlations.js    ← "Symptoms and environment": the correlation results, the delays
 │       │                        side by side, combinations with temperature / humidity
-│       └── dashboard.js       ← Draws the charts
+│       └── dashboard.js       ← myHealth, "Environment": draws the charts
 │
 ├── docker/                    ← Run everything with one command
 │   ├── docker-compose.yml     ← Starts Flask + MongoDB + nginx together
@@ -538,7 +542,9 @@ docker compose run --rm backend python scripts/seed_crowd_reports.py --remove   
 
 ## Accounts and sign-in
 
-The map and the dashboard are public. Reporting symptoms and keeping an allergy
+The map and the public sections of myHealth (today's health status, the
+correlations over all participants, the environment charts) are open to
+everyone. Reporting symptoms and keeping an allergy
 profile need an **account: an email address and a password.**
 
 - **Sign-up** checks the address and the password, then emails a 6-digit code.

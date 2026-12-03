@@ -1,128 +1,15 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-moved-to="myhealth.html" data-section="profile">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AllergyMap — My Profile</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css" />
+  <title>AllergyMap — myHealth</title>
+  <!-- My profile is now the "My allergy data" section of myHealth. This file only
+       sends old links on (js/moved.js). -->
+  <script src="js/moved.js"></script>
+  <noscript><meta http-equiv="refresh" content="0; url=myhealth.html#profile" /></noscript>
 </head>
 <body>
-  <header class="site-header" id="siteHeader" data-page="profile"></header>
-  <script src="js/navbar.js"></script>
-
-  <main class="container">
-    <h1>My Allergy Profile</h1>
-    <p class="hint">
-      Tell AllergyMap what you react to and how badly. Your answers are matched
-      against the pollen, dust and weather estimated where you are, so alerts and
-      risk scores describe your day rather than an average person's.
-    </p>
-
-    <div id="pageLoading" class="info-box">Checking your sign-in…</div>
-
-    <!-- ── Signed out ─────────────────────────────────────────────────── -->
-    <section id="signedOutCard" class="card notice-card" hidden>
-      <h2>Sign in to keep an allergy profile</h2>
-      <p>Your profile belongs to your account, so it is there on any device you sign in on.</p>
-      <div class="button-row">
-        <a class="btn-primary" id="signInLink" href="login.html?next=profile.html">Sign in</a>
-        <a class="btn-secondary" id="registerLink" href="login.html?next=profile.html#register">Create an account</a>
-      </div>
-    </section>
-
-    <div id="signedInContent" hidden>
-      <!-- ── Allergens ──────────────────────────────────────────────────── -->
-      <section class="card">
-        <h2>What affects you</h2>
-
-        <div id="profileLoading" class="info-box">Loading allergens…</div>
-        <div id="profileError" class="info-box error hidden"></div>
-
-        <form id="profileForm" class="hidden">
-          <div class="form-group city-field">
-            <label for="profileCity">Your city</label>
-            <select id="profileCity">
-              <option value="">Choose your city…</option>
-            </select>
-            <small class="hint">Your forecast and alerts are worked out for this city.</small>
-          </div>
-          <div id="allergenGroups"></div>
-          <div class="button-row">
-            <button type="submit" class="btn-primary">Save profile</button>
-            <span id="profileUpdated" class="allergen-season"></span>
-          </div>
-          <div id="profileMsg" class="form-msg hidden" role="status" aria-live="polite"></div>
-        </form>
-      </section>
-
-      <!-- ── Account ────────────────────────────────────────────────────── -->
-      <section class="card" id="account">
-        <h2>Account</h2>
-        <p class="account-line">Signed in as <strong id="accountEmail" class="mono"></strong></p>
-        <p class="hint account-hint" id="accountSince"></p>
-
-        <h3 class="subhead">Change password</h3>
-        <form id="passwordForm" class="stack-form" novalidate>
-          <input type="text" name="username" autocomplete="username" id="passwordFormUser" hidden />
-          <div class="form-group">
-            <label for="currentPassword">Current password</label>
-            <input id="currentPassword" type="password" autocomplete="current-password" required />
-          </div>
-          <div class="form-group">
-            <label for="newPassword">New password</label>
-            <input id="newPassword" type="password" autocomplete="new-password"
-                   minlength="8" maxlength="128" required aria-describedby="newPasswordHint" />
-            <small id="newPasswordHint" class="field-hint">At least 8 characters. Other devices will be signed out.</small>
-          </div>
-          <div class="form-group">
-            <label for="newPassword2">Repeat new password</label>
-            <input id="newPassword2" type="password" autocomplete="new-password"
-                   minlength="8" maxlength="128" required />
-          </div>
-          <div class="button-row">
-            <button type="submit" class="btn-primary">Change password</button>
-            <button type="button" id="signOutBtn" class="btn-secondary">Sign out</button>
-          </div>
-          <div id="passwordMsg" class="form-msg hidden" role="status" aria-live="polite"></div>
-        </form>
-      </section>
-
-      <!-- ── Erasure ────────────────────────────────────────────────────── -->
-      <section class="card danger-zone">
-        <h2>Delete my data</h2>
-        <p class="hint">
-          Deleting the profile keeps your account and your symptom reports.
-          Deleting the account removes the account and the profile, and unlinks
-          every report you have submitted: the readings stay in the research
-          dataset, but nothing connects them to you any more. Neither can be undone.
-        </p>
-        <div class="button-row">
-          <button type="button" id="deleteProfileBtn" class="btn-danger">Delete my allergy profile</button>
-        </div>
-
-        <form id="eraseForm" class="stack-form erase-form" novalidate>
-          <div class="form-group">
-            <label for="erasePassword">Password, to delete your account</label>
-            <input id="erasePassword" type="password" autocomplete="current-password" required />
-          </div>
-          <label class="check-row">
-            <input type="checkbox" id="eraseReports" />
-            <span>Also delete my symptom reports instead of keeping them anonymously</span>
-          </label>
-          <div class="button-row">
-            <button type="submit" id="eraseAllBtn" class="btn-danger">Delete my account</button>
-          </div>
-        </form>
-        <div id="eraseMsg" class="form-msg hidden" role="status" aria-live="polite"></div>
-      </section>
-    </div>
-  </main>
-
-  <script src="js/api.js"></script>
-  <script src="js/session.js"></script>
-  <script src="js/profile.js"></script>
+  <p>This page moved: <a href="myhealth.html#profile">myHealth, My allergy data</a>.</p>
 </body>
 </html>

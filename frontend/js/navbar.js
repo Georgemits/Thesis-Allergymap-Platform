@@ -14,11 +14,11 @@
  *
  * - a slim strip that says what this is (a research platform, information
  *   and not medical advice);
- * - the main bar: the brand, the pages (Map, Health status, Dashboard, My
- *   profile), the one action the platform asks of a participant ("Report
- *   symptoms") as a button, and the account ("Sign in", or "Sign out" once
- *   the server confirms a session; the account's email is shown on the
- *   profile page, not here).
+ * - the main bar: the brand, the pages (Map, myHealth), the one action the
+ *   platform asks of a participant ("Report symptoms") as a button, and the
+ *   account ("Sign in", or "Sign out" once the server confirms a session;
+ *   the account's email is shown in myHealth, under "My allergy data", not
+ *   here).
  *
  * Under the header come the banners every page must show: that a demo
  * account's symptom data is simulated, and that a high-risk day is coming.
@@ -32,9 +32,7 @@
 /** The pages of the main menu, in order: [data-page value, file, label]. */
 const NAV_PAGES = [
   ["map", "index.html", "Map"],
-  ["health", "health.html", "Health status"],
-  ["dashboard", "dashboard.html", "Dashboard"],
-  ["profile", "profile.html", "My profile"],
+  ["myhealth", "myhealth.html", "myHealth"],
 ];
 
 /** The brand mark: a map pin carrying a cross (drawn here, not an image file). */
@@ -199,7 +197,7 @@ function alertBanner(alert, city) {
   );
 
   const link = document.createElement("a");
-  link.href = "dashboard.html#forecast";
+  link.href = "myhealth.html#forecast";
   link.textContent = "See your forecast";
 
   const close = document.createElement("button");

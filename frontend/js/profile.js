@@ -1,5 +1,7 @@
 /**
- * profile.js — the profile page: allergy profile, account settings, erasure.
+ * profile.js — the "My allergy data" section of myHealth (myhealth.html):
+ * allergy profile, account settings, erasure. It loads the first time the
+ * section is opened (js/myhealth.js).
  *
  * Everything here belongs to the signed-in account. A visitor who is not
  * signed in sees a prompt to sign in instead of the forms.
@@ -319,7 +321,7 @@
 
   // ── Start ────────────────────────────────────────────────────────────────
   async function init() {
-    const here = "profile.html";
+    const here = "myhealth.html#profile";
     $("signInLink").href = Session.signInUrl(here);
     $("registerLink").href = Session.signInUrl(here, "register");
 
@@ -339,5 +341,5 @@
     loadProfile();
   }
 
-  init();
+  MyHealth.onFirstShow("profile", init);
 })();

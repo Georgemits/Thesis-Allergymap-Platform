@@ -7,7 +7,7 @@
  */
 const Session = (() => {
   /** Pages a sign-in may send the visitor back to (no open redirects). */
-  const RETURN_PAGES = ["index.html", "health.html", "report.html", "dashboard.html", "profile.html"];
+  const RETURN_PAGES = ["index.html", "myhealth.html", "report.html"];
 
   let pending = null;
 
@@ -42,7 +42,7 @@ const Session = (() => {
    * #fragment, are accepted. Anything else (another site, a javascript: URL,
    * a path with slashes) falls back to `fallback`.
    */
-  function safeNext(raw, fallback = "profile.html") {
+  function safeNext(raw, fallback = "myhealth.html#profile") {
     if (!raw) return fallback;
     const [page, fragment = ""] = String(raw).split("#");
     if (!RETURN_PAGES.includes(page)) return fallback;

@@ -118,7 +118,7 @@ ordinary accounts.
 
 **An account is an email address and a password** (`app/models/user.py`).
 Reporting symptoms, keeping an allergy profile and the personal correlation
-view require one; the map, the dashboard and every public data route do not.
+view require one; the map, the public sections of myHealth and every public data route do not.
 
 ### Signing up
 
@@ -864,8 +864,8 @@ or inverted ranges.
 `GET /api/env/capabilities` says which dates are worth asking for. Its
 `collected: {"from", "to"}` is the first and the last hour stored in
 `env_snapshots` (the last one is a forecast hour; both are null while the
-collection is empty), and that is the range the dashboard's date pickers
-offer. The response also carries each provider's own limits (Google Pollen:
+collection is empty), and that is the range the date pickers of myHealth's
+"Environment" section offer. The response also carries each provider's own limits (Google Pollen:
 ~5-day forecast only; Open-Meteo: 7-day forecast / 92-day past / full weather
 archive). Those describe one request to a provider, not the collection: the
 collector has been adding to it since the first backfill, so it reaches

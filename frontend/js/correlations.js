@@ -1,5 +1,6 @@
 /**
- * correlations.js — the "Symptoms and environment" card on the dashboard.
+ * correlations.js — the "Symptoms and environment" card of myHealth, in the
+ * section of the same name.
  *
  * Shows the results of the correlation engine (backend/README.md, "Correlation
  * engine"), in three parts that always describe the same reports and period:
@@ -25,7 +26,8 @@
  * only repeat the number next to them, so nothing is shown by colour alone.
  * While new numbers load, the old ones stay in place, dimmed.
  *
- * Uses api.js and session.js.
+ * Uses api.js, session.js and myhealth.js (the card loads the first time its
+ * section is opened).
  */
 (() => {
   const card = document.getElementById("correlations");
@@ -279,7 +281,7 @@
     const noAllergens = !(body.allergens || []).length;
     const profileNote = noAllergens
       ? `<p class="fine-print">You have not declared any allergens, so only temperature and ` +
-        `humidity are analysed. <a class="text-link" href="profile.html">Add them in your profile</a>.</p>`
+        `humidity are analysed. <a class="text-link" href="#profile">Add them in your profile</a>.</p>`
       : "";
 
     if (!body.my_reports) {
@@ -584,7 +586,7 @@
       showExtras([], current, ticket);
       if (err.status === 401) {
         note("Your session has ended. Sign in again to see your own correlations.",
-          Session.signInUrl("dashboard.html"), "Sign in");
+          Session.signInUrl("myhealth.html#causes"), "Sign in");
       } else {
         note("The correlations could not be loaded right now. Try again in a moment.");
       }
@@ -609,8 +611,8 @@
     await load();
   }
 
-  init().catch((err) => {
+  MyHealth.onFirstShow("causes", () => init().catch((err) => {
     console.error("Correlations card:", err);
     note("The correlations could not be loaded. Reload the page and try again.");
-  });
+  }));
 })();

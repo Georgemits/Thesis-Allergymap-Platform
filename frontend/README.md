@@ -11,10 +11,9 @@ session cookie, which the browser only sends to the address that set it.
 | Page             | Purpose                                             |
 |-------------------|------------------------------------------------------|
 | `index.html`       | The map: the whole of Greece coloured by one variable of three categories (allergens, humidity and temperature, dust and particles), by prefecture, by 0.1° grid cell or as filled contours, hour by hour for the stored days and the forecast, or day by day for the past months; hover for values, click a prefecture, a cell or a city for every factor there; ranking; measured values from the monitoring stations on request |
-| `health.html`      | Health status: one city today as a lab report — the level of the day, the next three days, every factor with its reference bands and level, and for a signed-in participant their own risk and symptom summary |
+| `myhealth.html`    | myHealth: one page with five sections under tabs. *Today*: the health status of one city as a lab report (the level of the day, the next three days, every factor with its reference bands and level, and for a signed-in participant their own risk). *My symptoms*: the participant's own reports, summarised. *Symptoms and environment*: "Your forecast" (personal risk for today + 3 days) and the correlation results (the delays side by side, combinations with temperature or humidity). *Environment*: one city's charts (Chart.js) with a relative "Days" window or a custom date range. *My allergy data*: allergy profile, account (password change, sign out) and data deletion. The personal sections need sign-in |
 | `report.html`       | Symptom report form: the daily questions of the Allergymap VAS tool and six single symptoms, all on 0-12 sliders, placed at an exact position (the browser's, shown as a pin that can be moved). Needs sign-in |
-| `dashboard.html`     | "Your forecast" (personal risk for today + 3 days), "Symptoms and environment" (the correlation results, the delays side by side, combinations with temperature or humidity), then the environmental charts (Chart.js) with a relative "Days" window or a custom date-range picker |
-| `profile.html`       | Allergy profile, account (password change, sign out) and data deletion. Needs sign-in |
+| `health.html`, `dashboard.html`, `profile.html` | The addresses of the three pages that became myHealth (1 December 2026). Each only sends an old link on to its section (`js/moved.js`) |
 | `login.html`         | Sign in, create an account (emailed code), reset a forgotten password |
 
 ## JS (`js/`)
@@ -28,21 +27,25 @@ session cookie, which the browser only sends to the address that set it.
 | `mapstyle.js`       | The basemap (ES module): the MapLibre style around the data layers, for vector tiles and for the fallback without them; the fonts of the labels; the check that the tile server answers |
 | `maplayers.js`      | The data layers (ES module): one frame drawn by prefecture, by grid cell or as filled contours, the grid lines, hover and selection outlines, and reading the value at a point |
 | `map.js`           | The map page (ES module; MapLibre GL JS + the two modules above): categories and variables, views, time controls, legend, readout under the pointer, details of a prefecture, cell, city or station, ranking, markers, URL state |
-| `health.js`         | The health status page: level of the day, outlook, the panel of factors, the participant's own risk and symptom summary, precautions. Draws its bars and its small chart itself (no Chart.js) |
+| `myhealth.js`       | The sections (tabs) of myHealth: switching, the arrow keys, the open section in the page's #fragment, and starting a section's script the first time the section is opened |
+| `moved.js`          | Sends the old addresses (`health.html`, `dashboard.html`, `profile.html`) on to `myhealth.html`, keeping the query string and the #fragment |
+| `health.js`         | myHealth, *Today* and *My symptoms*: level of the day, outlook, the panel of factors, the participant's own risk, precautions; and the summary of the participant's own reports. Draws its bars and its small chart itself (no Chart.js) |
 | `auth.js`           | The sign-in page's views and flows                            |
-| `profile.js`        | Allergy profile form (built from the API's allergen catalogue), password change, erasure |
+| `profile.js`        | myHealth, *My allergy data*: allergy profile form (built from the API's allergen catalogue), password change, erasure |
 | `report.js`         | The VAS sliders, where the report is made (the browser's position as a movable pin on a small map, or a pin placed by hand), submission, sign-in gate |
 | `crowdmap.js`       | The symptom reports view of the map (ES module): reports per cell from `/api/reports/crowd`, drawn with colour for the mean score and opacity for the number of reports, as heat or as cells; its legend, readout, popup and controls |
 | `forecast.js`       | The "Your forecast" card: risk per day, what drives it, and whether it comes from the declared profile or from what the participant's reports taught the model. Draws no chart, so it works even if Chart.js fails to load |
 | `correlations.js`   | The "Symptoms and environment" card: how closely each environmental factor moves with one symptom, for all participants, one city or the signed-in participant's own reports, at a chosen exposure lag; the same coefficients at every lag side by side; and the average score per band of one factor and of temperature or humidity. Draws no chart either |
-| `dashboard.js`      | Chart.js charts (pollen, air quality, temperature, humidity, report severity) and date-range picker wiring |
+| `dashboard.js`      | myHealth, *Environment*: Chart.js charts (pollen, air quality, temperature, humidity, report severity) and date-range picker wiring |
 
 Load order on every page: `navbar.js` straight after the header's placeholder
 at the top of the body (so the header is there before the page is drawn),
 then, at the end, `api.js`, `session.js` and the page script. The map loads
 `scales.js` and then `map.js` as an ES module (`<script type="module">`),
-which imports `mapstyle.js`, `maplayers.js` and MapLibre; the health page
-loads `scales.js` and `health.js`. Module scripts run after the classic ones,
+which imports `mapstyle.js`, `maplayers.js` and MapLibre; myHealth loads
+`scales.js`, `myhealth.js` and then its sections' scripts (`health.js`,
+`forecast.js`, `correlations.js`, `dashboard.js`, `profile.js`). Module
+scripts run after the classic ones,
 so `API`, `Session` and `Scales` exist by then. There is still no build step.
 
 `vendor/` holds MapLibre GL JS, the two d3 modules that compute the contours,
@@ -88,8 +91,8 @@ directly.
   `aria-describedby`), buttons disabled while a request runs, and one
   `aria-live` message area.
 
-**Pages that need an account** (`report.html`, `profile.html`) show a
-sign-in prompt to visitors instead of the form, and handle a 401 later on (an
+**What needs an account** (`report.html`, and the personal sections of
+myHealth) shows a sign-in prompt to visitors instead of the form, and handle a 401 later on (an
 expired session) the same way. `report.html` asks for the browser's location
 only once someone is signed in.
 
@@ -127,7 +130,7 @@ the public map never shows single reports, only areas of about 450 m and
 larger. On a phone each question sits above its slider, so the form fits the
 screen instead of scrolling sideways.
 
-**Profile page.** `profile.js` builds the allergen form from
+**My allergy data** (a section of myHealth). `profile.js` builds the allergen form from
 `GET /api/profiles/allergens` instead of hard-coding the list, which the
 backend already owns. Severity is a segmented control of real radio inputs --
 visually replaced by chips, but still in the DOM, so keyboard and screen-reader
@@ -138,13 +141,14 @@ account also asks for the password.
 
 **Your forecast and alerts** (items #9, #10). `session.js` fetches
 `GET /api/profiles/me/risk` once per page (`Session.risk()`), shared by the
-dashboard card (`forecast.js`) and the alert banner (`navbar.js`). The banner
+"Your forecast" card (`forecast.js`), the risk under *Today* (`health.js`)
+and the alert banner (`navbar.js`). The banner
 appears on every page when a coming day scores 50 or more, and can be
-dismissed for the rest of the browser session. The profile page has a city
+dismissed for the rest of the browser session. *My allergy data* has a city
 list (from `GET /api/profiles/allergens`), because the forecast is for the
 participant's city.
 
-**Symptoms and environment** (`correlations.js`). The dashboard shows the
+**Symptoms and environment** (`correlations.js`). The section shows the
 correlation engine's results (`GET /api/correlations`, and
 `GET /api/correlations/me` for "Only my reports", offered when signed in and
 chosen by default then). The visitor picks the symptom, the reports (all
@@ -472,9 +476,55 @@ The switch "Simulated reports" appears only when such reports are stored;
 while it is on, the toolbar carries a notice, and every count says how many
 of its reports are simulated. With it off the map shows real reports only.
 
-## Health status (`health.html`, `js/health.js`)
+## myHealth (`myhealth.html`, `js/myhealth.js`)
 
-A page that reads like a lab report about the air of one city today. Its
+Health status, Dashboard and My profile were three pages until 1 December
+2026. They are one page now, named as the Allergymap papers name theirs (the
+"myHealth platform": the participant's health status, their own symptoms and
+footprints, and their allergy data in one place). The menu is Map, myHealth.
+
+The page has five sections under a strip of tabs, one shown at a time:
+
+| Section | From | Script |
+|---------|------|--------|
+| Today | the Health status page, without the symptom summary | `health.js` |
+| My symptoms | the symptom summary of the Health status page | `health.js` |
+| Symptoms and environment | the Dashboard's "Your forecast" and correlations | `forecast.js`, `correlations.js` |
+| Environment | the Dashboard's charts | `dashboard.js` |
+| My allergy data | the My profile page | `profile.js` |
+
+**A section loads when it is first opened.** Each section's script hands
+`myhealth.js` a function (`MyHealth.onFirstShow("today", start)`), and
+`myhealth.js` runs it the first time the section is shown. A section nobody
+opens asks the server for nothing, and no chart is drawn into a hidden box
+(Chart.js sizes a chart from its box). One section failing to start does not
+stop the others.
+
+**The open section is the page's #fragment** (`myhealth.html#symptoms`:
+`today`, `symptoms`, `causes`, `environment`, `profile`), so a section can be
+linked to and survives a reload. A fragment that names an element inside a
+section opens that section and scrolls to the element (`#forecast`,
+`#account`), which is also how links between sections are written
+("Set up your profile" is a link to `#profile`). The section names are not
+element ids, so the browser does not jump on its own.
+
+**Tabs.** The strip follows the WAI-ARIA tabs pattern: a `tablist` of
+buttons with `aria-selected`, the arrow keys, Home and End moving between
+them, and each `tabpanel` labelled by its button. On a narrow screen the
+strip scrolls sideways.
+
+**Old addresses.** `health.html`, `dashboard.html` and `profile.html` remain
+as pages of a few lines that load `js/moved.js`, which goes on to
+`myhealth.html` with the same query string and fragment
+(`health.html?city=Patras` opens *Today* for Patras,
+`dashboard.html#forecast` the forecast card).
+
+**The city** of *Today* is written into `?city=`; *Environment* opens on the
+same city and keeps its own selector after that.
+
+## Health status ("Today" in myHealth, `js/health.js`)
+
+A section that reads like a lab report about the air of one city today. Its
 data is one public request, `GET /api/status?city=` (`backend/README.md`,
 "Health status"): for each of the eleven factors the mean of today's hourly
 values, the published scale it is read against, the band it falls in,
@@ -494,14 +544,16 @@ yesterday's value, the current hour and the next three days.
   humidity are listed without bands or a level. On a phone each line
   becomes a card.
 - **Your own day** (signed in): the personal risk score for today and the
-  next days (`Session.risk()`, the same request the alert banner uses) and a
-  summary of the participant's symptom reports in the last 30 days
+  next days (`Session.risk()`, the same request the alert banner uses).
+  Visitors get an invitation to sign in instead.
+- **My symptoms** (its own section of myHealth, signed in): a summary of the
+  participant's symptom reports in the last 30 days
   (`GET /api/reports/me/summary`): how many, the mean and highest severity,
   the last 7 days against the 7 before, one dot per report day, and the mean
   of each symptom with its highest score as a tick. The chart is inline SVG,
   not Chart.js. Visitors get an invitation to sign in instead.
-- **What you can do today**: the general precautions of the dashboard's
-  forecast card, listed for a group (pollen, particles) that is at moderate
+- **What you can do today**: the general precautions of the "Your forecast"
+  card, listed for a group (pollen, particles) that is at moderate
   or above today or tomorrow, and the statement that none of it is medical
   advice.
 - **How to read this page**: how the figures are worked out, and the sources.
@@ -612,11 +664,11 @@ script that fills it, straight after it:
 two tiers, as clinical sites do: a slim strip ("Research platform ·
 University of Patras · Information only, not medical advice"), and the main
 bar with the brand, the
-pages (Map, Health status, Dashboard, My profile; the current one marked with
+pages (Map, myHealth; the current one marked with
 `aria-current="page"`), the one action the platform asks of a participant
 ("Report symptoms") as a button, and the account: "Sign in", replaced by a
 "Sign out" button once the server confirms a session (the account's email is
-shown on the profile page, not here). The header sticks to the top with the
+shown in myHealth, under *My allergy data*, not here). The header sticks to the top with the
 strip scrolled away. Under 900 px the pages fold under a toggle (Escape
 closes it). The banners (demo account, high-risk day) are inserted under the
 header by the same script.

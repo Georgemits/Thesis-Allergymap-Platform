@@ -1,15 +1,18 @@
 /**
- * health.js — the health status page (health.html).
+ * health.js — the "Today" and "My symptoms" sections of myHealth (myhealth.html).
  *
- * The page reads like a lab report about the air of one city today. Its
- * data is one public request, GET /api/status?city=… (backend/app/services/
+ * "Today" is the health status: it reads like a lab report about the air of
+ * one city today. "My symptoms" is the summary of the participant's own
+ * reports. Each loads the first time its section is opened (js/myhealth.js).
+ *
+ * The status is one public request, GET /api/status?city=… (backend/app/services/
  * health_status.py): for every environmental factor the day's mean, the
  * published scale it is read against, the band it falls in, yesterday's
  * value, the current hour and the next three days; and, above the factors,
  * the level of the day: the highest band any factor reaches, with the factor
  * behind it named.
  *
- * What the page shows, top to bottom:
+ * What "Today" shows, top to bottom:
  *
  * 1. the level of the day, on the ladder of the five published levels, and
  *    separately for pollen and for dust and particles;
@@ -18,11 +21,15 @@
  *    reference bands drawn as a bar with the result marked on it, its level,
  *    the current hour, the change since yesterday and the outlook;
  * 4. for a signed-in participant, their own day: the personal risk score
- *    (GET /api/profiles/me/risk, shared with the banner through session.js)
- *    and a summary of the symptoms they reported in the last 30 days
- *    (GET /api/reports/me/summary); for a visitor, an invitation to sign in;
+ *    (GET /api/profiles/me/risk, shared with the banner through session.js);
+ *    for a visitor, an invitation to sign in;
  * 5. general precautions that follow from today's levels;
  * 6. how the figures are worked out, and their sources.
+ *
+ * "My symptoms" shows a summary of the symptoms the participant reported in
+ * the last 30 days (GET /api/reports/me/summary): how many reports, the mean
+ * severity, the last week against the one before, a small chart of the
+ * report days and a bar per question and symptom.
  *
  * Rules the page keeps:
  * - A level is only ever a published word (AAAAI/NAB for pollen, European
@@ -38,8 +45,8 @@
  * No chart library: the bars and the small symptom chart are plain elements
  * and inline SVG, so the page prints well and works if a CDN is unreachable.
  *
- * Uses api.js, session.js, scales.js and navbar.js (RISK_BAND_NAMES,
- * formatForecastDay, driverLabel, midSentence).
+ * Uses api.js, session.js, scales.js, myhealth.js and navbar.js
+ * (RISK_BAND_NAMES, formatForecastDay, driverLabel, midSentence).
  */
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -416,7 +423,6 @@
     const day = fixSept(longDay.format(dayOf(body.date)));
     $("statusTitle").textContent = `Health status: ${body.city}`;
     $("statusSub").textContent = `${day}. Model estimates for the city, read against published scales.`;
-    document.title = `AllergyMap — Health status · ${body.city}`;
     renderHero(body);
     renderOutlook(body);
     renderPanel(body);
@@ -486,10 +492,10 @@
     };
     if (!risk) return text("Your forecast could not be loaded right now. Try again in a moment.");
     if (risk.status === "no_profile") {
-      return text("Fill in your allergy profile to get a risk score for your own allergens.", "profile.html", "Set up your profile");
+      return text("Fill in your allergy profile to get a risk score for your own allergens.", "#profile", "Set up your profile");
     }
     if (risk.status === "no_city") {
-      return text("Choose your city in your profile, so the forecast knows where you are.", "profile.html", "Choose your city");
+      return text("Choose your city in your profile, so the forecast knows where you are.", "#profile", "Choose your city");
     }
     if (risk.status === "no_data" || !risk.days?.length) {
       return text(`No environmental data has been collected for ${risk.city} for these days yet.`);
@@ -527,7 +533,7 @@
     });
     block.appendChild(days);
     const link = el("a", "text-link", "The full forecast, and how it is worked out");
-    link.href = "dashboard.html#forecast";
+    link.href = "#forecast";
     block.appendChild(link);
     return block;
   }
@@ -659,31 +665,44 @@
     return block;
   }
 
+  /** For a visitor: what signing in adds to a section, and the way in. */
+  function invitation(box, message, section) {
+    box.textContent = "";
+    box.appendChild(el("p", "personal-text", message));
+    const buttons = el("div", "button-row");
+    const signIn = el("a", "btn-primary", "Sign in");
+    signIn.href = Session.signInUrl(`myhealth.html#${section}`);
+    const register = el("a", "btn-secondary", "Create an account");
+    register.href = Session.signInUrl(`myhealth.html#${section}`, "register");
+    buttons.append(signIn, register);
+    box.appendChild(buttons);
+  }
+
+  /** "Today": the participant's own risk, under the status of the city. */
   async function loadPersonal(user) {
     const box = $("personalBody");
     if (!user) {
-      box.textContent = "";
-      box.appendChild(el("p", "personal-text",
-        "Sign in to add your own day to this page: your personal risk for today and the next days, worked out from the allergens you declared, and a summary of the symptoms you reported."));
-      const buttons = el("div", "button-row");
-      const signIn = el("a", "btn-primary", "Sign in");
-      signIn.href = Session.signInUrl("health.html");
-      const register = el("a", "btn-secondary", "Create an account");
-      register.href = Session.signInUrl("health.html", "register");
-      buttons.append(signIn, register);
-      box.appendChild(buttons);
+      invitation(box, "Sign in to add your own day to this page: your personal risk for today and the next days, worked out from the allergens you declared.", "today");
       return;
     }
-    const [risk, summary] = await Promise.all([
-      Session.risk(),
-      API.getMySummary(SUMMARY_DAYS).catch(() => null),
-    ]);
+    const risk = await Session.risk();
     box.textContent = "";
-    const grid = el("div", "personal-grid");
-    grid.append(riskBlock(risk), symptomsBlock(summary));
-    box.appendChild(grid);
+    box.appendChild(riskBlock(risk));
     box.appendChild(el("p", "fine-print",
       "Your risk is a score from 0 to 100 for your own allergens (50 or more is a high-risk day); it is not the level of the day above, which is the same for everyone. Only you can see this section."));
+  }
+
+  /** "My symptoms": the summary of the participant's own reports. */
+  async function loadSymptoms() {
+    const box = $("symptomsBody");
+    const user = await Session.current();
+    if (!user) {
+      invitation(box, "Sign in to see the symptoms you reported: how many reports, how strong, and whether the last week was better or worse than the one before.", "symptoms");
+      return;
+    }
+    const summary = await API.getMySummary(SUMMARY_DAYS).catch(() => null);
+    box.textContent = "";
+    box.appendChild(symptomsBlock(summary));
   }
 
   // ── City ─────────────────────────────────────────────────────────────────
@@ -712,7 +731,8 @@
     $("citySelect").value = state.city;
     const params = new URLSearchParams(window.location.search);
     params.set("city", state.city);
-    history.replaceState(null, "", `${window.location.pathname}?${params}`);
+    // The #fragment is the open section (js/myhealth.js): keep it.
+    history.replaceState(null, "", `${window.location.pathname}?${params}${window.location.hash}`);
   }
 
   $("citySelect").addEventListener("change", (event) => {
@@ -739,8 +759,12 @@
     await loadStatus();
   }
 
-  init().catch((err) => {
+  MyHealth.onFirstShow("today", () => init().catch((err) => {
     console.error("Health page:", err);
     showError("The page could not be loaded. Reload it; if it persists, the app may have been updated while this page was open.");
-  });
+  }));
+  MyHealth.onFirstShow("symptoms", () => loadSymptoms().catch((err) => {
+    console.error("Health page, symptoms section:", err);
+    $("symptomsBody").textContent = "Your reports could not be loaded. Reload the page to try again.";
+  }));
 })();

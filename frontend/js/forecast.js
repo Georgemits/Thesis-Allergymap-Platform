@@ -1,5 +1,6 @@
 /**
- * forecast.js — the "Your forecast" card on the dashboard (items #6, #8, #9).
+ * forecast.js — the "Your forecast" card of myHealth, in its "Symptoms and
+ * environment" section (items #6, #8, #9).
  *
  * Shows the signed-in participant's risk for today and the next three days,
  * from `GET /api/profiles/me/risk`, and says how it was worked out: from the
@@ -8,7 +9,8 @@
  * depend on Chart.js and still works if the chart library fails to load.
  *
  * Uses navbar.js (formatForecastDay, driverLabel, midSentence,
- * RISK_BAND_NAMES), api.js and session.js.
+ * RISK_BAND_NAMES), api.js, session.js and myhealth.js (the card loads the
+ * first time its section is opened).
  */
 (() => {
   const card = document.getElementById("forecast");
@@ -171,7 +173,7 @@
     const user = await Session.current();
     if (!user) {
       notice("Sign in and fill in your allergy profile to see your own risk for the next days.",
-        Session.signInUrl("dashboard.html"), "Sign in");
+        Session.signInUrl("myhealth.html#causes"), "Sign in");
       return;
     }
     const body = await Session.risk();
@@ -179,10 +181,10 @@
       notice("Your forecast could not be loaded right now. Try again in a moment.");
     } else if (body.status === "no_profile") {
       notice("Fill in your allergy profile to see your risk for the next days.",
-        "profile.html", "Set up your profile");
+        "#profile", "Set up your profile");
     } else if (body.status === "no_city") {
       notice("Choose your city in your profile, so the forecast knows where you are.",
-        "profile.html", "Choose your city");
+        "#profile", "Choose your city");
     } else if (body.status === "no_data") {
       notice(`No environmental data has been collected for ${body.city} for these days yet.`);
     } else {
@@ -191,9 +193,9 @@
   }
 
   // Never leave the card on "Loading…": any failure becomes a message.
-  load().catch((err) => {
+  MyHealth.onFirstShow("causes", () => load().catch((err) => {
     console.error("Forecast card:", err);
     notice("Your forecast could not be loaded. Reload the page; if it persists, " +
       "the app may have been updated while this page was open.");
-  });
+  }));
 })();

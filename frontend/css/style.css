@@ -281,10 +281,49 @@ legend {
 .symptom-row label { font-size: var(--font-sm); color: var(--text-primary); }
 .slider-track { display: flex; align-items: center; gap: .6rem; }
 .slider-endpoint { font-size: var(--font-xs); color: var(--text-secondary); white-space: nowrap; }
+/* The sliders are the form: a thick track with a firm edge, filled in the
+   brand colour up to the chosen score (js/report.js sets --fill), and a
+   large handle. The browser's own slider was a hairline on the white card. */
 .symptom-row input[type=range] {
-  flex: 1; accent-color: var(--accent); cursor: pointer;
-  height: 24px; /* larger hit area than the visual track, easier to grab */
+  flex: 1; min-width: 0; height: 30px; margin: 0; cursor: pointer;
+  -webkit-appearance: none; appearance: none; background: transparent;
+  --fill: 0%; --track-height: 12px; --thumb-size: 26px;
+  /* The edge of the track: the brand blue, lightened, so that the empty
+     part of the bar is still plainly a bar. */
+  --track-edge: color-mix(in srgb, var(--accent) 45%, #ffffff);
 }
+.symptom-row input[type=range]::-webkit-slider-runnable-track {
+  height: var(--track-height); border-radius: var(--radius-pill);
+  border: 1px solid var(--track-edge);
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--border) var(--fill));
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .12);
+}
+.symptom-row input[type=range]::-moz-range-track {
+  height: var(--track-height); border-radius: var(--radius-pill);
+  border: 1px solid var(--track-edge); background: var(--border);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .12);
+}
+.symptom-row input[type=range]::-moz-range-progress {
+  height: var(--track-height); border-radius: var(--radius-pill); background: var(--accent);
+}
+.symptom-row input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: var(--thumb-size); height: var(--thumb-size);
+  margin-top: calc((var(--track-height) - var(--thumb-size)) / 2 - 1px);
+  border-radius: 50%; background: var(--accent); border: 3px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .4);
+}
+.symptom-row input[type=range]::-moz-range-thumb {
+  width: calc(var(--thumb-size) - 6px); height: calc(var(--thumb-size) - 6px);
+  border-radius: 50%; background: var(--accent); border: 3px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .4);
+}
+.symptom-row input[type=range]:focus-visible { outline: none; }
+.symptom-row input[type=range]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+.symptom-row input[type=range]:focus-visible::-moz-range-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+.symptom-row input[type=range]:disabled { --track-edge: var(--border-firm); cursor: not-allowed; }
+.symptom-row input[type=range]:disabled::-webkit-slider-thumb { background: var(--text-secondary); }
+.symptom-row input[type=range]:disabled::-moz-range-thumb { background: var(--text-secondary); }
 .symptom-row output {
   font-weight: 600; text-align: right; font-size: var(--font-lg);
   transition: color .15s;
@@ -715,6 +754,8 @@ form[aria-busy="true"] { cursor: progress; }
   background: var(--bg-elevated); border-radius: var(--radius-pill); padding: .2rem; gap: .2rem;
 }
 .segmented-2 { grid-template-columns: repeat(2, 1fr); }
+.segmented-4 { grid-template-columns: repeat(4, auto); }
+.segmented-4 button { padding-left: .35rem; padding-right: .35rem; }
 .segmented button {
   border: none; background: transparent; border-radius: var(--radius-pill);
   padding: .4rem .6rem; font: inherit; font-size: var(--font-sm); font-weight: 600;
@@ -864,7 +905,12 @@ form[aria-busy="true"] { cursor: progress; }
 .slider-ends { display: flex; justify-content: space-between; padding: 0 2.6rem 0 2.5rem; font-size: var(--font-xs); color: var(--text-secondary); }
 .day-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .4rem; }
 .day-row .icon-button { width: 2rem; height: 2rem; }
-.day-row input[type="date"] { min-width: 0; }
+.day-range-note { text-align: center; }
+/* A range of days: "From" and "To" side by side (both maps). */
+.date-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.date-field { display: grid; gap: .25rem; min-width: 0; }
+.date-range input[type="date"] { min-width: 0; padding-left: .45rem; padding-right: .3rem; }
+#crowdDates { margin-top: var(--space-2); }
 
 /* The stations control: a native checkbox with its label and a one-line
    status (what is shown, or why nothing can be). */

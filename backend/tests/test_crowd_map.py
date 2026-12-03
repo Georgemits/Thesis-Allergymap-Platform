@@ -116,6 +116,39 @@ class PayloadTests(unittest.TestCase):
         self.assertIsNone(empty["last_report_at"])
 
 
+class PeriodTests(unittest.TestCase):
+
+    def test_hours_back_from_now(self):
+        period = cm.parse_period(None, None, None, NOW)
+        self.assertEqual((period["kind"], period["hours"], period["until"]), ("hours", 168, None))
+        self.assertEqual(period["since"], NOW - timedelta(hours=168))
+        self.assertEqual(cm.parse_period("24", "", "", NOW)["key"], ("hours", 24))
+        self.assertEqual(cm.parse_period(str(10 ** 6), None, None, NOW)["hours"], cm.MAX_HOURS)
+        for bad in ("0", "-3", "week"):
+            with self.subTest(hours=bad), self.assertRaises(ValueError):
+                cm.parse_period(bad, None, None, NOW)
+
+    def test_a_range_is_whole_days_in_athens_time(self):
+        now = datetime(2026, 12, 1, 15, 0, tzinfo=timezone.utc)
+        period = cm.parse_period("24", "2026-11-23", "2026-11-25", now)     # a range wins over hours
+        self.assertEqual((period["kind"], period["from_date"], period["to_date"], period["hours"]),
+                         ("range", "2026-11-23", "2026-11-25", None))
+        # Monday 00:00 in Athens (UTC+2 in winter) until Thursday 00:00.
+        self.assertEqual(period["since"], datetime(2026, 11, 22, 22, 0, tzinfo=timezone.utc))
+        self.assertEqual(period["until"], datetime(2026, 11, 25, 22, 0, tzinfo=timezone.utc))
+        one_day = cm.parse_period(None, "2026-11-23", None, now)
+        self.assertEqual((one_day["from_date"], one_day["to_date"]), ("2026-11-23", "2026-11-23"))
+        summer = cm.parse_period(None, "2026-07-01", "2026-07-01", now)     # UTC+3 in summer
+        self.assertEqual(summer["since"], datetime(2026, 6, 30, 21, 0, tzinfo=timezone.utc))
+
+    def test_bad_ranges(self):
+        now = datetime(2026, 12, 1, 15, 0, tzinfo=timezone.utc)
+        for first, last in (("2026-11-25", "2026-11-23"), ("monday", "2026-11-23"),
+                            ("2026-12-02", "2026-12-03"), ("2025-01-01", "2026-11-23")):
+            with self.subTest(first=first, last=last), self.assertRaises(ValueError):
+                cm.parse_period(None, first, last, now)
+
+
 class SimulatedCrowdTests(unittest.TestCase):
 
     def test_the_crowd_is_labelled_placed_and_on_the_scale(self):
@@ -191,6 +224,43 @@ class CrowdRouteTests(unittest.TestCase):
         boxed = self.client.get("/api/reports/crowd?zoom=10&bbox=21,38,22,39").get_json()
         self.assertEqual((len(boxed["cells"]), boxed["cell"]["zoom"], boxed["reports"]["total"]), (1, 10, 3))
         for bad in ("measure=mood", "hours=0", "hours=abc", "zoom=far", "bbox=1,2,3"):
+            with self.subTest(query=bad):
+                self.assertEqual(self.client.get(f"/api/reports/crowd?{bad}").status_code, 400)
+
+    def test_a_range_of_days_counts_the_reports_of_those_athens_days(self):
+        from zoneinfo import ZoneInfo
+        athens = ZoneInfo("Europe/Athens")
+        today = datetime.now(athens).date()
+        monday, wednesday = today - timedelta(days=6), today - timedelta(days=4)
+
+        def at(day, hour, minute):
+            return datetime(day.year, day.month, day.day, hour, minute, tzinfo=athens).astimezone(timezone.utc)
+
+        def report(position, overall, when):
+            return {**stored(position, overall), "timestamp": when}
+
+        self.db.reports.insert_many([
+            report(PATRAS, 2, at(monday - timedelta(days=1), 23, 50)),      # Sunday night: out
+            report(PATRAS, 4, at(monday, 0, 10)),                            # just into Monday: in
+            report(PATRAS, 6, at(wednesday, 23, 50)),                        # end of Wednesday: in
+            report(PATRAS, 12, at(wednesday + timedelta(days=1), 0, 10)),    # Thursday: out
+        ])
+        url = f"/api/reports/crowd?from={monday.isoformat()}&to={wednesday.isoformat()}"
+        body = self.client.get(url).get_json()
+        self.assertEqual(body["reports"]["total"], 2)
+        self.assertEqual(body["cells"][0][2:], [2, 5.0, 6.0])
+        self.assertEqual(body["period"], {"kind": "range", "from_date": monday.isoformat(),
+                                          "to_date": wednesday.isoformat()})
+        self.assertIsNone(body["window_hours"])
+        one_day = self.client.get(f"/api/reports/crowd?from={monday.isoformat()}").get_json()
+        self.assertEqual(one_day["reports"]["total"], 1)
+        cell = self.client.get(f"/api/reports/crowd/cell?lat={PATRAS[0]}&lon={PATRAS[1]}"
+                               f"&from={monday.isoformat()}&to={wednesday.isoformat()}").get_json()
+        self.assertEqual((cell["reports"]["total"], cell["period"]["kind"]), (2, "range"))
+        hours = self.client.get("/api/reports/crowd?hours=24").get_json()
+        self.assertEqual((hours["period"]["kind"], hours["window_hours"]), ("hours", 24))
+        for bad in (f"from={wednesday.isoformat()}&to={monday.isoformat()}", "from=monday",
+                    f"from={(today + timedelta(days=2)).isoformat()}"):
             with self.subTest(query=bad):
                 self.assertEqual(self.client.get(f"/api/reports/crowd?{bad}").status_code, 400)
 

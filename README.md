@@ -481,8 +481,8 @@ Once the backend is running, you can test these in your browser or with a tool l
 | GET    | `/api/reports`                   | Recent reports without personal fields (`?city=Athens&days=30&limit=50`); a report belongs to the city nearest to its coordinates |
 | GET    | `/api/reports/me/summary`        | A summary of your own symptom reports: how many, mean and highest severity, the last 7 days against the 7 before, each symptom's mean, one figure per report day (signed in; `?days=30`, up to 365) |
 | GET    | `/api/reports/heatmap`           | GeoJSON of report positions (rounded to ~1 km) and severity |
-| GET    | `/api/reports/crowd`             | The symptom reports map (crowdsensing): reports per cell with their number (density) and mean score (intensity). `?hours=168&measure=overall&zoom=6&bbox=&simulated=1` |
-| GET    | `/api/reports/crowd/cell`        | Every VAS question for the cell of one position (`?lat=&lon=&zoom=`) |
+| GET    | `/api/reports/crowd`             | The symptom reports map (crowdsensing): reports per cell with their number (density) and mean score (intensity). `?hours=168&measure=overall&zoom=6&bbox=&simulated=1`; `?from=2026-11-23&to=2026-11-25` in place of `hours` for a range of whole days |
+| GET    | `/api/reports/crowd/cell`        | Every VAS question for the cell of one position (`?lat=&lon=&zoom=`, and the same period as `/crowd`) |
 | GET    | `/api/env/map`                   | One value per city and allergen for the landing map (`?offset_hours=0`, `24`, `48`) |
 | GET    | `/api/env/latest`                | Latest environmental data for each city       |
 | GET    | `/api/env/city/Athens`           | Time series for Athens (`?days=7`, or `?start_date=&end_date=YYYY-MM-DD`) |
@@ -490,9 +490,9 @@ Once the backend is running, you can test these in your browser or with a tool l
 | GET    | `/api/env/grid`                  | The Greece-wide grid behind the map: its cells, the eleven variables with the scale each is read on, the three map categories, the 52 prefectures, and which hours and days are stored for each variable |
 | GET    | `/api/env/grid/times`            | The hours (or days) stored for one variable (`?variable=olive_pollen&kind=hourly`, or `daily`) |
 | GET    | `/api/env/grid/hourly`           | One hourly frame: a value per grid cell and per prefecture (`?variable=olive_pollen&at=2026-11-06T17:00:00Z`; default now) |
-| GET    | `/api/env/grid/daily`            | One daily frame, the day's mean or maximum per cell and per prefecture (`?variable=dust&date=2026-11-05&stat=mean`, or `max`) |
+| GET    | `/api/env/grid/daily`            | One daily frame, the day's mean or maximum per cell and per prefecture (`?variable=dust&date=2026-11-05&stat=mean`, or `max`); with `&to=2026-11-11`, one frame for the whole range of days |
 | GET    | `/api/env/grid/point`            | Every variable at one point, with its level on the published scale, its prefecture, the nearest city and the nearest measuring station within 30 km (`?lat=38.05&lon=23.83&at=...`) |
-| GET    | `/api/env/grid/region`           | Every variable over one prefecture: its mean and its highest cell, at one hour (`?id=EL300&at=...`; default now) or on one day (`?id=EL300&date=2026-11-05`) |
+| GET    | `/api/env/grid/region`           | Every variable over one prefecture: its mean and its highest cell, at one hour (`?id=EL300&at=...`; default now) or on one day (`?id=EL300&date=2026-11-05`), or over a range of days (`&to=2026-11-11`) |
 | GET    | `/api/status`                    | The environmental health status of one city today: every factor's daily mean against its published scale, the highest level reached and what drives it, yesterday and the next three days (`?city=Athens`) |
 | GET    | `/api/env/stations`              | The monitoring stations measuring one variable, each with its measured hourly mean for one hour and the model value of its grid cell (`?variable=pm10&at=2026-11-09T12:00:00Z`; default now; 3-hour window) |
 | GET    | `/api/env/stations/<id>`         | One station's metadata and an hourly series of measured and modelled values, oldest first (`/api/env/stations/openaq:2162?variable=pm10&hours=168`; 24-720) |

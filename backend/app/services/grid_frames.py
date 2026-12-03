@@ -70,6 +70,9 @@ VALUE_DECIMALS = 1
 
 #: Daily statistics the collector stores.
 DAILY_STATS = ("mean", "max")
+#: The longest range of days one request may ask to have reduced to a frame:
+#: the six months the map's "Past days" reaches back.
+MAX_RANGE_DAYS = 186
 
 #: Variable -> display metadata. Labels come from the allergen catalogue
 #: where the variable is an allergen of its own; PM10 and PM2.5 share the
@@ -596,6 +599,161 @@ def point_payload(lat: float, lon: float, cell: dict | None, docs: dict,
         "nearest_city": nearest_city(lat, lon),
         "readings": readings,
         "note": ESTIMATE_NOTE,
+    }
+
+
+class DayRange:
+    """Several days of one variable reduced to one frame, a day at a time.
+
+    The map's "Past days" can show a range of days (Monday to Wednesday, a
+    whole month) as one picture. Per cell:
+
+    * ``mean`` is the mean of the days' daily means, over the days on which
+      the cell has a value;
+    * ``max`` is the highest of the days' daily maxima, which is the cell's
+      highest hour in the whole range.
+
+    Frames are added one by one, so a long range never has to be held in
+    memory at once.
+    """
+
+    def __init__(self, n_cells: int):
+        self.n_cells = n_cells
+        self._total = np.zeros(n_cells, dtype=np.float64)
+        self._count = np.zeros(n_cells, dtype=np.int32)
+        self._highest = np.full(n_cells, np.nan, dtype=np.float32)
+        self.days: list = []
+        self.is_forecast = False
+        self.hours = 0
+        self.fetched_at = None
+        self.timezone = None
+
+    def add(self, doc: dict) -> None:
+        """Take in one ``env_grid_daily`` document."""
+        encoding = doc.get("encoding", ENCODING)
+        mean = decode_values(doc["mean"], self.n_cells, encoding)
+        valid = ~np.isnan(mean)
+        self._total[valid] += mean[valid]
+        self._count[valid] += 1
+        self._highest = np.fmax(self._highest, decode_values(doc["max"], self.n_cells, encoding))
+        self.days.append(doc["date"])
+        self.is_forecast = self.is_forecast or bool(doc.get("is_forecast"))
+        self.hours += int(doc.get("hours") or 0)
+        self.timezone = self.timezone or doc.get("timezone")
+        fetched = doc.get("fetched_at")
+        if fetched is not None and (self.fetched_at is None or fetched > self.fetched_at):
+            self.fetched_at = fetched
+
+    def values(self, stat: str) -> np.ndarray:
+        """The reduced frame: ``"mean"`` or ``"max"``, NaN where no day had a value."""
+        if stat == "max":
+            return self._highest
+        with np.errstate(invalid="ignore", divide="ignore"):
+            mean = np.where(self._count > 0, self._total / np.maximum(self._count, 1), np.nan)
+        return mean.astype(np.float32)
+
+
+def days_in_range(first: str, last: str) -> int:
+    """How many days a range of ``YYYY-MM-DD`` dates covers, both ends included."""
+    return (datetime.fromisoformat(last) - datetime.fromisoformat(first)).days + 1
+
+
+def _range_days(combined, first: str, last: str) -> dict:
+    """How much of an asked-for range is stored."""
+    asked = days_in_range(first, last)
+    stored = sorted(combined.days) if combined is not None else []
+    return {"asked": asked, "stored": len(stored), "missing": asked - len(stored),
+            "first_stored": stored[0] if stored else None,
+            "last_stored": stored[-1] if stored else None}
+
+
+def range_payload(combined: DayRange, variable: str, stat: str, grid_id: str,
+                  first: str, last: str, region_index=None) -> dict:
+    """One frame for a range of days (the form `daily_payload` has for one day).
+
+    Args:
+        combined: The days of the range that are stored, reduced.
+        variable: Their variable.
+        stat: ``"mean"`` (the mean of the daily means) or ``"max"`` (the
+            highest daily maximum).
+        grid_id: The grid's id.
+        first: First day asked for, ``YYYY-MM-DD``.
+        last: Last day asked for.
+        region_index: The grid's `regions.RegionIndex`, or None.
+
+    Returns:
+        A JSON-ready dict: as a daily frame, with ``date`` the first day,
+        ``to`` the last, and ``days`` saying how many of the days asked for
+        are stored (a day the collector missed is left out of the mean, and
+        the page says so).
+    """
+    values = combined.values(stat)
+    return {
+        "grid_id": grid_id,
+        "variable": variable,
+        "unit": VARIABLES[variable]["unit"],
+        "date": first,
+        "to": last,
+        "days": _range_days(combined, first, last),
+        "timezone": combined.timezone,
+        "day_start": None,
+        "stat": stat,
+        "hours": combined.hours,
+        "is_forecast": combined.is_forecast,
+        "fetched_at": combined.fetched_at,
+        "coverage": round(float((~np.isnan(values)).mean()), 4) if values.size else None,
+        "scale": scale_for(variable),
+        "values": values_to_json(values),
+        "region_values": region_values(values, region_index),
+    }
+
+
+def region_range_payload(region_index, position: int, combined: dict, first: str, last: str) -> dict:
+    """Every variable over one prefecture, for a range of days.
+
+    The range form of `region_payload`'s daily form: every variable's mean
+    over the days of the range, reduced over the prefecture; its ``max`` is
+    the highest such mean among the prefecture's cells.
+
+    Args:
+        region_index: The grid's `regions.RegionIndex`.
+        position: The prefecture's index.
+        combined: ``{variable: DayRange}`` for the variables with at least
+            one stored day in the range.
+        first: First day asked for, ``YYYY-MM-DD``.
+        last: Last day asked for.
+
+    Returns:
+        A JSON-ready dict shaped like the daily form, with ``to`` and
+        ``days`` added to the payload and to every reading.
+    """
+    readings = {}
+    for variable in VARIABLES:
+        days = combined.get(variable)
+        reading = {"mean": None, "max": None, "cells": 0, "unit": VARIABLES[variable]["unit"],
+                   "level": None, "is_forecast": None, "date": None, "to": None,
+                   "days": _range_days(days, first, last)["stored"]}
+        if days is not None:
+            figures = region_index.reduce_one(days.values("mean"), position)
+            reading.update(figures)
+            if figures["mean"] is not None:
+                reading["level"] = level_of(variable, figures["mean"])
+                reading["date"], reading["to"] = first, last
+                reading["is_forecast"] = days.is_forecast
+        readings[variable] = reading
+    return {
+        "region": {**region_index.summary(position),
+                   "label": region_index.regions[position].get("label"),
+                   "area_km2": region_index.regions[position].get("area_km2"),
+                   "cells": len(region_index.regions[position]["cells"])},
+        "kind": "daily",
+        "readings": readings,
+        "note": regions.NOTE,
+        "date": first,
+        "to": last,
+        "days": {"asked": days_in_range(first, last),
+                 "stored": max((r["days"] for r in readings.values()), default=0)},
+        "stat": "mean",
     }
 
 

@@ -89,6 +89,8 @@ const STALE_AFTER_MS = 60 * 60 * 1000;
 //: A frame with a smaller share of valued cells than this is called incomplete.
 const INCOMPLETE_BELOW = 0.75;
 const FRAME_CACHE_LIMIT = 240;
+//: The longest range of days "Past days" may cover (the backend's limit).
+const MAX_RANGE_DAYS = 186;
 //: Rows the ranking shows before "Show all".
 const RANKING_TOP = 10;
 //: Stations: wait this long after the slider stops before asking for the hour.
@@ -161,7 +163,8 @@ const state = {
   stat: "mean",
   times: { hourly: {}, daily: {} },   // kind -> variable -> items
   hourIndex: 0,
-  date: null,
+  date: null,             // "Past days": the day, or the first day of a range
+  dateTo: null,           // the last day of a range; null for a single day
   frames: new Map(),      // key -> frame payload
   frame: null,            // the frame on screen
   cities: {},             // offset hours -> /api/env/map payload
@@ -217,6 +220,19 @@ function formatDay(dateText) {
   // Noon UTC of that date is the same calendar day in Athens.
   const d = new Date(`${dateText}T12:00:00Z`);
   return isNaN(d) ? dateText : fixSept(dayFormat.format(d));
+}
+const plainDayFormat = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, day: "numeric", month: "short", year: "numeric" });
+/** Whole days from one "YYYY-MM-DD" to another (0 for the same day). */
+const daysBetween = (first, last) => Math.round((new Date(`${last}T12:00:00Z`) - new Date(`${first}T12:00:00Z`)) / 86400000);
+/**
+ * The day or days a daily frame is about: "Mon, 23 Nov 2026" for one day,
+ * "23 Nov to 25 Nov 2026" for a range.
+ */
+function formatSpan(first, last = null) {
+  if (!last || last === first) return formatDay(first);
+  const noon = (text) => new Date(`${text}T12:00:00Z`);
+  const start = first.slice(0, 4) === last.slice(0, 4) ? shortDateFormat.format(noon(first)) : plainDayFormat.format(noon(first));
+  return fixSept(`${start} to ${plainDayFormat.format(noon(last))}`);
 }
 const wholeFormat = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
 const tenthFormat = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
@@ -341,15 +357,26 @@ function frameKey(kind = state.mode) {
     const item = currentHour();
     return item ? `h|${state.variable}|${item.timestamp}` : null;
   }
-  return state.date ? `d|${state.variable}|${state.date}|${state.stat}` : null;
+  return state.date ? `d|${state.variable}|${state.date}|${state.stat}|${rangeEnd() || ""}` : null;
+}
+
+/** The last day of the range chosen in "Past days", or null for a single day. */
+function rangeEnd() {
+  return state.date && state.dateTo && state.dateTo > state.date ? state.dateTo : null;
+}
+
+/** "mean" / "maximum" of the frame on screen, named for one day or for a range. */
+function statName(stat = state.stat, ranged = Boolean(rangeEnd())) {
+  if (ranged) return stat === "max" ? "Period maximum" : "Period mean";
+  return stat === "max" ? "Daily maximum" : "Daily mean";
 }
 
 async function fetchFrame(key) {
   if (state.frames.has(key)) return state.frames.get(key);
-  const [kind, variable, when, stat] = key.split("|");
+  const [kind, variable, when, stat, to] = key.split("|");
   const payload = kind === "h"
     ? await API.getGridHourly(variable, when)
-    : await API.getGridDaily(variable, when, stat);
+    : await API.getGridDaily(variable, when, stat, to || null);
   if (state.frames.size >= FRAME_CACHE_LIMIT) state.frames.delete(state.frames.keys().next().value);
   state.frames.set(key, payload);
   return payload;
@@ -519,14 +546,62 @@ function renderSlider() {
 function renderDayControls() {
   const items = dailyItems();
   const input = $("dayInput");
-  if (items.length) {
-    input.min = items[0].date;
-    input.max = items[items.length - 1].date;
-  }
+  const inputTo = $("dayToInput");
+  const last = rangeEnd() || state.date;
+  // Either end may be moved past the other; the other then follows it.
+  [input, inputTo].forEach((field) => {
+    if (items.length) {
+      field.min = items[0].date;
+      field.max = items[items.length - 1].date;
+    }
+    field.disabled = !items.length;
+  });
   input.value = state.date || "";
-  input.disabled = !items.length;
-  $("dayPrev").disabled = !items.length || state.date <= input.min;
-  $("dayNext").disabled = !items.length || state.date >= input.max;
+  inputTo.value = last || "";
+  const days = state.date ? daysBetween(state.date, last) + 1 : 0;
+  const ranged = days > 1;
+  $("dayRangeNote").textContent = !days ? "" : ranged ? `${wholeFormat.format(days)} days, Athens time` : "One day, Athens time";
+  $("dayPrev").disabled = !items.length || !state.date || state.date <= input.min;
+  $("dayNext").disabled = !items.length || !state.date || last >= input.max;
+  $("dayPrev").setAttribute("aria-label", ranged ? `Previous ${days} days` : "Previous day");
+  $("dayNext").setAttribute("aria-label", ranged ? `Next ${days} days` : "Next day");
+  // The statistic is named after what it is of: a day, or a period.
+  $("statControl").querySelectorAll("button[data-stat]").forEach((button) => {
+    button.textContent = statName(button.dataset.stat);
+  });
+}
+
+/** Move the day, or the whole range keeping its length, inside the stored days. */
+function shiftDays(direction) {
+  const items = dailyItems();
+  if (!items.length || !state.date) return;
+  const ranged = Boolean(rangeEnd());
+  const last = rangeEnd() || state.date;
+  const length = daysBetween(state.date, last) + 1;
+  const room = direction > 0 ? daysBetween(last, items[items.length - 1].date) : daysBetween(items[0].date, state.date);
+  const step = direction * Math.min(length, Math.max(0, room));
+  if (!step) return;
+  state.date = shiftDay(state.date, step);
+  state.dateTo = ranged ? shiftDay(last, step) : null;
+  renderDayControls();
+  showFrame();
+}
+
+/**
+ * Keep the chosen days a range the backend serves, after one end was
+ * picked: in order and not too long. The end that was not touched gives way.
+ * @param {"from"|"to"} edited
+ */
+function keepRangeValid(edited) {
+  if (!state.date) { state.dateTo = null; return; }
+  if (state.dateTo && state.dateTo < state.date) {
+    if (edited === "from") state.dateTo = null; else { state.date = state.dateTo; state.dateTo = null; }
+  }
+  if (state.dateTo === state.date) state.dateTo = null;
+  if (state.dateTo && daysBetween(state.date, state.dateTo) + 1 > MAX_RANGE_DAYS) {
+    if (edited === "from") state.dateTo = shiftDay(state.date, MAX_RANGE_DAYS - 1);
+    else state.date = shiftDay(state.dateTo, -(MAX_RANGE_DAYS - 1));
+  }
 }
 
 function renderHeader() {
@@ -536,15 +611,17 @@ function renderHeader() {
   const target = $("dataAsOf");
   target.textContent = "";
   if (!frame) {
-    target.textContent = state.mode === "hourly"
-      ? "No estimates are stored for this hour." : "No estimates are stored for this day.";
+    target.textContent = state.mode === "hourly" ? "No estimates are stored for this hour."
+      : rangeEnd() ? "No estimates are stored for these days." : "No estimates are stored for this day.";
     return;
   }
   if (state.mode === "hourly") {
     target.append(`${frame.is_forecast ? "Forecast" : "Estimates"} for ${formatTime(frame.timestamp)} (Athens time)`);
   } else {
-    target.append(`Daily ${frame.stat === "max" ? "maximum" : "mean"} for ${formatDay(frame.date)}`);
-    if (frame.is_forecast) target.append(" ", badge("forecast", "neutral"));
+    target.append(frame.to
+      ? `${statName(frame.stat, true)}, ${formatSpan(frame.date, frame.to)}`
+      : `${statName(frame.stat, false)} for ${formatDay(frame.date)}`);
+    if (frame.is_forecast) target.append(" ", badge(frame.to ? "includes forecast" : "forecast", "neutral"));
   }
 }
 
@@ -660,6 +737,16 @@ function renderStatus() {
   } else if (meta) {
     const stale = staleNotice();
     if (stale) notes.push(stale);
+    const days = state.mode === "daily" ? state.frame.days : null;
+    if (state.mode === "daily" && rangeEnd() && !state.frame.to) {
+      // A backend from before ranges of days ignores `to`.
+      notes.push("This backend does not serve a range of days yet, so the map shows the first day only. " +
+        "It is an image that has to be rebuilt after an update: docker compose up -d --build backend.");
+    }
+    if (days && days.missing) {
+      notes.push(`${wholeFormat.format(days.missing)} of the ${wholeFormat.format(days.asked)} days ${days.missing === 1 ? "has" : "have"} no stored ` +
+        `${midSentence(meta.label)} frame; the map is of the other ${wholeFormat.format(days.stored)}.`);
+    }
     const values = state.frame.values.filter((v) => v !== null);
     const share = state.frame.values.length ? values.length / state.frame.values.length : 0;
     if (!values.length) {
@@ -1356,7 +1443,9 @@ function renderRegionDetails(selection) {
       $("detailsTime").textContent = `${forecast ? "Forecast" : "Model estimates"} for ${
         first ? formatTime(first.timestamp) : formatTime(currentHour()?.timestamp)} (Athens time), over the prefecture's land.`;
     } else {
-      $("detailsTime").textContent = `Daily means for ${formatDay(payload.date)}, over the prefecture's land; "highest cell" is the cell with the highest daily mean.`;
+      $("detailsTime").textContent = payload.to
+        ? `Means of the days ${formatSpan(payload.date, payload.to)}, over the prefecture's land; "highest cell" is the cell with the highest mean of the period.`
+        : `Daily means for ${formatDay(payload.date)}, over the prefecture's land; "highest cell" is the cell with the highest daily mean.`;
     }
     eachVariableByCategory(tbody, 4, (variable, withUnit) => {
       const reading = readings[variable.key] || {};
@@ -1370,7 +1459,9 @@ function renderRegionDetails(selection) {
     if (!frame) {
       $("detailsTime").textContent = "No frame is stored for this time.";
     } else if (state.mode === "daily" && state.stat === "max") {
-      $("detailsTime").textContent = `Daily maximum for ${formatDay(frame.date)}: each cell's highest hour of the day, averaged over the prefecture's land. Choose "Daily mean" or "Hour by hour" for every factor.`;
+      $("detailsTime").textContent = frame.to
+        ? `Period maximum, ${formatSpan(frame.date, frame.to)}: each cell's highest hour of these days, averaged over the prefecture's land. Choose "Period mean" or "Hour by hour" for every factor.`
+        : `Daily maximum for ${formatDay(frame.date)}: each cell's highest hour of the day, averaged over the prefecture's land. Choose "Daily mean" or "Hour by hour" for every factor.`;
     } else if (selection.error) {
       $("detailsTime").textContent = `Could not load the other factors: ${selection.error}`;
     } else {
@@ -1457,7 +1548,7 @@ function renderCellDetails(selection) {
   } else {
     const frame = state.frame;
     $("detailsTime").textContent = frame
-      ? `Daily ${frame.stat === "max" ? "maximum" : "mean"} for ${formatDay(frame.date)}, for the grid cell containing this point. Switch to "Hour by hour" for every factor at one hour.`
+      ? `${statName(frame.stat, Boolean(frame.to))} ${frame.to ? `of ${formatSpan(frame.date, frame.to)}` : `for ${formatDay(frame.date)}`}, for the grid cell containing this point. Switch to "Hour by hour" for every factor at one hour.`
       : "No frame is stored for this day.";
     if (meta) {
       const tr = row(meta, cell.value === null ? null : { value: cell.value });
@@ -1551,7 +1642,8 @@ function frameCaption() {
   if (!frame) return "";
   return state.mode === "hourly"
     ? `${formatTime(frame.timestamp)} · ${frame.is_forecast ? "forecast" : "estimate"}`
-    : `${formatDay(frame.date)} · daily ${frame.stat}`;
+    : frame.to ? `${formatSpan(frame.date, frame.to)} · ${frame.stat === "max" ? "maximum" : "mean"} of ${frame.days?.stored ?? ""} days`
+      : `${formatDay(frame.date)} · daily ${frame.stat}`;
 }
 
 function popupShell(kicker, title) {
@@ -1724,7 +1816,7 @@ async function refreshSelection() {
       if (state.mode === "hourly") {
         payload = await API.getGridRegion(code, { at: currentHour()?.timestamp || null });
       } else if (state.stat === "mean" && state.date) {
-        payload = await API.getGridRegion(code, { date: state.date });
+        payload = await API.getGridRegion(code, { date: state.date, to: rangeEnd() });
       } else {
         return;
       }
@@ -1897,11 +1989,20 @@ async function reposition({ keepTime = true } = {}) {
     } else {
       const items = await loadTimes("daily", state.variable);
       const dates = items.map((item) => item.date);
-      if (!dates.length) state.date = null;
-      else if (!state.date || !dates.includes(state.date)) {
+      const [oldest, newest] = [dates[0], dates[dates.length - 1]];
+      // A range only has to lie inside the stored days; a single day has to be one of them.
+      const ranged = Boolean(rangeEnd()) && state.date >= oldest && state.date <= newest;
+      if (!dates.length) { state.date = null; state.dateTo = null; }
+      else if (ranged) {
+        if (state.dateTo > newest) state.dateTo = newest;
+        keepRangeValid("from");
+      } else if (!state.date || !dates.includes(state.date)) {
         // The last day that is not a forecast, else the last day there is.
         const past = items.filter((item) => !item.is_forecast);
         state.date = (past.length ? past[past.length - 1] : items[items.length - 1]).date;
+        state.dateTo = null;
+      } else {
+        state.dateTo = null;
       }
     }
   } catch (err) {
@@ -1912,7 +2013,7 @@ async function reposition({ keepTime = true } = {}) {
       return;
     }
     state.times[state.mode][state.variable] = [];
-    if (state.mode === "hourly") state.hourIndex = 0; else state.date = null;
+    if (state.mode === "hourly") state.hourIndex = 0; else { state.date = null; state.dateTo = null; }
   }
   await showFrame();
 }
@@ -1923,9 +2024,13 @@ function syncUrl() {
   params.set("v", state.variable);
   params.set("mode", state.mode);
   params.set("view", state.view);
-  params.delete("t"); params.delete("d"); params.delete("stat");
+  params.delete("t"); params.delete("d"); params.delete("d2"); params.delete("stat");
   if (state.mode === "hourly" && currentHour()) params.set("t", currentHour().timestamp);
-  if (state.mode === "daily" && state.date) { params.set("d", state.date); params.set("stat", state.stat); }
+  if (state.mode === "daily" && state.date) {
+    params.set("d", state.date);
+    if (rangeEnd()) params.set("d2", rangeEnd());
+    params.set("stat", state.stat);
+  }
   if (state.gridLines) params.set("grid", "1"); else params.delete("grid");
   if (state.stations.wanted) params.set("st", "1"); else params.delete("st");
   if (state.source === "crowd") params.set("src", "crowd"); else params.delete("src");
@@ -2136,10 +2241,19 @@ $("playBtn").addEventListener("click", () => (state.playing ? stopPlaying() : st
 $("dayInput").addEventListener("change", (event) => {
   if (!event.target.value) return;
   state.date = event.target.value;
+  keepRangeValid("from");
+  renderDayControls();
   showFrame();
 });
-$("dayPrev").addEventListener("click", () => { state.date = shiftDay(state.date, -1); renderDayControls(); showFrame(); });
-$("dayNext").addEventListener("click", () => { state.date = shiftDay(state.date, 1); renderDayControls(); showFrame(); });
+$("dayToInput").addEventListener("change", (event) => {
+  if (!event.target.value || !state.date) return;
+  state.dateTo = event.target.value;
+  keepRangeValid("to");
+  renderDayControls();
+  showFrame();
+});
+$("dayPrev").addEventListener("click", () => shiftDays(-1));
+$("dayNext").addEventListener("click", () => shiftDays(1));
 
 $("retryBtn").addEventListener("click", () => (state.def ? showFrame() : init()));
 $("detailsClose").addEventListener("click", closeDetails);
@@ -2395,6 +2509,7 @@ async function init() {
   state.mode = params.get("mode") === "daily" ? "daily" : "hourly";
   state.stat = params.get("stat") === "max" ? "max" : "mean";
   state.date = params.get("d") || null;
+  state.dateTo = params.get("d2") || null;
   state.stations.wanted = params.get("st") === "1";
   state.gridLines = params.get("grid") === "1";
   const views = layers.availableViews();

@@ -4,7 +4,8 @@ Routes:
   GET  /api/reports             — list recent reports (public; optional ?city=&days=&limit=)
   GET  /api/reports/heatmap     — GeoJSON FeatureCollection of recent reports (public)
   GET  /api/reports/crowd       — the crowdsensing map: reports per cell, with how many
-                                   and how strong (public; ?hours=&measure=&zoom=&bbox=&simulated=)
+                                   and how strong (public; ?hours= or ?from=&to=, and
+                                   &measure=&zoom=&bbox=&simulated=)
   GET  /api/reports/crowd/cell  — every measure for the cell of one position (public)
   GET  /api/reports/me/summary  — the signed-in participant's own reports, summarised
                                    for the health status page (?days=30)
@@ -117,11 +118,12 @@ def _reports_fingerprint() -> tuple:
     return mongo.db.reports.estimated_document_count(), newest["_id"] if newest else None
 
 
-def crowd_window(hours: int, with_simulated: bool) -> dict:
-    """The reports of the last `hours` hours, reduced for the map, from the cache.
+def crowd_window(period: dict, with_simulated: bool) -> dict:
+    """The reports of a period, reduced for the map, from the cache.
 
     Args:
-        hours: Length of the window.
+        period: `app.services.crowd_map.parse_period` result: the last so
+            many hours, or a range of days.
         with_simulated: Whether to include the simulated crowd.
 
     Returns:
@@ -130,25 +132,31 @@ def crowd_window(hours: int, with_simulated: bool) -> dict:
         aggregations already made of them, by measure and zoom level
         (`crowd_cells`).
     """
-    key = (hours, with_simulated)
+    key = (period["key"], with_simulated)
     fingerprint = _reports_fingerprint()
     cached = _crowd_cache.get(key)
     if cached and cached["expires"] > time.monotonic() and cached["fingerprint"] == fingerprint:
         return cached
 
     now = datetime.now(timezone.utc)
-    since = now - timedelta(hours=hours)
+    # A window of hours ends now and starts that long before it; a range of
+    # days has both ends fixed.
+    since = now - timedelta(hours=period["hours"]) if period["kind"] == "hours" else period["since"]
+    when = {"$gte": since}
+    if period["until"] is not None:
+        when["$lt"] = period["until"]
     visible = WITH_SIMULATED_CROWD if with_simulated else PUBLIC_REPORT_FILTER
     points = []
-    for doc in mongo.db.reports.find({"timestamp": {"$gte": since}, **visible}, CROWD_PROJECTION):
+    for doc in mongo.db.reports.find({"timestamp": when, **visible}, CROWD_PROJECTION):
         point = crowd_map.point_of(doc)
         if point is not None:
             points.append(point)
 
     if len(_crowd_cache) >= CROWD_CACHE_MAX_ENTRIES:
         _crowd_cache.clear()
+    until = min(period["until"], now) if period["until"] is not None else now
     entry = {"expires": time.monotonic() + CROWD_CACHE_SECONDS, "fingerprint": fingerprint,
-             "points": points, "since": since, "now": now, "cells": {}}
+             "points": points, "since": since, "now": until, "when": when, "cells": {}}
     _crowd_cache[key] = entry
     return entry
 
@@ -169,13 +177,14 @@ def _crowd_arguments() -> tuple:
     """Read the parameters the two crowd routes share.
 
     Returns:
-        ``(hours, zoom, with_simulated)``.
+        ``(period, zoom, with_simulated)``: `period` as
+        `app.services.crowd_map.parse_period` gives it.
 
     Raises:
         ValueError: With a message for the client.
     """
-    hours = parse_positive_int(request.args, "hours", default=crowd_map.DEFAULT_HOURS,
-                               maximum=crowd_map.MAX_HOURS)
+    period = crowd_map.parse_period(request.args.get("hours"), request.args.get("from"),
+                                    request.args.get("to"), datetime.now(timezone.utc))
     raw_zoom = request.args.get("zoom")
     try:
         zoom = float(raw_zoom) if raw_zoom not in (None, "") else float(crowd_map.MIN_ZOOM)
@@ -184,7 +193,19 @@ def _crowd_arguments() -> tuple:
     if not math.isfinite(zoom):
         raise ValueError("zoom must be a number.")
     with_simulated = request.args.get("simulated") in ("1", "true", "yes")
-    return hours, zoom, with_simulated
+    return period, zoom, with_simulated
+
+
+def _period_fields(period: dict, window: dict, with_simulated: bool) -> dict:
+    """What every crowd answer says about its period."""
+    return {
+        "window_hours": period["hours"],
+        "period": {"kind": period["kind"], "from_date": period["from_date"],
+                   "to_date": period["to_date"]},
+        "from": window["since"],
+        "to": window["now"],
+        "simulated_included": with_simulated,
+    }
 
 
 def _serialize(doc: dict) -> dict:
@@ -423,6 +444,9 @@ def crowd():
     Query params:
         hours (int): Length of the window, counted back from now (default
             168, a week; max 8784).
+        from, to (str): Instead of `hours`, a range of whole days,
+            ``YYYY-MM-DD``, both included, in Athens time ("Monday to
+            Wednesday"); at most 366 days.
         measure (str): What the mean is taken of: ``overall`` (default),
             ``rhinitis``, ``asthma`` or ``conjunctivitis``.
         zoom (number): The map's zoom; decides the cell size (default 6).
@@ -430,13 +454,13 @@ def crowd():
         simulated (str): ``1`` to include the simulated crowd.
 
     Returns:
-        200 with `app.services.crowd_map.map_payload` plus the window
-        (`window_hours`, `from`, `to`), whether simulated reports were
-        included and how many of them the window holds; 400 on a bad
-        parameter.
+        200 with `app.services.crowd_map.map_payload` plus the period
+        (`window_hours` or `period.from_date`/`to_date`, and `from`, `to`
+        as instants), whether simulated reports were included and whether
+        the period holds any; 400 on a bad parameter.
     """
     try:
-        hours, zoom, with_simulated = _crowd_arguments()
+        period, zoom, with_simulated = _crowd_arguments()
         bbox = crowd_map.parse_bbox(request.args.get("bbox"))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -444,23 +468,19 @@ def crowd():
     if measure not in crowd_map.MEASURES:
         return jsonify({"error": f"measure must be one of: {', '.join(crowd_map.MEASURES)}."}), 400
 
-    window = crowd_window(hours, with_simulated)
-    since, now = window["since"], window["now"]
+    window = crowd_window(period, with_simulated)
     body = crowd_map.map_payload(window["points"], zoom, measure, bbox,
                                  cells=crowd_cells(window, zoom, measure))
+    body.update(_period_fields(period, window, with_simulated))
     body.update({
-        "window_hours": hours,
-        "from": since,
-        "to": now,
         "measures": [{"key": key, "label": crowd_map.MEASURE_LABELS[key]}
                      for key in crowd_map.MEASURES],
-        "simulated_included": with_simulated,
         # Whether there is a simulated crowd to offer at all, so that the page
         # shows its switch only where it does something.
         "simulated_available": (
             body["reports"]["simulated"] if with_simulated
             else mongo.db.reports.count_documents(
-                {"timestamp": {"$gte": since}, SIMULATED_CROWD_FIELD: True}, limit=1)) > 0,
+                {"timestamp": window["when"], SIMULATED_CROWD_FIELD: True}, limit=1)) > 0,
     })
     response = jsonify(serialize_nested(body))
     # Not kept by the browser: someone who has just sent a report opens the
@@ -475,14 +495,14 @@ def crowd_cell():
 
     Query params:
         lat, lon (float): The position (a click on the map).
-        hours, zoom, simulated: As for `/crowd`.
+        hours or from/to, zoom, simulated: As for `/crowd`.
 
     Returns:
         200 with `app.services.crowd_map.cell_details` and the window; the
         time of the last report is given to the hour. 400 on a bad parameter.
     """
     try:
-        hours, zoom, with_simulated = _crowd_arguments()
+        period, zoom, with_simulated = _crowd_arguments()
         lat, lon = float(request.args.get("lat", "")), float(request.args.get("lon", ""))
         if not (math.isfinite(lat) and math.isfinite(lon)
                 and -90 <= lat <= 90 and -180 <= lon <= 180):
@@ -490,11 +510,9 @@ def crowd_cell():
     except ValueError as exc:
         return jsonify({"error": str(exc) or "lat and lon must be numbers within range."}), 400
 
-    window = crowd_window(hours, with_simulated)
-    since, now = window["since"], window["now"]
+    window = crowd_window(period, with_simulated)
     body = crowd_map.cell_details(window["points"], zoom, lat, lon)
     if body["last_report_at"] is not None:
         body["last_report_at"] = body["last_report_at"].replace(minute=0, second=0, microsecond=0)
-    body.update({"window_hours": hours, "from": since, "to": now,
-                 "simulated_included": with_simulated})
+    body.update(_period_fields(period, window, with_simulated))
     return jsonify(serialize_nested(body)), 200

@@ -38,6 +38,8 @@ Like the rest of `app.services`, nothing here touches Flask or MongoDB.
 from __future__ import annotations
 
 import math
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from ..models.report import (
     DISEASE_FIELDS,
@@ -59,6 +61,12 @@ MEASURE_LABELS = {
 #: (the papers' map offers "1 hour to the maximum of 1 year").
 DEFAULT_HOURS = 7 * 24
 MAX_HOURS = 366 * 24
+
+#: A range of days is counted in this time zone: "Monday to Wednesday" means
+#: the participants' Monday, not UTC's.
+DAYS_TIMEZONE = "Europe/Athens"
+#: The longest range of days that can be asked for.
+MAX_RANGE_DAYS = 366
 
 #: Zoom levels the cells follow. Below the first the cells stay as they are;
 #: above the last they stay at the privacy floor.
@@ -86,6 +94,65 @@ MIN_REFERENCE = 5
 
 SCORE_DECIMALS = 1
 COORDINATE_DECIMALS = 5
+
+
+def parse_period(raw_hours, raw_from, raw_to, now: datetime) -> dict:
+    """Work out which reports a request is about.
+
+    Two forms. A window of hours back from now (``hours``), or a range of
+    whole days (``from`` and ``to``, both included, in `DAYS_TIMEZONE`):
+    "from Monday to Wednesday" is every report from Monday 00:00 until
+    Wednesday midnight, Athens time. A range wins when both are sent.
+
+    Args:
+        raw_hours: The ``hours`` query value, or None.
+        raw_from: The ``from`` query value (``YYYY-MM-DD``), or None.
+        raw_to: The ``to`` query value, or None; a range with only one of
+            the two is that single day.
+        now: Current instant (aware, UTC).
+
+    Returns:
+        ``{"kind": "hours" | "range", "hours", "from_date", "to_date",
+        "since", "until", "key"}``. `since` (included) and `until`
+        (excluded; None for "up to now") bound the reports' timestamps;
+        `key` identifies the period for a cache.
+
+    Raises:
+        ValueError: With a message for the client.
+    """
+    raw_from = (raw_from or "").strip()
+    raw_to = (raw_to or "").strip()
+    if raw_from or raw_to:
+        try:
+            first = date.fromisoformat(raw_from or raw_to)
+            last = date.fromisoformat(raw_to or raw_from)
+        except ValueError:
+            raise ValueError("from and to must be dates, YYYY-MM-DD.")
+        zone = ZoneInfo(DAYS_TIMEZONE)
+        if last < first:
+            raise ValueError("to must not be before from.")
+        if first > now.astimezone(zone).date():
+            raise ValueError("from must not be after today.")
+        if (last - first).days + 1 > MAX_RANGE_DAYS:
+            raise ValueError(f"A range may cover at most {MAX_RANGE_DAYS} days.")
+        since = datetime.combine(first, time.min, tzinfo=zone).astimezone(timezone.utc)
+        until = datetime.combine(last + timedelta(days=1), time.min, tzinfo=zone).astimezone(timezone.utc)
+        return {"kind": "range", "hours": None, "from_date": first.isoformat(),
+                "to_date": last.isoformat(), "since": since, "until": until,
+                "key": ("range", first.isoformat(), last.isoformat())}
+
+    if raw_hours in (None, ""):
+        hours = DEFAULT_HOURS
+    else:
+        try:
+            hours = int(raw_hours)
+        except (TypeError, ValueError):
+            raise ValueError("hours must be a positive whole number.")
+        if hours < 1:
+            raise ValueError("hours must be a positive whole number.")
+        hours = min(hours, MAX_HOURS)
+    return {"kind": "hours", "hours": hours, "from_date": None, "to_date": None,
+            "since": now - timedelta(hours=hours), "until": None, "key": ("hours", hours)}
 
 
 def cell_zoom(zoom) -> int:

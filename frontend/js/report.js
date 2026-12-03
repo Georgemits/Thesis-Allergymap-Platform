@@ -42,6 +42,8 @@ function updateRow(row) {
   output.classList.remove("sev-low", "sev-mid", "sev-high");
   output.classList.add(severityClass(value));
   slider.setAttribute("aria-valuetext", `${value} of ${VAS_MAX}`);
+  // How much of the track is filled in (css/style.css draws it).
+  slider.style.setProperty("--fill", `${(value / VAS_MAX) * 100}%`);
 }
 
 document.querySelectorAll(".symptom-row").forEach((row) => {

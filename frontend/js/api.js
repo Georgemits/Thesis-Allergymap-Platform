@@ -189,13 +189,16 @@ const API = (() => {
 
     /**
      * One daily frame: the day's mean or maximum, in every cell and in
-     * every prefecture.
+     * every prefecture. With `to`, one frame for the whole range of days
+     * `date`..`to`: the mean of the daily means, or the highest daily
+     * maximum; its `days` says how many of the days asked for are stored.
      * @param {string} variable
      * @param {?string} [date] "YYYY-MM-DD" in Europe/Athens; omit for today.
      * @param {"mean"|"max"} [stat="mean"]
+     * @param {?string} [to] last day of a range, "YYYY-MM-DD"; omit for one day.
      */
-    getGridDaily: (variable, date = null, stat = "mean") =>
-      request(`/api/env/grid/daily${query({ variable, date, stat })}`),
+    getGridDaily: (variable, date = null, stat = "mean", to = null) =>
+      request(`/api/env/grid/daily${query({ variable, date, stat, to })}`),
 
     /**
      * Every variable at one point (the cell it falls in), with the published
@@ -213,12 +216,13 @@ const API = (() => {
      * the mean.
      * @param {string|number} id the prefecture's code ("EL300") or its index
      *   in the definition's `regions.items`
-     * @param {{at?: ?string, date?: ?string}} [when] `at`: an ISO-8601
-     *   instant, for one hour (omit both for now); `date`: "YYYY-MM-DD" in
-     *   Europe/Athens, for the daily means of that day.
+     * @param {{at?: ?string, date?: ?string, to?: ?string}} [when] `at`: an
+     *   ISO-8601 instant, for one hour (omit all for now); `date`:
+     *   "YYYY-MM-DD" in Europe/Athens, for the daily means of that day;
+     *   `date` with `to`: for the mean of the days `date`..`to`.
      */
-    getGridRegion: (id, { at = null, date = null } = {}) =>
-      request(`/api/env/grid/region${query({ id, at, date })}`),
+    getGridRegion: (id, { at = null, date = null, to = null } = {}) =>
+      request(`/api/env/grid/region${query({ id, at, date, to })}`),
 
     // ── Measuring stations (measured values beside the model field) ────────
     /**
@@ -269,20 +273,22 @@ const API = (() => {
     /**
      * The crowdsensing map: symptom reports put into cells, each with how
      * many reports it holds (density) and their mean score (intensity).
-     * @param {{hours?: number, measure?: string, zoom?: number, bbox?: number[], simulated?: boolean}} [options]
-     *   `bbox`: [west, south, east, north]; `simulated`: include the simulated crowd.
+     * @param {{hours?: number, from?: string, to?: string, measure?: string, zoom?: number, bbox?: number[], simulated?: boolean}} [options]
+     *   The period is either the last `hours`, or the whole days `from`..`to`
+     *   ("YYYY-MM-DD", Athens time, both included). `bbox`: [west, south,
+     *   east, north]; `simulated`: include the simulated crowd.
      */
-    getCrowdMap: ({ hours, measure, zoom, bbox, simulated } = {}) =>
+    getCrowdMap: ({ hours, from, to, measure, zoom, bbox, simulated } = {}) =>
       request(`/api/reports/crowd${query({
-        hours, measure, zoom,
+        hours, from, to, measure, zoom,
         bbox: bbox ? bbox.map((value) => value.toFixed(4)).join(",") : undefined,
         simulated: simulated ? 1 : undefined,
       })}`),
 
     /** Every measure for the cell of the crowdsensing map a position falls in. */
-    getCrowdCell: ({ lat, lon, hours, zoom, simulated } = {}) =>
+    getCrowdCell: ({ lat, lon, hours, from, to, zoom, simulated } = {}) =>
       request(`/api/reports/crowd/cell${query({
-        lat: lat.toFixed(5), lon: lon.toFixed(5), hours, zoom, simulated: simulated ? 1 : undefined,
+        lat: lat.toFixed(5), lon: lon.toFixed(5), hours, from, to, zoom, simulated: simulated ? 1 : undefined,
       })}`),
 
     /**

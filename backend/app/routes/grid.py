@@ -277,17 +277,25 @@ def hourly():
 def daily():
     """One daily frame: the day's mean (default) or maximum in every cell.
 
+    With `to`, a range of days reduced to one frame: the mean of the days'
+    daily means, or the highest of their daily maxima
+    (`app.services.grid_frames.DayRange`).
+
     Query params:
         variable (str): One of the grid variables.
         date (str): ``YYYY-MM-DD`` in the daily frames' time zone
-            (Europe/Athens); default today.
+            (Europe/Athens); default today. With `to`, the first day.
+        to (str): ``YYYY-MM-DD``, the last day of a range (included); at
+            most `grid_frames.MAX_RANGE_DAYS` days from `date`.
         stat (str): ``mean`` (default, the statistic the published pollen
             scales are defined on) or ``max``.
 
     Returns:
         200 with ``{date, stat, is_forecast, scale, values: [...],
-        region_values: {...}}``; 400 for bad parameters; 404 when that day
-        is not stored; 503 before the first pass.
+        region_values: {...}}``, and for a range also ``to`` and ``days``
+        (how many of the days asked for are stored); 400 for bad
+        parameters; 404 when that day, or every day of the range, is not
+        stored; 503 before the first pass.
     """
     now = datetime.now(timezone.utc)
     grid, _ = _grid_and_lookup(now)
@@ -307,6 +315,17 @@ def daily():
             return jsonify({"error": "date must be YYYY-MM-DD."}), 400
     else:
         day = now.astimezone(ZoneInfo(DEFAULT_DAILY_TIMEZONE)).date().isoformat()
+
+    try:
+        last = _range_end(day)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if last is not None:
+        combined = _day_range(grid, day, last, now, variable).get(variable)
+        if combined is None:
+            return jsonify({"error": f"No {variable} frame is stored from {day} to {last}."}), 404
+        return _respond(grid_frames.range_payload(combined, variable, stat, grid["_id"], day, last,
+                                                  _region_index(grid)), CACHE_SECONDS)
 
     key = ("daily", grid["_id"], variable, day)
     payload = _cached(key, now, lambda: mongo.db[grid_frames.DAILY_COLLECTION].find_one(
@@ -359,6 +378,64 @@ def point():
     return _respond(payload, LISTING_CACHE_SECONDS)
 
 
+def _range_end(first: str):
+    """Read `to`, the last day of a range that starts on `first`.
+
+    Returns:
+        The last day as ``YYYY-MM-DD``, or None when the request asks for a
+        single day (no `to`, or the same day).
+
+    Raises:
+        ValueError: With a message for the client, when `to` is not a date,
+            is before `first`, or makes the range too long.
+    """
+    raw = (request.args.get("to") or "").strip()
+    if not raw:
+        return None
+    try:
+        last = date.fromisoformat(raw).isoformat()
+    except ValueError:
+        raise ValueError("to must be YYYY-MM-DD.")
+    if last < first:
+        raise ValueError("to must not be before date.")
+    if grid_frames.days_in_range(first, last) > grid_frames.MAX_RANGE_DAYS:
+        raise ValueError(f"A range may cover at most {grid_frames.MAX_RANGE_DAYS} days.")
+    return None if last == first else last
+
+
+def _day_range(grid: dict, first: str, last: str, now: datetime, variable: str = None) -> dict:
+    """``{variable: DayRange}``: the stored days of a range, reduced.
+
+    Args:
+        grid: The grid definition.
+        first: First day, ``YYYY-MM-DD``.
+        last: Last day (included).
+        now: Current instant, for the cache.
+        variable: Only this variable (the map's frame); default every
+            variable (the details of a prefecture).
+
+    Returns:
+        One `grid_frames.DayRange` per variable that has at least one stored
+        day in the range. Only the reduced arrays are cached, never the
+        days' documents. An empty answer is not remembered.
+    """
+    def build():
+        query = {"grid_id": grid["_id"], "date": {"$gte": first, "$lte": last}}
+        if variable is not None:
+            query["variable"] = variable
+        found = {}
+        for doc in mongo.db[grid_frames.DAILY_COLLECTION].find(query):
+            if doc["variable"] not in grid_frames.VARIABLES:
+                continue
+            found.setdefault(doc["variable"], grid_frames.DayRange(len(grid["cells"]))).add(doc)
+        return found
+    key = ("day-range", grid["_id"], variable, first, last)
+    combined = _cached(key, now, build, LISTING_CACHE_SECONDS)
+    if not combined:
+        _cache.pop(key, None)
+    return combined
+
+
 def _hour_docs(grid_id: str, at: datetime, now: datetime) -> dict:
     """``{variable: frame}``: for every variable, its latest hourly frame at
     or before `at`, within the match window. A miss is not remembered."""
@@ -401,6 +478,8 @@ def region():
         date (str): ``YYYY-MM-DD`` in the daily frames' time zone. When
             given, the daily form: every variable's daily mean over the
             prefecture, and the highest daily mean among its cells.
+        to (str): With `date`, the last day of a range: every variable's
+            mean over those days.
 
     Returns:
         200 with the prefecture and ``readings[variable]``: ``{mean, max,
@@ -430,6 +509,14 @@ def region():
             day = date.fromisoformat(raw_date).isoformat()
         except ValueError:
             return jsonify({"error": "date must be YYYY-MM-DD."}), 400
+        try:
+            last = _range_end(day)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        if last is not None:
+            payload = grid_frames.region_range_payload(
+                index, position, _day_range(grid, day, last, now), day, last)
+            return _respond(payload, LISTING_CACHE_SECONDS)
         payload = grid_frames.region_payload(index, position, _day_docs(grid["_id"], day, now),
                                              len(grid["cells"]), now, day=day)
         return _respond(payload, LISTING_CACHE_SECONDS)

@@ -74,6 +74,11 @@ export const CROWD_WINDOWS = [
   { hours: 168, label: "7 days", text: "the last 7 days" },
   { hours: 720, label: "30 days", text: "the last 30 days" },
 ];
+//: A range of days ("Dates") opens on this many days, ending today, and may
+//: not be longer than the backend serves.
+const DEFAULT_RANGE_DAYS = 3;
+const MAX_RANGE_DAYS = 366;
+const DAYS_TIME_ZONE = "Europe/Athens";
 export const CROWD_VIEWS = ["heat", "cells"];
 //: The layers of this view, for the page to show and hide.
 export const CROWD_LAYER_IDS = ["crowd-cells", "crowd-heat", "crowd-cells-line", "crowd-focus-halo", "crowd-focus"];
@@ -137,6 +142,22 @@ function el(tag, className, text) {
 }
 
 /** "1 report", "2,340 reports". */
+// Days are written "YYYY-MM-DD" and counted in Athens time, as the backend does.
+const isDay = (text) => /^\d{4}-\d{2}-\d{2}$/.test(text || "") && !isNaN(new Date(`${text}T12:00:00Z`));
+const athensDayFormat = new Intl.DateTimeFormat("en-CA", { timeZone: DAYS_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
+const today = () => athensDayFormat.format(new Date());
+function shiftDay(dayText, days) {
+  const d = new Date(`${dayText}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+const daysBetween = (first, last) => Math.round((new Date(`${last}T12:00:00Z`) - new Date(`${first}T12:00:00Z`)) / 86400000);
+const longDayFormat = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+const shortDayFormat = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+/** "23 Nov 2026"; without the year when `short`. */
+function formatDay(dayText, short = false) {
+  return (short ? shortDayFormat : longDayFormat).format(new Date(`${dayText}T12:00:00Z`)).replace("Sept", "Sep");
+}
 const reportCount = (n) => `${wholeFormat.format(n)} report${n === 1 ? "" : "s"}`;
 
 /** A length in metres as text: "445 m", "3.6 km". */
@@ -200,6 +221,9 @@ export class CrowdMap {
     this.active = false;
     this.measure = "overall";
     this.hours = 168;
+    this.period = "hours";       // "hours": the last `hours` | "range": the days `from`..`to`
+    this.from = null;            // "YYYY-MM-DD", Athens time
+    this.to = null;
     this.view = "heat";
     this.simulated = true;       // ask for the simulated crowd; drawn only if there is one
     this.payload = null;         // the last answer of /api/reports/crowd
@@ -227,13 +251,26 @@ export class CrowdMap {
     if (map) map.on("moveend", this._onMoveEnd);
 
     $("crowdWindow").addEventListener("click", (event) => {
-      const button = event.target.closest("button[data-hours]");
+      const button = event.target.closest("button[data-hours], button[data-period]");
       if (!button) return;
-      this.hours = Number(button.dataset.hours);
-      this.closeSelection();
-      this.refresh({ force: true });
-      this.onChange();
+      if (button.dataset.period === "range") {
+        if (this.period === "range") return;
+        this.period = "range";
+        this._keepRangeValid();
+      } else {
+        this.period = "hours";
+        this.hours = Number(button.dataset.hours);
+      }
+      this._periodChanged();
     });
+    const onDate = (edited) => (event) => {
+      if (!isDay(event.target.value)) return;      // cleared, or still being typed
+      this[edited] = event.target.value;
+      this._keepRangeValid(edited);
+      this._periodChanged();
+    };
+    $("crowdFrom").addEventListener("change", onDate("from"));
+    $("crowdTo").addEventListener("change", onDate("to"));
     $("crowdMeasures").addEventListener("click", (event) => {
       const button = event.target.closest("button[data-measure]");
       if (!button) return;
@@ -259,9 +296,67 @@ export class CrowdMap {
     });
   }
 
+  // ── The period ───────────────────────────────────────────────────────────
+  /**
+   * Make `from`..`to` a range the backend serves: both set, in order, not
+   * in the future, not too long. The end the visitor did not touch gives way.
+   * @param {"from"|"to"} [edited] the end that was just chosen
+   */
+  _keepRangeValid(edited = "to") {
+    const last = today();
+    if (!isDay(this.to)) this.to = last;
+    if (!isDay(this.from)) this.from = shiftDay(this.to, -(DEFAULT_RANGE_DAYS - 1));
+    if (this.to > last) this.to = last;
+    if (this.from > last) this.from = last;
+    if (this.from > this.to) {
+      if (edited === "from") this.to = this.from; else this.from = this.to;
+    }
+    if (daysBetween(this.from, this.to) + 1 > MAX_RANGE_DAYS) {
+      if (edited === "from") this.to = shiftDay(this.from, MAX_RANGE_DAYS - 1);
+      else this.from = shiftDay(this.to, -(MAX_RANGE_DAYS - 1));
+    }
+  }
+
+  _periodChanged() {
+    this.closeSelection();
+    this.renderControls();
+    this.refresh({ force: true });
+    this.onChange();
+  }
+
+  /** The period as the API takes it. */
+  _periodQuery() {
+    return this.period === "range" ? { from: this.from, to: this.to } : { hours: this.hours };
+  }
+
+  _periodKey() {
+    return this.period === "range" ? `${this.from}..${this.to}` : String(this.hours);
+  }
+
+  /**
+   * The period in words.
+   * @param {boolean} [sentence] with its preposition ("in the last 7 days",
+   *   "from 23 Nov to 25 Nov 2026", "on 23 Nov 2026"), to follow a count.
+   */
+  periodText(sentence = false) {
+    if (this.period === "range" && isDay(this.from) && isDay(this.to)) {
+      if (this.from === this.to) return `${sentence ? "on " : ""}${formatDay(this.from)}`;
+      const sameYear = this.from.slice(0, 4) === this.to.slice(0, 4);
+      return `${sentence ? "from " : ""}${formatDay(this.from, sameYear)} to ${formatDay(this.to)}`;
+    }
+    const text = CROWD_WINDOWS.find((w) => w.hours === this.hours)?.text || "the chosen period";
+    return sentence ? `in ${text}` : text;
+  }
+
   /** Read what to show from the page's address. */
   readUrl(params) {
     if (CROWD_WINDOWS.some((w) => String(w.hours) === params.get("ch"))) this.hours = Number(params.get("ch"));
+    if (isDay(params.get("cf")) || isDay(params.get("ct"))) {
+      this.period = "range";
+      this.from = isDay(params.get("cf")) ? params.get("cf") : params.get("ct");
+      this.to = isDay(params.get("ct")) ? params.get("ct") : params.get("cf");
+      this._keepRangeValid();
+    }
     if (params.get("cm")) this.measure = params.get("cm");
     if (CROWD_VIEWS.includes(params.get("cv"))) this.view = params.get("cv");
     if (params.get("sim") === "0") this.simulated = false;
@@ -269,9 +364,10 @@ export class CrowdMap {
 
   /** Write what is shown into the page's address. */
   writeUrl(params) {
-    ["ch", "cm", "cv", "sim"].forEach((key) => params.delete(key));
+    ["ch", "cf", "ct", "cm", "cv", "sim"].forEach((key) => params.delete(key));
     if (!this.active) return;
-    params.set("ch", String(this.hours));
+    if (this.period === "range") { params.set("cf", this.from); params.set("ct", this.to); }
+    else params.set("ch", String(this.hours));
     params.set("cm", this.measure);
     params.set("cv", this.view);
     if (!this.simulated) params.set("sim", "0");
@@ -322,7 +418,7 @@ export class CrowdMap {
   /** Whether the last answer still covers what is on screen. */
   _covered() {
     if (!this.fetched || !this.map) return false;
-    const key = [this.hours, this.measure, this.simulated].join("|");
+    const key = [this._periodKey(), this.measure, this.simulated].join("|");
     if (this.fetched.key !== key) return false;
     if (Math.floor(Math.max(6, Math.min(11, this.map.getZoom()))) !== this.fetched.level) return false;
     const bounds = this.map.getBounds();
@@ -337,15 +433,20 @@ export class CrowdMap {
     const requestId = ++this.requestId;
     const zoom = this.map ? this.map.getZoom() : 6;
     const bbox = this.map ? this._wantedBox() : null;
-    const key = [this.hours, this.measure, this.simulated].join("|");
+    const key = [this._periodKey(), this.measure, this.simulated].join("|");
     this.loading = true;
     this.error = null;
     this.renderStatus();
     try {
       const payload = await API.getCrowdMap({
-        hours: this.hours, measure: this.measure, zoom, bbox, simulated: this.simulated,
+        ...this._periodQuery(), measure: this.measure, zoom, bbox, simulated: this.simulated,
       });
       if (requestId !== this.requestId) return;
+      // A backend from before ranges of days ignores from/to and answers
+      // with its default week: say so, do not show that week as the range.
+      if (this.period === "range" && payload.period?.kind !== "range") {
+        throw Object.assign(new Error("no ranges of days"), { outdated: true });
+      }
       this.payload = payload;
       this.fetched = { key, bbox: bbox || [-180, -90, 180, 90], level: payload.cell.zoom };
       this.scale = Scales.build(payload.scale);
@@ -353,9 +454,13 @@ export class CrowdMap {
       this._draw();
     } catch (err) {
       if (requestId !== this.requestId) return;
-      this.error = err.status === 404
-        ? "This backend does not serve the symptom reports map yet. It is an image that has to be rebuilt after an update: docker compose up -d --build backend."
-        : `Could not load the symptom reports: ${err.message}`;
+      // Back to the period the map on screen is of.
+      if (err.outdated) { this.period = "hours"; this.onChange(); }
+      this.error = err.outdated
+        ? "This backend does not serve a range of dates yet. It is an image that has to be rebuilt after an update: docker compose up -d --build backend."
+        : err.status === 404
+          ? "This backend does not serve the symptom reports map yet. It is an image that has to be rebuilt after an update: docker compose up -d --build backend."
+          : `Could not load the symptom reports: ${err.message}`;
     } finally {
       if (requestId === this.requestId) {
         this.loading = false;
@@ -558,7 +663,7 @@ export class CrowdMap {
     const requestId = ++this.cellRequestId;
     try {
       const details = await API.getCrowdCell({
-        lat: centre[1], lon: centre[0], hours: this.hours, zoom: this.payload.cell.zoom, simulated: this.simulated,
+        lat: centre[1], lon: centre[0], ...this._periodQuery(), zoom: this.payload.cell.zoom, simulated: this.simulated,
       });
       if (requestId !== this.cellRequestId) return;
       box.textContent = "";
@@ -598,7 +703,7 @@ export class CrowdMap {
     nodes.push(table);
     const size = formatLength(details.cell.approx_m);
     nodes.push(el("p", "popup-label",
-      `Scores on the VAS scale, 0 to ${details.scale_max}. An area of about ${size} × ${size}, ${CROWD_WINDOWS.find((w) => w.hours === this.hours)?.text || "the chosen period"}` +
+      `Scores on the VAS scale, 0 to ${details.scale_max}. An area of about ${size} × ${size}, ${this.periodText()}` +
       (details.last_report_at ? `; latest report ${formatWhen(details.last_report_at)}.` : ".")));
     return nodes;
   }
@@ -647,9 +752,23 @@ export class CrowdMap {
 
   renderControls() {
     const $ = this.$;
+    const range = this.period === "range";
     $("crowdWindow").querySelectorAll("button[data-hours]").forEach((button) => {
-      button.setAttribute("aria-pressed", String(Number(button.dataset.hours) === this.hours));
+      button.setAttribute("aria-pressed", String(!range && Number(button.dataset.hours) === this.hours));
     });
+    $("crowdWindow").querySelector('button[data-period="range"]').setAttribute("aria-pressed", String(range));
+    $("crowdDates").hidden = !range;
+    if (range) {
+      const last = today();
+      // Either end may be moved past the other; the other then follows it.
+      $("crowdFrom").value = this.from;
+      $("crowdFrom").max = last;
+      $("crowdTo").value = this.to;
+      $("crowdTo").max = last;
+      const days = daysBetween(this.from, this.to) + 1;
+      $("crowdDatesNote").textContent = `${days === 1 ? "One whole day" : `${wholeFormat.format(days)} whole days`}, Athens time` +
+        (this.to === last ? "; today counts up to now." : ".");
+    }
     $("crowdViewControl").querySelectorAll("button[data-crowd-view]").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.crowdView === this.view));
     });
@@ -689,10 +808,9 @@ export class CrowdMap {
     const $ = this.$;
     const list = $("crowdSummary");
     const payload = this.payload;
-    const period = CROWD_WINDOWS.find((w) => w.hours === this.hours)?.text || "the chosen period";
     $("crowdTitle").textContent = payload ? payload.measure_label : "Symptom reports";
     $("crowdSub").textContent = !payload ? (this.error ? "No data to show." : "Loading the reports…")
-      : `${reportCount(payload.reports.total)} in ${period}`;
+      : `${reportCount(payload.reports.total)} ${this.periodText(true)}`;
     list.textContent = "";
     if (!payload) return;
     const add = (term, ...content) => {
@@ -788,10 +906,10 @@ export class CrowdMap {
     if (this.error) { text = this.error; tone = "is-error"; }
     else if (this.loading && !this.payload) text = "Loading the reports…";
     else if (this.payload && !this.payload.reports.total) {
-      const period = CROWD_WINDOWS.find((w) => w.hours === this.hours)?.text || "this period";
+      const period = this.periodText(true);
       text = this.payload.simulated_available && !this.simulated
-        ? `No reports from participants in ${period}. Switch “Simulated reports” on to see the map with demonstration data.`
-        : `No symptom reports in ${period}. Reports appear here as soon as participants send them.`;
+        ? `No reports from participants ${period}. Switch “Simulated reports” on to see the map with demonstration data.`
+        : `No symptom reports ${period}.${this.period === "range" && this.to !== today() ? "" : " Reports appear here as soon as participants send them."}`;
     }
     status.textContent = text;
     status.hidden = !text;

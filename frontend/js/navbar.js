@@ -65,7 +65,7 @@ function renderHeader() {
       '<a class="brand" href="index.html" aria-label="AllergyMap: the map">' +
         BRAND_MARK +
         '<span class="brand-text"><span class="brand-name">AllergyMap</span>' +
-        '<span class="brand-tagline">Allergy and air monitoring · Greece</span></span>' +
+        '<span class="brand-tagline">Allergy and air monitoring Greece</span></span>' +
       "</a>" +
       '<button type="button" class="nav-toggle" aria-label="Menu" aria-expanded="false" aria-controls="siteNav">' +
         "<span></span><span></span><span></span>" +

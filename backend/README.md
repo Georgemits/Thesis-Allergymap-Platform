@@ -297,6 +297,7 @@ opacity.
 | Parameter | Meaning |
 |-----------|---------|
 | `hours` | The window, back from now (default 168; at most 8784) |
+| `from`, `to` | Instead of `hours`, a range of whole days, `YYYY-MM-DD`, both included, counted in Europe/Athens ("from Monday to Wednesday" is Monday 00:00 until Wednesday midnight); at most 366 days; one of the two alone is that single day. A range wins when `hours` is sent too. 400 when `to` is before `from` or `from` is after today |
 | `measure` | `overall` (default), `rhinitis`, `asthma` or `conjunctivitis`; a cell counts the reports that answered it |
 | `zoom` | The map's zoom, which decides the cell size (default 6) |
 | `bbox` | `west,south,east,north`: only the cells touching it |
@@ -309,8 +310,11 @@ carry ranges and no names), `reports` (all, real, simulated), `max_count`
 and `density_reference` (the count at which the page draws a cell solid:
 the 90th percentile of the counts, at least 5; a percentile, so that one
 very busy cell does not turn every other one faint). The last three
-describe the whole map, not only the box. `GET /api/reports/crowd/cell
-?lat=&lon=` gives one cell in full: every measure's count, mean and highest
+describe the whole map, not only the box. The answer also says which period
+it is of: `window_hours` (null for a range of days), `period` (`kind`:
+`hours` or `range`, with `from_date` and `to_date`) and the instants `from`
+and `to`. `GET /api/reports/crowd/cell
+?lat=&lon=` (with the same period parameters) gives one cell in full: every measure's count, mean and highest
 score, the work question, and the time of the last report to the hour.
 
 **Exact positions in, cells out.** Reports are stored at the position the
@@ -656,9 +660,9 @@ the administrative boundaries"; the definition carries it
 | `GET /api/env/grid` | The grid (`cells` as `[row, col, land]`, origin and cell size), the eleven `variables` with their labels, units, category and scale, the three `categories`, `regions` (the prefectures in the order of every `region_values` array: `index`, `code`, names in English and Greek, the administrative region, the label point, the area and the number of cells; with `attribution`, `source` and `note`), and `availability`: per variable, the first and last stored hour and day and how many frames there are. The page loads this once. |
 | `GET /api/env/grid/times` | The hours or days stored for one variable, oldest first. `?variable=` (required) and `?kind=hourly` (default) or `daily`. Hourly items carry `timestamp` and `is_forecast`; daily items `date`, `is_forecast` and `hours`. |
 | `GET /api/env/grid/hourly` | One hourly frame. `?variable=` and `?at=` (ISO-8601 date-time, e.g. `2026-11-06T17:00:00Z`; minutes are dropped; default now). Returns `values` (one number or null per cell, in cell order), `region_values` (`mean` and `max`, one number or null per prefecture), `timestamp`, `requested_at`, `is_forecast` (the hour is after now), `coverage`, `fetched_at`, `unit` and `scale`. 404 when nothing is stored within 3 hours before that hour. |
-| `GET /api/env/grid/daily` | One daily frame. `?variable=`, `?date=YYYY-MM-DD` (a Europe/Athens calendar day; default today) and `?stat=mean` (default; the pollen scales are defined on daily values) or `max`. Same shape as the hourly frame plus `date`, `day_start`, `hours` and `timezone`. 404 when that day is not stored. |
+| `GET /api/env/grid/daily` | One daily frame. `?variable=`, `?date=YYYY-MM-DD` (a Europe/Athens calendar day; default today) and `?stat=mean` (default; the pollen scales are defined on daily values) or `max`. Same shape as the hourly frame plus `date`, `day_start`, `hours` and `timezone`. 404 when that day is not stored. With `?to=YYYY-MM-DD` (not before `date`, at most 186 days in all) the frame is of the whole range `date`..`to`: `stat=mean` is each cell's mean of its daily means, `stat=max` its highest daily maximum, over the days that are stored. The answer then carries `to` and `days` (`asked`, `stored`, `missing`, `first_stored`, `last_stored`), `hours` is the sum of the days' hours and `is_forecast` is true when any of the days is a forecast. 404 when no day of the range is stored. |
 | `GET /api/env/grid/point` | Every variable at one point, for the details panel. `?lat=&lon=` and `?at=` as above. Returns the `cell` the point falls in (`index`, `row`, `col`, `land`, `centre`; `null` off the grid), the `region` (prefecture) that holds most of that cell, the `nearest_city` of the ten with its distance, the `nearest_station`, and `readings[variable]`: `value`, `unit`, `level` (`index` 0-4 and name on the variable's scale; null for the weather), `timestamp` and `is_forecast`, all null where nothing is stored. |
-| `GET /api/env/grid/region` | Every variable over one prefecture. `?id=` is its code (`EL300`) or its index; `?at=` as above gives one hour, `?date=YYYY-MM-DD` gives the daily means of that day. Returns the `region` and `readings[variable]`: `mean`, `max`, `cells`, `unit`, `level` (of the mean), `timestamp` or `date`, and `is_forecast`. In the daily form `max` is the highest daily mean among the cells, not the day's peak hour. 404 for an unknown prefecture, or when the grid has no prefecture layer. |
+| `GET /api/env/grid/region` | Every variable over one prefecture. `?id=` is its code (`EL300`) or its index; `?at=` as above gives one hour, `?date=YYYY-MM-DD` gives the daily means of that day. Returns the `region` and `readings[variable]`: `mean`, `max`, `cells`, `unit`, `level` (of the mean), `timestamp` or `date`, and `is_forecast`. In the daily form `max` is the highest daily mean among the cells, not the day's peak hour. `?date=` with `?to=` gives the range form: every variable's mean over the days `date`..`to`, with `to` and `days` (how many of the days are stored) in the answer and in each reading. 404 for an unknown prefecture, or when the grid has no prefecture layer. |
 
 Bad parameters are a 400 with a message. Before the collector's first grid
 pass (it runs when the collector first starts, and takes about six minutes)

@@ -595,6 +595,73 @@ COS0 = math.cos(math.radians(38.05))   # row 0
 COS1 = math.cos(math.radians(38.15))   # row 1
 
 
+class TestDailyRange(GridTestCase):
+    """`/daily` with `to`: several days reduced to one frame."""
+
+    def setUp(self):
+        super().setUp()
+        today = datetime.now(ATHENS).date()
+        self.mon, self.tue, self.wed, self.thu = (today - timedelta(days=back) for back in (5, 4, 3, 2))
+        nan = float("nan")
+        insert_daily(self.db, "dust", self.mon, [10.0, 2.0, nan, 0.0, 6.0], [20.0, 4.0, nan, 0.0, 9.0])
+        insert_daily(self.db, "dust", self.tue, [20.0, nan, nan, 0.0, 0.0], [90.0, nan, nan, 0.0, 1.0])
+        # Wednesday was not collected.
+        insert_daily(self.db, "dust", self.thu, [30.0, 4.0, nan, 3.0, 0.0], [40.0, 5.0, nan, 8.0, 0.0],
+                     is_forecast=True)
+
+    def get(self, first, last, stat="mean"):
+        return self.client.get(
+            f"/api/env/grid/daily?variable=dust&date={first.isoformat()}&to={last.isoformat()}&stat={stat}")
+
+    def test_the_mean_is_of_the_days_each_cell_has(self):
+        body = self.get(self.mon, self.thu).get_json()
+        # cell 0: (10+20+30)/3; cell 1: (2+4)/2, Tuesday has none; cell 2: never; cell 4: (6+0+0)/3
+        self.assertEqual(body["values"], [20.0, 3.0, None, 1.0, 2.0])
+        self.assertEqual((body["date"], body["to"], body["stat"]),
+                         (self.mon.isoformat(), self.thu.isoformat(), "mean"))
+        self.assertEqual(body["days"], {"asked": 4, "stored": 3, "missing": 1,
+                                        "first_stored": self.mon.isoformat(),
+                                        "last_stored": self.thu.isoformat()})
+        self.assertTrue(body["is_forecast"])           # one of its days is
+        self.assertEqual(body["hours"], 72)
+        self.assertEqual(body["coverage"], 0.8)
+        self.assertEqual(body["scale"]["name"], "eaqi_pm10")
+
+    def test_the_maximum_is_the_highest_day(self):
+        body = self.get(self.mon, self.thu, "max").get_json()
+        self.assertEqual(body["values"], [90.0, 5.0, None, 8.0, 9.0])
+        self.assertEqual(body["stat"], "max")
+
+    def test_a_shorter_range_and_a_single_day(self):
+        two = self.get(self.mon, self.tue).get_json()
+        self.assertEqual(two["values"], [15.0, 2.0, None, 0.0, 3.0])
+        self.assertEqual((two["days"]["asked"], two["days"]["stored"]), (2, 2))
+        self.assertFalse(two["is_forecast"])
+        one = self.get(self.mon, self.mon).get_json()      # the same day twice is that day
+        self.assertEqual(one["values"], [10.0, 2.0, None, 0.0, 6.0])
+        self.assertNotIn("days", one)
+        self.assertNotIn("to", one)
+
+    def test_nothing_stored_in_the_range_is_404_and_not_remembered(self):
+        response = self.get(self.wed, self.wed + timedelta(days=0))
+        self.assertEqual(response.status_code, 404)
+        empty = self.client.get(f"/api/env/grid/daily?variable=pm10&date={self.mon}&to={self.thu}")
+        self.assertEqual(empty.status_code, 404)
+        self.assertIn("from", empty.get_json()["error"])
+        insert_daily(self.db, "pm10", self.tue, [1.0] * N_CELLS, [2.0] * N_CELLS)
+        again = self.client.get(f"/api/env/grid/daily?variable=pm10&date={self.mon}&to={self.thu}")
+        self.assertEqual(again.status_code, 200)
+
+    def test_bad_ranges(self):
+        long_ago = self.mon - timedelta(days=gf.MAX_RANGE_DAYS)
+        for query in (f"date={self.tue}&to={self.mon}", f"date={self.mon}&to=wednesday",
+                      f"date={long_ago}&to={self.mon}"):
+            with self.subTest(query=query):
+                response = self.client.get(f"/api/env/grid/daily?variable=dust&{query}")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("error", response.get_json())
+
+
 def west_mean(values) -> float:
     """What regions.py should make of "West" for a full frame."""
     weights = (1.0 * COS0, 0.5 * COS0, 1.0 * COS1)
@@ -688,6 +755,18 @@ class TestRegionValuesInFrames(RegionTestCase):
         self.assertIsNone(off_grid["region"])
 
 
+class TestRegionValuesOfARange(RegionTestCase):
+    def test_a_range_of_days_is_reduced_per_prefecture(self):
+        today = datetime.now(ATHENS).date()
+        first, last = today - timedelta(days=3), today - timedelta(days=2)
+        insert_daily(self.db, "dust", first, [10.0, 2.0, 0.0, 0.0, 6.0], [1.0] * N_CELLS)
+        insert_daily(self.db, "dust", last, [20.0, 2.0, 0.0, 0.0, 0.0], [1.0] * N_CELLS)
+        body = self.client.get(f"/api/env/grid/daily?variable=dust&date={first.isoformat()}"
+                               f"&to={last.isoformat()}").get_json()
+        self.assertEqual(body["values"], [15.0, 2.0, 0.0, 0.0, 3.0])
+        self.assertEqual(body["region_values"]["mean"][0], west_mean([15.0, 2.0, 0.0, 0.0, 3.0]))
+
+
 class TestRegionEndpoint(RegionTestCase):
     def setUp(self):
         super().setUp()
@@ -757,6 +836,25 @@ class TestRegionEndpoint(RegionTestCase):
         self.assertFalse(olive["is_forecast"])
         self.assertNotIn("timestamp", olive)
         self.assertIsNone(body["readings"]["pm10"]["mean"], "no daily frame that day")
+
+    def test_a_range_of_days_reduces_the_mean_of_the_days(self):
+        today = datetime.now(ATHENS).date()
+        first, second, last = (today - timedelta(days=back) for back in (4, 3, 2))
+        insert_daily(self.db, "olive_pollen", first, [1.0, 2.0, 3.0, 4.0, 5.0], [100.0] * N_CELLS)
+        insert_daily(self.db, "olive_pollen", last, [3.0, 4.0, 5.0, 6.0, 7.0], [100.0] * N_CELLS)
+        body = self.client.get(
+            f"/api/env/grid/region?id=EL241&date={first.isoformat()}&to={last.isoformat()}").get_json()
+        self.assertEqual((body["kind"], body["date"], body["to"], body["stat"]),
+                         ("daily", first.isoformat(), last.isoformat(), "mean"))
+        self.assertEqual(body["days"], {"asked": 3, "stored": 2})
+        olive = body["readings"]["olive_pollen"]
+        self.assertEqual(olive["mean"], west_mean([2.0, 3.0, 4.0, 5.0, 6.0]))
+        self.assertEqual(olive["max"], 5.0, "the highest mean of the days among the cells")
+        self.assertEqual((olive["date"], olive["to"], olive["days"]), (first.isoformat(), last.isoformat(), 2))
+        self.assertEqual((body["readings"]["pm10"]["mean"], body["readings"]["pm10"]["days"]), (None, 0))
+        self.assertEqual(second, first + timedelta(days=1))
+        bad = self.client.get(f"/api/env/grid/region?id=EL241&date={last.isoformat()}&to={first.isoformat()}")
+        self.assertEqual(bad.status_code, 400)
 
     def test_bad_parameters(self):
         cases = (("", 400), ("id=", 400), ("id=EL999", 404), ("id=7", 404),

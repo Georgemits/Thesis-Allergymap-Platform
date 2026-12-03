@@ -103,7 +103,11 @@ Every slider runs from Low to High on the papers' scale, 0 to 12 ("zero
 corresponds to the absence of symptoms and twelve to a severe allergic
 outbreak"). The six single symptoms the form asked before are kept under
 them as optional detail, on the same scale. The answers are sent as `vas`
-(and `at_work`), the six symptoms as `symptoms`.
+(and `at_work`), the six symptoms as `symptoms`. The sliders are drawn by the
+page, not left to the browser (`.symptom-row input[type=range]` in
+`css/style.css`): a thick track with an edge, filled in the brand blue up to
+the chosen score (`report.js` sets `--fill`), and a large round handle, so
+that the bar is plain to see on the white card and easy to take hold of.
 
 **Where a report is made** (`report.js`). A report carries an exact position:
 the symptom reports map is built from where reports were made, not from
@@ -200,8 +204,8 @@ them on land) and one per prefecture, written by the collector
 | `GET /api/env/grid` | Once: the cells, the variables with the scale each is read on, the three categories, the prefectures, and what is stored |
 | `GET /api/env/grid/times?variable=&kind=hourly|daily` | Per variable: the stored hours (slider range) or days (date picker range) |
 | `GET /api/env/grid/hourly?variable=&at=` | One frame per slider position: a value per cell (`values`) and per prefecture (`region_values`); frames are kept in memory (up to 240) and the next hours are prefetched |
-| `GET /api/env/grid/daily?variable=&date=&stat=mean|max` | One frame per day in "Past days" |
-| `GET /api/env/grid/region?id=&at=` or `&date=` | On selecting a prefecture: every variable's mean over it and its highest cell |
+| `GET /api/env/grid/daily?variable=&date=&stat=mean|max` (and `&to=` for a range of days) | One frame per day, or one for a whole range of days, in "Past days" |
+| `GET /api/env/grid/region?id=&at=` or `&date=` (and `&to=`) | On selecting a prefecture: every variable's mean over it and its highest cell |
 | `GET /api/env/grid/point?lat=&lon=&at=` | On selecting a cell: every variable in it, with its level, its prefecture, the nearest collected city and the nearest station |
 | `GET /api/env/map?offset_hours=` | The ten cities' own snapshots (markers, Google's pollen index in the details) |
 | `GET /api/env/stations?variable=&at=` | With "Measuring stations" on: every station measuring the variable, its hourly mean at the slider's hour and the model's value for its cell |
@@ -263,9 +267,15 @@ map and starts collapsed.
 
 **Time.** *Hour by hour* is a slider over every stored hour of the variable —
 the recent days and the forecast (up to five days ahead) — with a play
-button (one frame every 0.9 s) and "Now". *Past days* is a date picker over
-the stored daily frames (up to six months back once the backfill has run),
-showing the day's mean or maximum.
+button (one frame every 0.9 s) and "Now". *Past days* is a pair of date
+pickers, *From* and *To*, over the stored daily frames (up to six months back
+once the backfill has run). With the same day in both it shows that day's
+mean or maximum. With a later *To* it shows the whole range as one frame: the
+mean of the daily means, or the highest daily maximum ("Period mean",
+"Period maximum"). The arrows move the day, or the whole range keeping its
+length. A range may hold days that are not stored; the status line then says
+how many, and the frame is of the others. The range is `d` and `d2` in the
+page's address.
 
 **Reading a value.** A one-line hint says how, until the first click: beside
 the map's controls on a wide screen, as a line between the map and the legend
@@ -280,8 +290,8 @@ the panel lists every factor's mean and highest cell there
 in it (`/api/env/grid/point`); a city marker does the same for the city's
 cell and adds Google's pollen index where there is one. A popup on the map
 repeats the selected variable's value. In *Past days* a prefecture's panel
-gives every factor's daily mean (with the daily maximum chosen, the selected
-variable only, from the frame itself) and a cell's panel the selected
+gives every factor's daily mean, or its mean over the chosen range of days
+(with the maximum chosen, the selected variable only, from the frame itself) and a cell's panel the selected
 variable only. Escape, the close button or a click on the sea deselects. Markers are real
 buttons (Tab reaches them, Enter or Space opens them), and the ranking list
 ("Highest first", by prefecture or by city) reaches every value without the
@@ -422,7 +432,7 @@ percentile of the counts) comes with the data, so the same count looks the
 same wherever the map is panned; the legend shows both scales.
 
 **Data.** `GET /api/reports/crowd?hours=&measure=&zoom=&bbox=&simulated=`
-returns, per cell, its centre, the number of reports and their mean and
+(or `from=&to=` in place of `hours`, for a range of whole days) returns, per cell, its centre, the number of reports and their mean and
 highest score. Reports are stored at their exact position, but the page never
 receives one. Cells follow the zoom: each level halves them, from about 14 km
 for the whole country down to about 445 m from zoom 11 on, which is the floor
@@ -432,8 +442,11 @@ screen. A click asks `/api/reports/crowd/cell` for the cell's popup: every
 question's count, mean and highest score.
 
 **Controls.** What the mean is taken of (all symptoms, rhinitis, asthma,
-conjunctivitis); the period (24 hours, 7 days, 30 days); and how the cells
-are drawn, *Heat* or *Cells*. `ch`, `cm`, `cv` and `sim` in the URL.
+conjunctivitis); the period (24 hours, 7 days, 30 days, or *Dates*: a range
+of whole days, *From* and *To*, in Athens time, opening on the last three
+days and at most 366 days long); and how the cells are drawn, *Heat* or
+*Cells*. `ch` (or `cf` and `ct` for a range of days), `cm`, `cv` and `sim`
+in the URL.
 
 **Heat is one continuous surface.** Drawing every cell as its own disc or
 square gives a speckled picture, because neighbouring cells with a few

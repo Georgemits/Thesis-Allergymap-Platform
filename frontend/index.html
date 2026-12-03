@@ -46,10 +46,20 @@
 
       <section class="panel-card" data-for="crowd" aria-labelledby="crowdWhenTitle">
         <h2 id="crowdWhenTitle" class="card-title">Period</h2>
-        <div class="segmented" role="group" aria-labelledby="crowdWhenTitle" id="crowdWindow">
+        <div class="segmented segmented-4" role="group" aria-labelledby="crowdWhenTitle" id="crowdWindow">
           <button type="button" data-hours="24" aria-pressed="false">24 hours</button>
           <button type="button" data-hours="168" aria-pressed="true">7 days</button>
           <button type="button" data-hours="720" aria-pressed="false">30 days</button>
+          <button type="button" data-period="range" aria-pressed="false" aria-controls="crowdDates">Dates</button>
+        </div>
+        <div class="control" id="crowdDates" hidden>
+          <div class="date-range">
+            <label class="date-field" for="crowdFrom"><span class="control-label">From</span>
+              <input type="date" id="crowdFrom" class="control-select" /></label>
+            <label class="date-field" for="crowdTo"><span class="control-label">To</span>
+              <input type="date" id="crowdTo" class="control-select" /></label>
+          </div>
+          <p class="panel-note" id="crowdDatesNote"></p>
         </div>
         <div class="stations-control" id="crowdSimulatedRow" hidden>
           <label class="toggle-row" for="crowdSimulated">
@@ -111,13 +121,18 @@
         </div>
 
         <div class="control" id="dailyControls" hidden>
-          <label class="control-label" for="dayInput">Day (Athens time)</label>
+          <div class="date-range">
+            <label class="date-field" for="dayInput"><span class="control-label">From</span>
+              <input type="date" id="dayInput" class="control-select" /></label>
+            <label class="date-field" for="dayToInput"><span class="control-label">To</span>
+              <input type="date" id="dayToInput" class="control-select" /></label>
+          </div>
           <div class="day-row">
             <button type="button" id="dayPrev" class="icon-button" aria-label="Previous day">‹</button>
-            <input type="date" id="dayInput" class="control-select" />
+            <p class="panel-note day-range-note" id="dayRangeNote" aria-live="polite"></p>
             <button type="button" id="dayNext" class="icon-button" aria-label="Next day">›</button>
           </div>
-          <div class="segmented segmented-2" role="group" aria-label="Daily statistic" id="statControl">
+          <div class="segmented segmented-2" role="group" aria-label="Statistic" id="statControl">
             <button type="button" data-stat="mean" aria-pressed="true">Daily mean</button>
             <button type="button" data-stat="max" aria-pressed="false">Daily maximum</button>
           </div>

@@ -51,7 +51,7 @@ backend/
     │   ├── grid_frames.py     ← the grid frames: decoding, the scales and categories, cell lookup, payloads
     │   ├── regions.py         ← one value per prefecture from a frame: area-weighted mean and highest cell
     │   ├── health_status.py   ← a city's day read against the published scales: level of the day, per-factor lines, outlook
-    │   ├── symptom_summary.py ← a participant's own reports summarised: counts, means, last week against the one before
+    │   ├── symptom_summary.py ← a participant's own reports over a period: counts, means, one figure per day, and the episodes
     │   ├── station_frames.py  ← station observations: the hour's measurement, the model value of the station's cell, agreement statistics
     │   ├── otp.py             ← 6-digit email codes: generation, keyed hashing, expiry rules
     │   ├── sessions.py        ← session tokens and their stored form
@@ -226,9 +226,9 @@ Addresses and IPs are stored hashed.
 reports as another participant. `GET /api/reports` returns only `timestamp`,
 `city`, `overall_severity` and `symptoms`; `/api/reports/heatmap` rounds
 positions to two decimals (about a kilometre). `GET /api/reports/me/summary`
-(signed in, `?days=30`, at most 365, `Cache-Control: no-store`) summarises
-the participant's own reports for the health status page; see "Health
-status" below.
+(signed in, `?days=30`, at most 365, or `?from=&to=`, `Cache-Control:
+no-store`) summarises the participant's own reports for myHealth; see "My
+symptoms" below.
 
 **Where a report was made.** The body carries `lat` and `lon`: the browser's
 position or, with `location_source: "pin"`, a pin the participant put on the
@@ -721,13 +721,50 @@ lists the cities.
 
 The status describes a place and is the same for everyone. What a day means
 for one participant is the risk score (`GET /api/profiles/me/risk`); the page
-shows both, apart, with the participant's own reports summarised by
-`GET /api/reports/me/summary` (`app/services/symptom_summary.py`): the number
-of reports and report days in the window, the mean and highest overall
-severity, the last 7 days against the 7 before (`change`), each symptom's
-mean and highest score, the symptom with the highest mean, and one figure per
-report day. It is arithmetic on that participant's reports only; days are
-Europe/Athens days.
+shows both, apart.
+
+## My symptoms (a participant's own reports over time)
+
+`GET /api/reports/me/summary` (`app/services/symptom_summary.py`) is the data
+of "My symptoms" in myHealth, the papers' "myHealth status line graph". It is
+arithmetic on that participant's reports only; days are Europe/Athens days.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `days` | The period: so many days back from today, today included (default 30, at most 365) |
+| `from`, `to` | Instead of `days`, a range of whole days, `YYYY-MM-DD`, both included; at most 366 days, not after today; one of the two alone is that single day |
+
+The answer gives the number of reports and report days in the period, the
+mean and highest overall severity, the last 7 days of the period against the
+7 before (`change`; left out for a period shorter than two weeks), each
+symptom's and each question's mean and highest score, the symptom with the
+highest mean, and `series`: one entry per day with a report, holding the mean
+of that day's reports for each of the four questions of the reports map
+(`measures`: the overall score, rhinitis, asthma, conjunctivitis), null where
+no report of the day answers one.
+
+**Episodes** (`episodes`, per question) say when symptoms started, peaked and
+dropped:
+
+- A day is a day with symptoms when its score is at or above `threshold`
+  (6 of 12, the score from which the personal model counts a bad day).
+- An episode is a run of such days. `start` is its first day, `peak` its
+  highest day (the first, when several tie), `last` its last day at or above
+  the threshold, and `dropped` the first later day with a report below it.
+- A participant does not report every day. Days without a report neither
+  start nor end an episode. When more than `episode_gap_days` (3) of them
+  pass in a row, the episode is closed at its last day with `dropped` null:
+  it is not known when the symptoms went.
+- `ongoing` is true when no drop is on record and the reports have not
+  stopped for longer than that by the last day of the period.
+- Episodes are found among the reports of the period asked for. One that the
+  edge of the period cuts shows only its part inside.
+
+`symptom_days` counts the days at or above the threshold per question, and
+`scale` is the four classes of the reports map (edges 3, 6, 9), which the
+chart draws behind the scores. The threshold and the three-day rule are
+choices of this project, not published cut-offs: the Allergymap papers name
+mild, moderate and severe symptoms on their 0-12 scale without giving limits.
 
 ## Station observations (measured PM at the monitoring stations)
 
@@ -894,7 +931,10 @@ window, the level of the day and its tie rule, coverage, the outlook, the
 local day) and the symptom summary (`test_symptom_summary.py`: the window in
 local days, a report just after midnight in Athens, the two weeks compared
 and no change claimed without both, the heaviest symptom, reports without a
-timestamp or a score), the 0-12 scale (`test_report_scale.py`: clamping, the
+timestamp or a score, a period given as two days, every question's mean of
+the day, and the episodes: start, peak and drop, the threshold itself, two
+episodes with a good day between, days without a report, a longer silence,
+an episode still running at the end of the period), the 0-12 scale (`test_report_scale.py`: clamping, the
 VAS questions in a report, the work question without work, the conversion of
 old reports and that it happens once), the symptom reports map
 (`test_crowd_map.py`: cell sizes and the privacy floor, intensity and density

@@ -148,6 +148,38 @@ class MySummaryTests(unittest.TestCase):
             with self.subTest(days=bad):
                 self.assertEqual(self.client.get(f"{SUMMARY}?days={bad}").status_code, 400)
 
+    def test_a_range_of_days_is_whole_athens_days(self):
+        today = local_date(datetime.now(timezone.utc))
+
+        def at(day, hour):
+            start, _ = local_day_bounds(day)
+            return start + timedelta(hours=hour)
+
+        monday, wednesday = today - timedelta(days=9), today - timedelta(days=7)
+        for stamp, overall in ((at(monday - timedelta(days=1), 23.5), 12),     # the night before: out
+                               (at(monday, 0.5), 8), (at(monday + timedelta(days=1), 12), 10),
+                               (at(wednesday, 23.5), 3),
+                               (at(wednesday + timedelta(days=1), 0.5), 12)):  # the next morning: out
+            self.db.reports.insert_one({"user_id": self.user_id, "timestamp": stamp, "symptoms": {},
+                                        "overall_severity": overall})
+        body = self.client.get(f"{SUMMARY}?from={monday.isoformat()}&to={wednesday.isoformat()}").get_json()
+        self.assertEqual((body["from"], body["to"], body["days"], body["reports"]),
+                         (monday.isoformat(), wednesday.isoformat(), 3, 3))
+        self.assertEqual([point["overall"] for point in body["series"]], [8.0, 10.0, 3.0])
+        self.assertEqual(body["episodes"]["overall"], [{
+            "start": monday.isoformat(), "last": (monday + timedelta(days=1)).isoformat(),
+            "peak": {"date": (monday + timedelta(days=1)).isoformat(), "score": 10.0},
+            "dropped": wednesday.isoformat(), "ongoing": False, "days": 2, "report_days": 2,
+        }])
+        self.assertEqual(body["symptom_days"]["overall"], 2)
+        one_day = self.client.get(f"{SUMMARY}?from={monday.isoformat()}").get_json()
+        self.assertEqual((one_day["days"], one_day["reports"]), (1, 1))
+        for bad in (f"from={wednesday.isoformat()}&to={monday.isoformat()}", "from=monday",
+                    f"from={(today + timedelta(days=2)).isoformat()}",
+                    f"from={(today - timedelta(days=400)).isoformat()}&to={today.isoformat()}"):
+            with self.subTest(query=bad):
+                self.assertEqual(self.client.get(f"{SUMMARY}?{bad}").status_code, 400)
+
     def test_the_answer_is_never_cached_and_carries_no_free_text(self):
         self.plant(self.user_id, 1, 4)
         response = self.client.get(SUMMARY)

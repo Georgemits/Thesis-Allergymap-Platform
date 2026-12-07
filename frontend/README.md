@@ -11,7 +11,7 @@ session cookie, which the browser only sends to the address that set it.
 | Page             | Purpose                                             |
 |-------------------|------------------------------------------------------|
 | `index.html`       | The map: the whole of Greece coloured by one variable of three categories (allergens, humidity and temperature, dust and particles), by prefecture, by 0.1° grid cell or as filled contours, hour by hour for the stored days and the forecast, or day by day for the past months; hover for values, click a prefecture, a cell or a city for every factor there; ranking; measured values from the monitoring stations on request |
-| `myhealth.html`    | myHealth: one page with five sections under tabs. *Today*: the health status of one city as a lab report (the level of the day, the next three days, every factor with its reference bands and level, and for a signed-in participant their own risk). *My symptoms*: the participant's own reports, summarised. *Symptoms and environment*: "Your forecast" (personal risk for today + 3 days) and the correlation results (the delays side by side, combinations with temperature or humidity). *Environment*: one city's charts (Chart.js) with a relative "Days" window or a custom date range. *My allergy data*: allergy profile, account (password change, sign out) and data deletion. The personal sections need sign-in |
+| `myhealth.html`    | myHealth: one page with five sections under tabs. *Today*: the health status of one city as a lab report (the level of the day, the next three days, every factor with its reference bands and level, and for a signed-in participant their own risk). *My symptoms*: the participant's own reports over time, with when the symptoms started, peaked and dropped. *Symptoms and environment*: "Your forecast" (personal risk for today + 3 days) and the correlation results (the delays side by side, combinations with temperature or humidity). *Environment*: one city's charts (Chart.js) with a relative "Days" window or a custom date range. *My allergy data*: allergy profile, account (password change, sign out) and data deletion. The personal sections need sign-in |
 | `report.html`       | Symptom report form: the daily questions of the Allergymap VAS tool and six single symptoms, all on 0-12 sliders, placed at an exact position (the browser's, shown as a pin that can be moved). Needs sign-in |
 | `health.html`, `dashboard.html`, `profile.html` | The addresses of the three pages that became myHealth (1 December 2026). Each only sends an old link on to its section (`js/moved.js`) |
 | `login.html`         | Sign in, create an account (emailed code), reset a forgotten password |
@@ -29,7 +29,8 @@ session cookie, which the browser only sends to the address that set it.
 | `map.js`           | The map page (ES module; MapLibre GL JS + the two modules above): categories and variables, views, time controls, legend, readout under the pointer, details of a prefecture, cell, city or station, ranking, markers, URL state |
 | `myhealth.js`       | The sections (tabs) of myHealth: switching, the arrow keys, the open section in the page's #fragment, and starting a section's script the first time the section is opened |
 | `moved.js`          | Sends the old addresses (`health.html`, `dashboard.html`, `profile.html`) on to `myhealth.html`, keeping the query string and the #fragment |
-| `health.js`         | myHealth, *Today* and *My symptoms*: level of the day, outlook, the panel of factors, the participant's own risk, precautions; and the summary of the participant's own reports. Draws its bars and its small chart itself (no Chart.js) |
+| `health.js`         | myHealth, *Today*: level of the day, outlook, the panel of factors, the participant's own risk, precautions. Draws its bars itself (no Chart.js) |
+| `symptoms.js`       | myHealth, *My symptoms*: the participant's own reports over a chosen period: figures, a chart of the score per day with the episodes marked (when symptoms started, peaked and dropped), the same days as a table, and a bar per question and symptom. Draws the chart itself as inline SVG (no Chart.js) |
 | `auth.js`           | The sign-in page's views and flows                            |
 | `profile.js`        | myHealth, *My allergy data*: allergy profile form (built from the API's allergen catalogue), password change, erasure |
 | `report.js`         | The VAS sliders, where the report is made (the browser's position as a movable pin on a small map, or a pin placed by hand), submission, sign-in gate |
@@ -44,7 +45,8 @@ then, at the end, `api.js`, `session.js` and the page script. The map loads
 `scales.js` and then `map.js` as an ES module (`<script type="module">`),
 which imports `mapstyle.js`, `maplayers.js` and MapLibre; myHealth loads
 `scales.js`, `myhealth.js` and then its sections' scripts (`health.js`,
-`forecast.js`, `correlations.js`, `dashboard.js`, `profile.js`). Module
+`symptoms.js`, `forecast.js`, `correlations.js`, `dashboard.js`,
+`profile.js`). Module
 scripts run after the classic ones,
 so `API`, `Session` and `Scales` exist by then. There is still no build step.
 
@@ -488,7 +490,7 @@ The page has five sections under a strip of tabs, one shown at a time:
 | Section | From | Script |
 |---------|------|--------|
 | Today | the Health status page, without the symptom summary | `health.js` |
-| My symptoms | the symptom summary of the Health status page | `health.js` |
+| My symptoms | new: the participant's reports over time (it replaced the 30-day summary of the Health status page) | `symptoms.js` |
 | Symptoms and environment | the Dashboard's "Your forecast" and correlations | `forecast.js`, `correlations.js` |
 | Environment | the Dashboard's charts | `dashboard.js` |
 | My allergy data | the My profile page | `profile.js` |
@@ -522,6 +524,57 @@ as pages of a few lines that load `js/moved.js`, which goes on to
 **The city** of *Today* is written into `?city=`; *Environment* opens on the
 same city and keeps its own selector after that.
 
+## My symptoms (a section of myHealth, `js/symptoms.js`)
+
+What the Allergymap papers call the "myHealth status line graph": the
+signed-in participant's own symptom reports over time. Its data is one
+request, `GET /api/reports/me/summary` (`backend/README.md`, "My symptoms"),
+which also finds the episodes; the script only draws.
+
+**Filters.** One row above everything it scopes: the period (the last 30
+days, 90 days or year, or *Dates*: a from-to range of whole days in Athens
+time, at most 366) and the question (all symptoms, rhinitis, asthma,
+conjunctivitis). Changing the period asks the server again, with the old
+answer left on screen, dimmed, until the new one arrives; changing the
+question only redraws, because the answer holds every question. `sp` (or
+`sf` and `st`) and `sm` in the page's address.
+
+**What is shown**, top to bottom: four figures (reports, mean score, days at
+6 or more, episodes); the chart; its legend; the episodes in words
+("Started Mon 9 Nov, peaked Sat 14 Nov at 11 / 12, dropped Sat 21 Nov");
+the same days as a table, folded; and a bar per question and symptom for
+the same period.
+
+**The chart** is inline SVG drawn by the script at the width of its box, and
+drawn again when the box changes width, so its text is the same size on a
+phone (no Chart.js). Its rules:
+
+- One dot per day with a report, at the mean of that day's reports, on the
+  0-12 scale. A 2px line joins the days; it breaks where more than three days
+  passed without a report, so that it never suggests days nobody reported.
+- The background is the four classes of the symptom reports map (0-3, 3-6,
+  6-9, 9-12) in its colours, as a light wash. They carry no clinical names.
+- The dashed line is the score from which a day counts as a day with
+  symptoms (6). It is the only dashed line: the grid is solid hairlines.
+- Each episode is a faint span over its days and a bar on the time axis; a
+  ring marks its highest day, with the score written above it. No other
+  point is labelled.
+- Dots shrink as the period grows (a year is 365 day slots), and lose their
+  white ring when they get small.
+- Date labels are every few days, or the first of each month from 100 days
+  up; a label near an edge is anchored to it so that it is not cut.
+
+**Reading a day.** Moving the pointer over the chart puts a hairline on the
+nearest report day and a note beside it: the score, the day, how many
+reports, and what the day is to an episode (its start, its peak, the day the
+symptoms dropped). The same works from the keyboard: the chart takes the
+focus, the left and right arrows (Home, End) move between report days, and
+the note is also spoken (`role="status"`). Nothing is only in the note: the
+table under the chart has every day.
+
+An episode that begins on the first day of the period reads "Started on or
+before", since the period does not show what came earlier.
+
 ## Health status ("Today" in myHealth, `js/health.js`)
 
 A section that reads like a lab report about the air of one city today. Its
@@ -546,12 +599,6 @@ yesterday's value, the current hour and the next three days.
 - **Your own day** (signed in): the personal risk score for today and the
   next days (`Session.risk()`, the same request the alert banner uses).
   Visitors get an invitation to sign in instead.
-- **My symptoms** (its own section of myHealth, signed in): a summary of the
-  participant's symptom reports in the last 30 days
-  (`GET /api/reports/me/summary`): how many, the mean and highest severity,
-  the last 7 days against the 7 before, one dot per report day, and the mean
-  of each symptom with its highest score as a tick. The chart is inline SVG,
-  not Chart.js. Visitors get an invitation to sign in instead.
 - **What you can do today**: the general precautions of the "Your forecast"
   card, listed for a group (pollen, particles) that is at moderate
   or above today or tomorrow, and the statement that none of it is medical

@@ -1,0 +1,709 @@
+/**
+ * symptoms.js — the "My symptoms" section of myHealth (myhealth.html).
+ *
+ * What the Allergymap papers call the "myHealth status line graph": the
+ * signed-in participant's own symptom reports over time. One row of filters
+ * (the period and the question) scopes everything under it:
+ *
+ * - four figures: reports, mean score, days at or above the threshold, episodes;
+ * - the chart: one dot per day with a report (the mean of that day's
+ *   reports), on the 0-12 scale of the report form. Its background is the
+ *   four classes of the symptom reports map, with the same colours. The
+ *   dashed line is the score from which a day counts as a day with symptoms
+ *   (6 of 12). A bar on the time axis marks each episode (days in a row at
+ *   or above the line), and a ring its highest day;
+ * - the episodes in words: when the symptoms started, peaked and dropped;
+ * - the same days as a table (the chart's accessible twin);
+ * - a bar per question and symptom, for the same period.
+ *
+ * Everything shown is worked out by the backend from the participant's own
+ * reports (GET /api/reports/me/summary, `app/services/symptom_summary.py`,
+ * which also states the rules for an episode). This script only draws it.
+ *
+ * The chart is drawn here as inline SVG, at the width of its box (redrawn
+ * when the box changes width), so its text stays the same size on a phone.
+ * Hovering, or the arrow keys once the chart has the focus, reads one day.
+ *
+ * The period is the last 30 / 90 / 365 days or a from-to range of whole days
+ * (Athens time). It and the question are written into the page's address
+ * (sp or sf+st, and sm).
+ *
+ * Uses api.js, session.js, scales.js and myhealth.js (the section loads the
+ * first time it is opened).
+ */
+(() => {
+  const $ = (id) => document.getElementById(id);
+  if (!$("tab-symptoms")) return;
+
+  const TIME_ZONE = "Europe/Athens";
+  //: The periods offered as buttons, in days back from today (today included).
+  const PRESET_DAYS = [30, 90, 365];
+  const DEFAULT_DAYS = 30;
+  //: The longest from-to range the backend serves.
+  const MAX_RANGE_DAYS = 366;
+  const DEFAULT_MEASURE = "overall";
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  //: The chart's geometry, in CSS pixels.
+  const CHART = {
+    height: 290,
+    heightNarrow: 240,
+    narrowBelow: 520,                                  // box width under which the chart is "narrow"
+    pad: { left: 30, right: 14, top: 26, bottom: 34 },
+    bandOpacity: 0.16,                                 // the class colours as a wash, not as blocks
+    dotRadius: 4,
+    minDotRadius: 1.6,
+    ringedFrom: 3.5,                                   // dots this large get the white ring
+    peakRing: 4,                                       // how far the peak's ring stands off its dot
+    episodeBar: 4,                                     // thickness of the bar on the time axis
+    minTickGap: 64,                                    // least distance between two date labels
+    dayTickSteps: [1, 2, 3, 5, 7, 10, 14, 21, 28],
+    monthTicksFrom: 100,                               // periods this long are labelled by month
+    edgeGuard: 22,                                     // labels this close to an edge are anchored to it
+  };
+
+  const SYMPTOM_LABELS = {
+    sneezing: "Sneezing", runny_nose: "Runny nose", itchy_eyes: "Itchy eyes",
+    cough: "Cough", skin_rash: "Skin rash", wheezing: "Wheezing",
+  };
+  //: The disease and work questions of the VAS tool (report.html).
+  const VAS_LABELS = {
+    rhinitis: "Rhinitis", asthma: "Asthma", conjunctivitis: "Conjunctivitis (eyes)",
+    work_impact: "Effect on work",
+  };
+
+  const state = {
+    period: "days",        // "days": the last `days` | "range": the days `from`..`to`
+    days: DEFAULT_DAYS,
+    from: null,            // "YYYY-MM-DD", Athens time
+    to: null,
+    measure: DEFAULT_MEASURE,
+    summary: null,
+    requestId: 0,
+    chartWidth: 0,
+  };
+
+  // ── Small helpers ────────────────────────────────────────────────────────
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+  function make(tag, attributes = {}) {
+    const node = document.createElementNS(SVG_NS, tag);
+    Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, value));
+    return node;
+  }
+
+  const tenth = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
+  const whole = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
+  const formatScore = (value) => (value === null || value === undefined ? "—" : tenth.format(value));
+  const plural = (n, word) => `${whole.format(n)} ${word}${n === 1 ? "" : "s"}`;
+
+  /** A "YYYY-MM-DD" calendar day as a Date at noon UTC (the same day everywhere). */
+  const dayOf = (iso) => new Date(`${iso}T12:00:00Z`);
+  const isDay = (text) => /^\d{4}-\d{2}-\d{2}$/.test(text || "") && !Number.isNaN(dayOf(text).getTime());
+  const daysBetween = (first, last) => Math.round((dayOf(last) - dayOf(first)) / 86400000);
+  function shiftDay(iso, days) {
+    const d = dayOf(iso);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+  const athensDay = new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
+  const today = () => athensDay.format(new Date());
+
+  const fixSept = (text) => text.replace("Sept", "Sep");
+  const formats = {
+    dayMonth: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }),
+    dayMonthYear: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }),
+    weekdayDay: new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }),
+    full: new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }),
+    month: new Intl.DateTimeFormat("en-GB", { month: "short", timeZone: "UTC" }),
+    monthYear: new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" }),
+  };
+  const format = (kind, iso) => fixSept(formats[kind].format(dayOf(iso)));
+  /** "2 Nov to 1 Dec 2026"; the first year only when the two differ. */
+  function formatSpan(first, last) {
+    if (first === last) return format("dayMonthYear", first);
+    const sameYear = first.slice(0, 4) === last.slice(0, 4);
+    return `${format(sameYear ? "dayMonth" : "dayMonthYear", first)} to ${format("dayMonthYear", last)}`;
+  }
+
+  // ── The period and the question ──────────────────────────────────────────
+  /**
+   * Make `from`..`to` a range the backend serves: both set, in order, not in
+   * the future, not too long. The end the participant did not touch gives way.
+   * @param {"from"|"to"} [edited]
+   */
+  function keepRangeValid(edited = "to") {
+    const last = today();
+    if (!isDay(state.to)) state.to = last;
+    if (!isDay(state.from)) state.from = shiftDay(state.to, -(DEFAULT_DAYS - 1));
+    if (state.to > last) state.to = last;
+    if (state.from > last) state.from = last;
+    if (state.from > state.to) {
+      if (edited === "from") state.to = state.from; else state.from = state.to;
+    }
+    if (daysBetween(state.from, state.to) + 1 > MAX_RANGE_DAYS) {
+      if (edited === "from") state.to = shiftDay(state.from, MAX_RANGE_DAYS - 1);
+      else state.from = shiftDay(state.to, -(MAX_RANGE_DAYS - 1));
+    }
+  }
+
+  function readUrl() {
+    const params = new URLSearchParams(window.location.search);
+    if (PRESET_DAYS.includes(Number(params.get("sp")))) state.days = Number(params.get("sp"));
+    if (isDay(params.get("sf")) || isDay(params.get("st"))) {
+      state.period = "range";
+      state.from = isDay(params.get("sf")) ? params.get("sf") : params.get("st");
+      state.to = isDay(params.get("st")) ? params.get("st") : params.get("sf");
+      keepRangeValid();
+    }
+    if (params.get("sm")) state.measure = params.get("sm");   // checked against the answer's questions
+  }
+
+  function writeUrl() {
+    const params = new URLSearchParams(window.location.search);
+    ["sp", "sf", "st", "sm"].forEach((key) => params.delete(key));
+    if (state.period === "range") { params.set("sf", state.from); params.set("st", state.to); }
+    else if (state.days !== DEFAULT_DAYS) params.set("sp", String(state.days));
+    if (state.measure !== DEFAULT_MEASURE) params.set("sm", state.measure);
+    const query = params.toString();
+    // The #fragment is the open section (js/myhealth.js): keep it.
+    history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
+  }
+
+  // ── Loading ──────────────────────────────────────────────────────────────
+  function showGate(message, withSignIn = false) {
+    const gate = $("symptomsGate");
+    gate.textContent = "";
+    gate.appendChild(el("p", "personal-text", message));
+    if (withSignIn) {
+      const buttons = el("div", "button-row");
+      const signIn = el("a", "btn-primary", "Sign in");
+      signIn.href = Session.signInUrl("myhealth.html#symptoms");
+      const register = el("a", "btn-secondary", "Create an account");
+      register.href = Session.signInUrl("myhealth.html#symptoms", "register");
+      buttons.append(signIn, register);
+      gate.appendChild(buttons);
+    }
+    gate.hidden = false;
+    $("symptomsContent").hidden = true;
+  }
+
+  async function load() {
+    const requestId = ++state.requestId;
+    const content = $("symptomsContent");
+    // While the new period loads, the old one stays on screen, dimmed.
+    content.classList.add("is-refreshing");
+    try {
+      const summary = await API.getMySummary(
+        state.period === "range" ? { from: state.from, to: state.to } : { days: state.days });
+      if (requestId !== state.requestId) return;
+      state.summary = summary;
+      if (!summary.measures.some((measure) => measure.key === state.measure)) state.measure = DEFAULT_MEASURE;
+      $("symptomsGate").hidden = true;
+      content.hidden = false;
+      render();
+    } catch (err) {
+      if (requestId !== state.requestId) return;
+      if (err.status === 401) {
+        showGate("Your session has ended. Sign in again to see your symptoms.", true);
+        return;
+      }
+      console.error("My symptoms:", err);
+      if (state.summary) $("timelineSub").textContent = `This period could not be loaded: ${err.message}`;
+      else showGate("Your reports could not be loaded. Reload the page to try again.");
+    } finally {
+      if (requestId === state.requestId) content.classList.remove("is-refreshing");
+    }
+  }
+
+  function changed() {
+    writeUrl();
+    renderControls();
+    load();
+  }
+
+  // ── Drawing: the controls ────────────────────────────────────────────────
+  function renderControls() {
+    const range = state.period === "range";
+    $("symPeriod").querySelectorAll("button[data-days]").forEach((button) => {
+      button.setAttribute("aria-pressed", String(!range && Number(button.dataset.days) === state.days));
+    });
+    $("symPeriod").querySelector('button[data-period="range"]').setAttribute("aria-pressed", String(range));
+    $("symDates").hidden = !range;
+    if (range) {
+      const last = today();
+      // Either end may be moved past the other; the other then follows it.
+      $("symFrom").value = state.from;
+      $("symFrom").max = last;
+      $("symTo").value = state.to;
+      $("symTo").max = last;
+    }
+  }
+
+  function renderMeasures() {
+    const box = $("symMeasure");
+    box.textContent = "";
+    state.summary.measures.forEach((measure) => {
+      const button = el("button", null, measure.label);
+      button.type = "button";
+      button.dataset.measure = measure.key;
+      button.setAttribute("aria-pressed", String(measure.key === state.measure));
+      box.appendChild(button);
+    });
+  }
+
+  // ── Drawing: figures, episodes, table, bars ──────────────────────────────
+  /** The points of the chosen question: the days that have a score for it. */
+  function pointsOf(summary, measure) {
+    return summary.series
+      .filter((point) => point[measure] !== null && point[measure] !== undefined)
+      .map((point) => ({ date: point.date, value: point[measure], reports: point.reports }));
+  }
+
+  function figure(label, value, note) {
+    const item = el("div", "figure");
+    item.append(el("dt", null, label), el("dd", "figure-value", value));
+    if (note) item.appendChild(el("dd", "figure-note", note));
+    return item;
+  }
+
+  function renderFigures(summary, points) {
+    const top = summary.scale_max;
+    const stats = state.measure === "overall" ? summary.overall : (summary.vas[state.measure] || {});
+    const episodes = summary.episodes[state.measure] || [];
+    const box = $("symFigures");
+    box.textContent = "";
+    box.appendChild(figure("Reports", whole.format(summary.reports), `on ${plural(summary.report_days, "day")}`));
+    box.appendChild(figure("Mean score", `${formatScore(stats.mean)} / ${top}`,
+      stats.max === null || stats.max === undefined ? "" : `highest ${formatScore(stats.max)}`));
+    box.appendChild(figure(`Days at ${summary.threshold} or more`, whole.format(summary.symptom_days[state.measure] || 0),
+      `of ${plural(points.length, "day")} with a score`));
+    const longest = episodes.reduce((most, episode) => Math.max(most, episode.days), 0);
+    box.appendChild(figure("Episodes", whole.format(episodes.length), episodes.length ? `the longest ${plural(longest, "day")}` : ""));
+  }
+
+  function subtitle(summary) {
+    const label = summary.measures.find((measure) => measure.key === state.measure).label;
+    let text = `${label}, ${formatSpan(summary.from, summary.to)} (${plural(summary.days, "day")}).`;
+    const overall = summary.overall;
+    if (state.measure === "overall" && overall.last_7_days !== null && overall.last_7_days !== undefined) {
+      text += ` Last 7 days of the period: ${formatScore(overall.last_7_days)} / ${summary.scale_max}`;
+      if (overall.change !== null && overall.change !== undefined) {
+        text += overall.change === 0 ? ", the same as the 7 days before."
+          : `, ${overall.change > 0 ? "▲" : "▼"} ${formatScore(Math.abs(overall.change))} against the 7 days before.`;
+      } else text += ".";
+    }
+    return text;
+  }
+
+  /** How an episode ended, in words. */
+  function endingOf(episode, summary) {
+    if (episode.dropped) return `Dropped ${format("weekdayDay", episode.dropped)}`;
+    if (episode.ongoing) return summary.to === today() ? "Not over yet" : "Not over by the end of the period";
+    return `No report after ${format("weekdayDay", episode.last)}`;
+  }
+
+  function renderEpisodes(summary) {
+    const episodes = summary.episodes[state.measure] || [];
+    const list = $("episodeList");
+    list.textContent = "";
+    $("episodesTitle").textContent = episodes.length
+      ? `When your symptoms started, peaked and dropped: ${plural(episodes.length, "episode")}`
+      : "When your symptoms started, peaked and dropped";
+    $("episodesEmpty").hidden = episodes.length > 0;
+    $("episodesEmpty").textContent = `No day at ${summary.threshold} or more in this period, so no episode.`;
+    episodes.forEach((episode) => {
+      const item = el("li", "episode");
+      const steps = el("div", "episode-steps");
+      // An episode on the first day of the period may be older than the period shows.
+      [[episode.start === summary.from ? "Started on or before" : "Started", format("weekdayDay", episode.start)],
+        ["Peaked", `${format("weekdayDay", episode.peak.date)}, at ${formatScore(episode.peak.score)} / ${summary.scale_max}`],
+      ].forEach(([word, when]) => {
+        const step = el("span", "episode-step");
+        step.append(el("span", "episode-word", word), ` ${when}`);
+        steps.appendChild(step);
+      });
+      steps.appendChild(el("span", episode.dropped ? "episode-step" : "episode-step is-open", endingOf(episode, summary)));
+      item.append(steps, el("span", "episode-length",
+        `${plural(episode.days, "day")}${episode.report_days < episode.days ? `, ${whole.format(episode.report_days)} with a report` : ""}`));
+      list.appendChild(item);
+    });
+    $("episodeNote").textContent =
+      `An episode is days in a row at ${summary.threshold} or more of ${summary.scale_max}. It starts on the first such day, ` +
+      "peaks on its highest day and has dropped on the first later day with a report below that score. Days without a report " +
+      `do not end it, unless more than ${summary.episode_gap_days} pass in a row: then it is closed with no drop on record.`;
+  }
+
+  function renderTable(summary) {
+    const head = $("timelineTable").tHead.rows[0];
+    head.textContent = "";
+    ["Day", "Reports", ...summary.measures.map((measure) => measure.label)].forEach((title, index) => {
+      const cell = el("th", index ? "is-number" : null, title);
+      cell.scope = "col";
+      head.appendChild(cell);
+    });
+    const body = $("timelineTable").tBodies[0];
+    body.textContent = "";
+    summary.series.forEach((point) => {
+      const row = el("tr");
+      const day = el("th", null, format("weekdayDay", point.date));
+      day.scope = "row";
+      row.append(day, el("td", "is-number", whole.format(point.reports)),
+        ...summary.measures.map((measure) => el("td", "is-number", formatScore(point[measure.key]))));
+      body.appendChild(row);
+    });
+  }
+
+  function renderBars(summary) {
+    const top = summary.scale_max;
+    const bars = $("symptomBars");
+    bars.textContent = "";
+    // The disease questions first (only once a report has answered them),
+    // then the six symptoms.
+    const answered = Object.keys(VAS_LABELS)
+      .filter((key) => summary.vas && summary.vas[key] && summary.vas[key].n > 0)
+      .map((key) => [key, summary.vas[key]]);
+    [...answered, ...Object.entries(summary.symptoms)].forEach(([key, stats]) => {
+      const row = el("li", "symptom-bar-row");
+      const track = el("span", "symptom-track");
+      track.setAttribute("aria-hidden", "true");
+      const fill = el("span", "symptom-fill");
+      fill.style.width = `${Math.max(0, Math.min(100, ((stats.mean || 0) / top) * 100))}%`;
+      track.appendChild(fill);
+      if (stats.max) {
+        const peak = el("span", "symptom-peak");
+        peak.style.left = `${Math.max(0, Math.min(100, (stats.max / top) * 100))}%`;
+        track.appendChild(peak);
+      }
+      const value = el("span", "symptom-value", formatScore(stats.mean));
+      value.title = stats.max === null || stats.max === undefined ? "" : `highest ${formatScore(stats.max)}`;
+      row.append(el("span", "symptom-name", VAS_LABELS[key] || SYMPTOM_LABELS[key] || key), track, value);
+      bars.appendChild(row);
+    });
+    const strongest = summary.top_symptom;
+    $("barsNote").textContent = `Bars: mean score of each question and symptom in this period, 0 to ${top}; the tick is the highest score reported.` +
+      (strongest ? ` Strongest symptom: ${SYMPTOM_LABELS[strongest] || strongest}, mean ${formatScore(summary.symptoms[strongest].mean)} / ${top}.` : "");
+  }
+
+  // ── Drawing: the chart ───────────────────────────────────────────────────
+  /** Where the date labels go: every so many days, or at the months' first days. */
+  function dateTicks(summary, pxPerDay) {
+    const ticks = [];
+    if (summary.days >= CHART.monthTicksFrom) {
+      const every = Math.max(1, Math.ceil(CHART.minTickGap / (30 * pxPerDay)));
+      let months = 0;
+      for (let i = 0; i < summary.days; i += 1) {
+        const iso = shiftDay(summary.from, i);
+        if (!iso.endsWith("-01")) continue;
+        if (months % every === 0) {
+          ticks.push({ iso, label: format(iso.slice(5, 7) === "01" || !ticks.length ? "monthYear" : "month", iso) });
+        }
+        months += 1;
+      }
+      return ticks;
+    }
+    const step = CHART.dayTickSteps.find((days) => days * pxPerDay >= CHART.minTickGap)
+      || CHART.dayTickSteps[CHART.dayTickSteps.length - 1];
+    for (let i = 0; i < summary.days; i += step) {
+      const iso = shiftDay(summary.from, i);
+      ticks.push({ iso, label: format("dayMonth", iso) });
+    }
+    return ticks;
+  }
+
+  /** What a day is to the episodes, in words (for the readout). */
+  function roleOf(date, episodes) {
+    for (const episode of episodes) {
+      if (date === episode.dropped) return "Symptoms dropped: the episode is over";
+      if (date < episode.start || date > episode.last) continue;
+      const parts = [];
+      if (date === episode.start) parts.push("start");
+      if (date === episode.peak.date) parts.push("peak");
+      return parts.length ? `The ${parts.join(" and ")} of an episode` : "In an episode";
+    }
+    return "";
+  }
+
+  function readoutText(point, summary, role) {
+    const reports = point.reports === 1 ? "1 report" : `mean of ${whole.format(point.reports)} reports`;
+    return `${format("full", point.date)}: ${formatScore(point.value)} of ${summary.scale_max}, ${reports}.${role ? ` ${role}.` : ""}`;
+  }
+
+  function renderChart() {
+    const box = $("timeline");
+    const summary = state.summary;
+    if (!summary) return;
+    const points = pointsOf(summary, state.measure);
+    const episodes = summary.episodes[state.measure] || [];
+    box.textContent = "";
+    state.chartWidth = Math.floor(box.clientWidth);
+    if (!points.length) {
+      box.appendChild(el("p", "timeline-empty", summary.reports
+        ? "No report of this period answers this question. The form has asked it since December 2026."
+        : "No reports in this period."));
+      return;
+    }
+
+    const width = Math.max(260, state.chartWidth);
+    const height = width < CHART.narrowBelow ? CHART.heightNarrow : CHART.height;
+    const { pad } = CHART;
+    const plot = { width: width - pad.left - pad.right, height: height - pad.top - pad.bottom };
+    const top = summary.scale_max;
+    const lastIndex = Math.max(1, summary.days - 1);
+    const pxPerDay = plot.width / lastIndex;
+    const x = (iso) => pad.left + (summary.days === 1 ? plot.width / 2 : (daysBetween(summary.from, iso) / lastIndex) * plot.width);
+    const y = (value) => pad.top + (1 - value / top) * plot.height;
+    const baseline = pad.top + plot.height;
+    const scale = Scales.build(summary.scale);
+
+    const svg = make("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "timeline-chart", role: "group", tabindex: "0" });
+    const label = summary.measures.find((measure) => measure.key === state.measure).label;
+    svg.setAttribute("aria-label",
+      `${label} on ${plural(points.length, "day")} between ${formatSpan(summary.from, summary.to)}; ` +
+      `${plural(episodes.length, "episode")}. Use the left and right arrow keys to read a day. The same days are in the table under the chart.`);
+
+    // The classes of the reports map, as a wash behind everything.
+    const bounds = [0, ...scale.edges, top];
+    scale.colours.forEach((colour, index) => {
+      svg.appendChild(make("rect", {
+        x: pad.left, width: plot.width, y: y(bounds[index + 1]), height: y(bounds[index]) - y(bounds[index + 1]),
+        fill: colour, "fill-opacity": CHART.bandOpacity, class: "timeline-band",
+      }));
+    });
+    // The scale: a hairline and a number at every class edge.
+    bounds.forEach((value) => {
+      if (value !== summary.threshold) {
+        svg.appendChild(make("line", { x1: pad.left, x2: pad.left + plot.width, y1: y(value), y2: y(value), class: "chart-grid" }));
+      }
+      const tick = make("text", { x: pad.left - 7, y: y(value) + 4, class: "timeline-tick", "text-anchor": "end" });
+      tick.textContent = String(value);
+      svg.appendChild(tick);
+    });
+    // The dates.
+    dateTicks(summary, pxPerDay).forEach((tick) => {
+      const at = x(tick.iso);
+      svg.appendChild(make("line", { x1: at, x2: at, y1: baseline, y2: baseline + 4, class: "chart-grid" }));
+      const anchor = at > width - pad.right - CHART.edgeGuard ? "end" : at < pad.left + CHART.edgeGuard ? "start" : "middle";
+      const text = make("text", { x: at, y: baseline + 20, class: "timeline-tick", "text-anchor": anchor });
+      text.textContent = tick.label;
+      svg.appendChild(text);
+    });
+
+    // The episodes: a light span over their days and a bar on the time axis.
+    const half = Math.min(pxPerDay / 2, 14);
+    episodes.forEach((episode) => {
+      const from = Math.max(pad.left, x(episode.start) - half);
+      const to = Math.min(pad.left + plot.width, x(episode.last) + half);
+      svg.appendChild(make("rect", { x: from, width: Math.max(2, to - from), y: pad.top, height: plot.height, class: "timeline-episode" }));
+      svg.appendChild(make("rect", {
+        x: from, width: Math.max(2, to - from), y: baseline - CHART.episodeBar / 2, height: CHART.episodeBar,
+        rx: CHART.episodeBar / 2, class: "timeline-episode-bar",
+      }));
+    });
+    // From this score up a day is a day with symptoms.
+    svg.appendChild(make("line", {
+      x1: pad.left, x2: pad.left + plot.width, y1: y(summary.threshold), y2: y(summary.threshold), class: "timeline-threshold",
+    }));
+
+    // The line joins report days; it breaks where too many days passed without one.
+    let run = [];
+    const flush = () => {
+      if (run.length > 1) {
+        svg.appendChild(make("polyline", {
+          points: run.map((point) => `${x(point.date).toFixed(1)},${y(point.value).toFixed(1)}`).join(" "), class: "timeline-line",
+        }));
+      }
+      run = [];
+    };
+    points.forEach((point, index) => {
+      if (index && daysBetween(points[index - 1].date, point.date) - 1 > summary.episode_gap_days) flush();
+      run.push(point);
+    });
+    flush();
+
+    const radius = Math.max(CHART.minDotRadius, Math.min(CHART.dotRadius, pxPerDay * 0.42));
+    points.forEach((point) => {
+      svg.appendChild(make("circle", {
+        cx: x(point.date).toFixed(1), cy: y(point.value).toFixed(1), r: radius,
+        class: radius >= CHART.ringedFrom ? "timeline-dot is-ringed" : "timeline-dot",
+      }));
+    });
+    // The highest day of each episode: a ring, and its score written above it.
+    episodes.forEach((episode) => {
+      const cx = x(episode.peak.date);
+      const cy = y(episode.peak.score);
+      svg.appendChild(make("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: radius + CHART.peakRing, class: "timeline-peak" }));
+      const anchor = cx > width - pad.right - CHART.edgeGuard ? "end" : cx < pad.left + CHART.edgeGuard ? "start" : "middle";
+      const text = make("text", { x: cx, y: cy - radius - CHART.peakRing - 5, class: "timeline-label", "text-anchor": anchor });
+      text.textContent = formatScore(episode.peak.score);
+      svg.appendChild(text);
+    });
+
+    // Reading one day: a hairline at the nearest report day, and a note.
+    const cross = make("line", { y1: pad.top, y2: baseline, class: "timeline-cross" });
+    const focus = make("circle", { r: radius + 3, class: "timeline-focus" });
+    cross.style.display = "none";
+    focus.style.display = "none";
+    svg.append(cross, focus);
+    const note = el("div", "timeline-readout");
+    note.hidden = true;
+    const spoken = el("p", "visually-hidden");
+    spoken.setAttribute("role", "status");
+    let current = -1;
+
+    function show(index, announce = false) {
+      current = index;
+      const point = points[index];
+      const cx = x(point.date);
+      cross.setAttribute("x1", cx);
+      cross.setAttribute("x2", cx);
+      focus.setAttribute("cx", cx);
+      focus.setAttribute("cy", y(point.value));
+      cross.style.display = "";
+      focus.style.display = "";
+      const role = roleOf(point.date, episodes);
+      note.textContent = "";
+      note.append(
+        el("span", "timeline-readout-value", `${formatScore(point.value)} / ${top}`),
+        el("span", "timeline-readout-day", format("weekdayDay", point.date)),
+        el("span", "timeline-readout-note", point.reports === 1 ? "1 report" : `mean of ${whole.format(point.reports)} reports`));
+      if (role) note.appendChild(el("span", "timeline-readout-note", role));
+      note.hidden = false;
+      // Beside the day, on the side that has room; never over its dot.
+      const onLeft = cx > width / 2;
+      note.style.left = onLeft ? "" : `${Math.round(cx + 14)}px`;
+      note.style.right = onLeft ? `${Math.round(width - cx + 14)}px` : "";
+      note.style.top = `${Math.round(Math.max(4, Math.min(height - 96, y(point.value) - 30)))}px`;
+      if (announce) spoken.textContent = readoutText(point, summary, role);
+    }
+    function hide() {
+      current = -1;
+      cross.style.display = "none";
+      focus.style.display = "none";
+      note.hidden = true;
+    }
+    function nearest(clientX) {
+      const at = clientX - svg.getBoundingClientRect().left;
+      let best = 0;
+      points.forEach((point, index) => {
+        if (Math.abs(x(point.date) - at) < Math.abs(x(points[best].date) - at)) best = index;
+      });
+      return best;
+    }
+    svg.addEventListener("pointermove", (event) => show(nearest(event.clientX)));
+    svg.addEventListener("pointerdown", (event) => show(nearest(event.clientX)));
+    svg.addEventListener("pointerleave", () => { if (document.activeElement !== svg) hide(); });
+    svg.addEventListener("blur", hide);
+    svg.addEventListener("keydown", (event) => {
+      const moves = { ArrowLeft: current < 0 ? points.length - 1 : current - 1, ArrowRight: current < 0 ? 0 : current + 1,
+        Home: 0, End: points.length - 1 };
+      if (event.key === "Escape") { hide(); return; }
+      if (!(event.key in moves)) return;
+      event.preventDefault();
+      show(Math.max(0, Math.min(points.length - 1, moves[event.key])), true);
+    });
+
+    box.append(svg, note, spoken);
+  }
+
+  function renderLegend(summary) {
+    const scale = Scales.build(summary.scale);
+    const bounds = [0, ...scale.edges, summary.scale_max];
+    const list = $("timelineLegend");
+    list.textContent = "";
+    const item = (keyClass, text, colour) => {
+      const row = el("li");
+      const key = el("span", `legend-key ${keyClass}`);
+      key.setAttribute("aria-hidden", "true");
+      if (colour) key.style.background = colour;
+      row.append(key, el("span", null, text));
+      list.appendChild(row);
+    };
+    item("is-line", "Your score on a day with a report (the mean, when there are several)");
+    item("is-threshold", `${summary.threshold} or more: a day with symptoms`);
+    item("is-episode", "An episode");
+    item("is-peak", "Its highest day");
+    scale.colours.forEach((colour, index) => item("is-band", `${bounds[index]} to ${bounds[index + 1]}`, colour));
+    $("legendNote").textContent = "The four bands are the classes of the symptom reports map, with its colours. " +
+      `The line breaks where more than ${plural(summary.episode_gap_days, "day")} passed without a report.`;
+  }
+
+  function render() {
+    const summary = state.summary;
+    renderControls();
+    renderMeasures();
+    const points = pointsOf(summary, state.measure);
+    const empty = !summary.reports;
+    $("timelineSub").textContent = subtitle(summary);
+    $("symptomsEmpty").hidden = !empty;
+    ["symFigures", "timeline", "timelineLegendBox", "episodesBox", "timelineTableBox", "barsCard"].forEach((id) => {
+      $(id).hidden = empty;
+    });
+    if (empty) return;
+    renderFigures(summary, points);
+    renderChart();
+    renderLegend(summary);
+    renderEpisodes(summary);
+    renderTable(summary);
+    renderBars(summary);
+  }
+
+  // ── Events ───────────────────────────────────────────────────────────────
+  $("symPeriod").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-days], button[data-period]");
+    if (!button) return;
+    if (button.dataset.period === "range") {
+      if (state.period === "range") return;
+      state.period = "range";
+      // Open on the days that were on screen.
+      if (state.summary) { state.from = state.summary.from; state.to = state.summary.to; }
+      keepRangeValid();
+    } else {
+      state.period = "days";
+      state.days = Number(button.dataset.days);
+    }
+    changed();
+  });
+  const onDate = (edited) => (event) => {
+    if (!isDay(event.target.value)) return;      // cleared, or still being typed
+    state[edited] = event.target.value;
+    keepRangeValid(edited);
+    changed();
+  };
+  $("symFrom").addEventListener("change", onDate("from"));
+  $("symTo").addEventListener("change", onDate("to"));
+  $("symMeasure").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-measure]");
+    if (!button || button.dataset.measure === state.measure) return;
+    state.measure = button.dataset.measure;
+    writeUrl();
+    render();                                    // the answer on screen has every question
+  });
+  // The chart is drawn at the width of its box: draw it again when that changes.
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      const box = $("timeline");
+      if (state.summary && !box.hidden && box.clientWidth && Math.floor(box.clientWidth) !== state.chartWidth) renderChart();
+    }).observe($("timeline"));
+  }
+
+  async function init() {
+    const user = await Session.current();
+    if (!user) {
+      showGate("Sign in to see your symptoms over time: when they started, peaked and dropped, how strong they were, and how each question and symptom scored.", true);
+      return;
+    }
+    readUrl();
+    renderControls();
+    await load();
+  }
+
+  MyHealth.onFirstShow("symptoms", () => init().catch((err) => {
+    console.error("My symptoms:", err);
+    showGate("Your reports could not be loaded. Reload the page to try again.");
+  }));
+})();

@@ -1,9 +1,9 @@
 /**
- * health.js — the "Today" and "My symptoms" sections of myHealth (myhealth.html).
+ * health.js — the "Today" section of myHealth (myhealth.html).
  *
  * "Today" is the health status: it reads like a lab report about the air of
- * one city today. "My symptoms" is the summary of the participant's own
- * reports. Each loads the first time its section is opened (js/myhealth.js).
+ * one city today. It loads the first time the section is opened
+ * (js/myhealth.js).
  *
  * The status is one public request, GET /api/status?city=… (backend/app/services/
  * health_status.py): for every environmental factor the day's mean, the
@@ -25,11 +25,6 @@
  *    for a visitor, an invitation to sign in;
  * 5. general precautions that follow from today's levels;
  * 6. how the figures are worked out, and their sources.
- *
- * "My symptoms" shows a summary of the symptoms the participant reported in
- * the last 30 days (GET /api/reports/me/summary): how many reports, the mean
- * severity, the last week against the one before, a small chart of the
- * report days and a bar per question and symptom.
  *
  * Rules the page keeps:
  * - A level is only ever a published word (AAAAI/NAB for pollen, European
@@ -53,17 +48,7 @@
 
   const TIME_ZONE = "Europe/Athens";
   const DEFAULT_CITY = "Athens";
-  const SUMMARY_DAYS = 30;
   const GROUP_LABELS = { pollen: "Pollen", particles: "Dust and particles", weather: "Weather" };
-  const SYMPTOM_LABELS = {
-    sneezing: "Sneezing", runny_nose: "Runny nose", itchy_eyes: "Itchy eyes",
-    cough: "Cough", skin_rash: "Skin rash", wheezing: "Wheezing",
-  };
-  //: The disease and work questions of the VAS tool (report.html).
-  const VAS_LABELS = {
-    rhinitis: "Rhinitis", asthma: "Asthma", conjunctivitis: "Conjunctivitis (eyes)",
-    work_impact: "Effect on work",
-  };
   //: Allergy-profile keys -> the factors of this page they stand for.
   const PROFILE_TO_FACTORS = { saharan_dust: ["dust"], particulates: ["pm10", "pm2_5"] };
   //: General precautions, the same texts as the forecast card on the dashboard.
@@ -538,133 +523,6 @@
     return block;
   }
 
-  /** The reports' overall severity over the window, one dot per report day. */
-  function severityChart(summary) {
-    const width = 320;
-    const height = 84;
-    const pad = { left: 22, right: 6, top: 8, bottom: 16 };
-    const svgNs = "http://www.w3.org/2000/svg";
-    const make = (tag, attributes) => {
-      const node = document.createElementNS(svgNs, tag);
-      Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, value));
-      return node;
-    };
-    const from = dayOf(summary.from).getTime();
-    const to = dayOf(summary.to).getTime();
-    const top = summary.scale_max || 12;
-    const x = (iso) => pad.left + ((dayOf(iso).getTime() - from) / Math.max(1, to - from)) * (width - pad.left - pad.right);
-    const y = (value) => pad.top + (1 - value / top) * (height - pad.top - pad.bottom);
-
-    const svg = make("svg", { viewBox: `0 0 ${width} ${height}`, class: "severity-chart", role: "img" });
-    svg.setAttribute("aria-label",
-      `Overall severity of your reports on ${summary.report_days} days between ${fixSept(dayMonth.format(dayOf(summary.from)))} and ` +
-      `${fixSept(dayMonth.format(dayOf(summary.to)))}: mean ${formatValue(summary.overall.mean)}, highest ${formatValue(summary.overall.max)} of ${top}.`);
-    [0, top / 2, top].forEach((tick) => {
-      svg.appendChild(make("line", { x1: pad.left, x2: width - pad.right, y1: y(tick), y2: y(tick), class: "chart-grid" }));
-      const label = make("text", { x: pad.left - 5, y: y(tick) + 3, class: "chart-tick", "text-anchor": "end" });
-      label.textContent = String(tick);
-      svg.appendChild(label);
-    });
-    const points = summary.series.filter((point) => point.overall !== null && point.overall !== undefined);
-    if (points.length > 1) {
-      svg.appendChild(make("polyline", {
-        points: points.map((point) => `${x(point.date).toFixed(1)},${y(point.overall).toFixed(1)}`).join(" "),
-        class: "chart-line",
-      }));
-    }
-    points.forEach((point) => {
-      const dot = make("circle", { cx: x(point.date).toFixed(1), cy: y(point.overall).toFixed(1), r: 2.6, class: "chart-dot" });
-      const title = document.createElementNS(svgNs, "title");
-      title.textContent = `${fixSept(dayMonth.format(dayOf(point.date)))}: ${formatValue(point.overall)} of ${top}`;
-      dot.appendChild(title);
-      svg.appendChild(dot);
-    });
-    const start = make("text", { x: pad.left, y: height - 3, class: "chart-tick" });
-    start.textContent = fixSept(dayMonth.format(dayOf(summary.from)));
-    const end = make("text", { x: width - pad.right, y: height - 3, class: "chart-tick", "text-anchor": "end" });
-    end.textContent = "today";
-    svg.append(start, end);
-    return svg;
-  }
-
-  /** One headline figure: a label, the figure (or a word) and a line under it. */
-  function figure(label, value, note, isText = false) {
-    const item = el("div", "figure");
-    item.append(el("dt", null, label), el("dd", isText ? "figure-value is-text" : "figure-value", value));
-    if (note) item.appendChild(el("dd", "figure-note", note));
-    return item;
-  }
-
-  function symptomsBlock(summary) {
-    const block = el("div", "personal-block");
-    block.appendChild(el("h3", "subhead", `Your symptoms, last ${summary?.days || SUMMARY_DAYS} days`));
-    const reportLink = () => {
-      const link = el("a", "btn-secondary btn-small", "Report today's symptoms");
-      link.href = "report.html";
-      return link;
-    };
-    if (!summary) {
-      block.append(el("p", "personal-text", "Your reports could not be loaded right now."), reportLink());
-      return block;
-    }
-    if (!summary.reports) {
-      block.append(el("p", "personal-text",
-        "No symptom reports in this period. A report takes a minute, and ten report days are what the forecast needs to learn what affects you."),
-      reportLink());
-      return block;
-    }
-
-    const top = summary.scale_max || 12;
-    const figures = el("dl", "figures");
-    figures.appendChild(figure("Reports", String(summary.reports),
-      `on ${summary.report_days} day${summary.report_days === 1 ? "" : "s"}`));
-    figures.appendChild(figure("Mean severity", `${formatValue(summary.overall.mean)} / ${top}`,
-      `highest ${formatValue(summary.overall.max)}`));
-    const week = summary.overall.last_7_days;
-    const change = summary.overall.change;
-    let weekNote = "no reports in the 7 days before";
-    if (change !== null && change !== undefined) {
-      weekNote = change === 0 ? "the same as the 7 days before"
-        : `${change > 0 ? "▲" : "▼"} ${formatValue(Math.abs(change))} against the 7 days before`;
-    }
-    figures.appendChild(figure("Last 7 days", week === null || week === undefined ? "no reports" : `${formatValue(week)} / ${top}`,
-      week === null || week === undefined ? "" : weekNote));
-    if (summary.top_symptom) {
-      figures.appendChild(figure("Strongest symptom", SYMPTOM_LABELS[summary.top_symptom] || summary.top_symptom,
-        `mean ${formatValue(summary.symptoms[summary.top_symptom].mean)} / ${top}`, true));
-    }
-    block.appendChild(figures);
-    block.appendChild(severityChart(summary));
-
-    const bars = el("ul", "symptom-bars");
-    // The disease questions first (only once a report has answered them),
-    // then the six symptoms.
-    const answered = Object.keys(VAS_LABELS)
-      .filter((key) => summary.vas && summary.vas[key] && summary.vas[key].n > 0)
-      .map((key) => [key, summary.vas[key]]);
-    [...answered, ...Object.entries(summary.symptoms)].forEach(([key, stats]) => {
-      const row = el("li", "symptom-bar-row");
-      const track = el("span", "symptom-track");
-      track.setAttribute("aria-hidden", "true");
-      const fill = el("span", "symptom-fill");
-      fill.style.width = `${Math.max(0, Math.min(100, ((stats.mean || 0) / top) * 100))}%`;
-      track.appendChild(fill);
-      if (stats.max) {
-        const peak = el("span", "symptom-peak");
-        peak.style.left = `${Math.max(0, Math.min(100, (stats.max / top) * 100))}%`;
-        track.appendChild(peak);
-      }
-      const value = el("span", "symptom-value", stats.mean === null || stats.mean === undefined ? "—" : formatValue(stats.mean));
-      value.title = stats.max === null || stats.max === undefined ? "" : `highest ${formatValue(stats.max)}`;
-      row.append(el("span", "symptom-name", VAS_LABELS[key] || SYMPTOM_LABELS[key] || key), track, value);
-      bars.appendChild(row);
-    });
-    block.appendChild(bars);
-    block.appendChild(el("p", "fine-print", `Bars: mean score of each question and symptom, 0 to ${top}; the tick is the highest score reported.`));
-    block.appendChild(reportLink());
-    return block;
-  }
-
   /** For a visitor: what signing in adds to a section, and the way in. */
   function invitation(box, message, section) {
     box.textContent = "";
@@ -692,18 +550,6 @@
       "Your risk is a score from 0 to 100 for your own allergens (50 or more is a high-risk day); it is not the level of the day above, which is the same for everyone. Only you can see this section."));
   }
 
-  /** "My symptoms": the summary of the participant's own reports. */
-  async function loadSymptoms() {
-    const box = $("symptomsBody");
-    const user = await Session.current();
-    if (!user) {
-      invitation(box, "Sign in to see the symptoms you reported: how many reports, how strong, and whether the last week was better or worse than the one before.", "symptoms");
-      return;
-    }
-    const summary = await API.getMySummary(SUMMARY_DAYS).catch(() => null);
-    box.textContent = "";
-    box.appendChild(symptomsBlock(summary));
-  }
 
   // ── City ─────────────────────────────────────────────────────────────────
   function setCities(cities) {
@@ -762,9 +608,5 @@
   MyHealth.onFirstShow("today", () => init().catch((err) => {
     console.error("Health page:", err);
     showError("The page could not be loaded. Reload it; if it persists, the app may have been updated while this page was open.");
-  }));
-  MyHealth.onFirstShow("symptoms", () => loadSymptoms().catch((err) => {
-    console.error("Health page, symptoms section:", err);
-    $("symptomsBody").textContent = "Your reports could not be loaded. Reload the page to try again.";
   }));
 })();

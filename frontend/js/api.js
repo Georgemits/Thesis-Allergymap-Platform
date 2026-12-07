@@ -132,13 +132,16 @@ const API = (() => {
       request(`/api/correlations/me${query({ symptom, lag_hours: lagHours, days })}`),
 
     /**
-     * A summary of the signed-in participant's own symptom reports over the
-     * last `days` days: how many, the mean and highest overall severity, the
-     * last 7 days against the 7 before, each symptom's mean, and one point
-     * per report day (the health status page).
-     * @param {number} [days=30] 1 to 365
+     * The signed-in participant's own symptom reports over a period,
+     * summarised: how many, the mean and highest scores, the last 7 days
+     * against the 7 before, each symptom's mean, one point per report day
+     * for every question, and when the symptoms started, peaked and dropped
+     * (`episodes`). For "My symptoms" in myHealth.
+     * @param {{days?: number, from?: string, to?: string}} [period] the last
+     *   `days` days (1 to 365, default 30), or the whole days `from`..`to`
+     *   ("YYYY-MM-DD", Athens time, both included, at most 366).
      */
-    getMySummary: (days = 30) => request(`/api/reports/me/summary${query({ days })}`),
+    getMySummary: ({ days, from, to } = {}) => request(`/api/reports/me/summary${query({ days, from, to })}`),
 
     // ── Public data ────────────────────────────────────────────────────────
     /** The allergen catalogue + severity scale, and the collected cities. */

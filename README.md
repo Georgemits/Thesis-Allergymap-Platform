@@ -116,7 +116,8 @@ th-allergymap/
 │   ├── index.html             ← Main page: the map of Greece by prefecture, grid cell or contours; allergens,
 │   │                            humidity and temperature, dust and particles; hour by hour or day by day
 │   ├── myhealth.html          ← myHealth, five sections under tabs: Today (health status of a city as a lab
-│   │                            report, plus your own risk), My symptoms, Symptoms and environment (personal
+│   │                            report, plus your own risk), My symptoms (your reports over time: when they
+│   │                            started, peaked and dropped), Symptoms and environment (personal
 │   │                            forecast, correlations), Environment (charts, date-range picker), My allergy
 │   │                            data (allergy profile and account settings)
 │   ├── report.html            ← Form where signed-in users submit their symptoms (VAS tool, 0-12) at an exact position
@@ -136,7 +137,8 @@ th-allergymap/
 │       ├── map.js             ← The map page: categories, views, time, legend, details, ranking
 │       ├── myhealth.js        ← The sections (tabs) of myHealth; a section loads when first opened
 │       ├── moved.js           ← Sends the three old addresses on to myhealth.html
-│       ├── health.js          ← myHealth, "Today" (the health status) and "My symptoms"
+│       ├── health.js          ← myHealth, "Today" (the health status)
+│       ├── symptoms.js        ← myHealth, "My symptoms": your reports over time, with the episodes
 │       ├── auth.js            ← The sign-in page
 │       ├── profile.js         ← myHealth, "My allergy data": allergy profile, password change, account deletion
 │       ├── navbar.js           ← The site header (one script draws it on every page) + alert / demo banners
@@ -483,7 +485,7 @@ Once the backend is running, you can test these in your browser or with a tool l
 | DELETE | `/api/users/me`                  | Delete your account (password required; `?delete_reports=true` to drop the reports too) |
 | POST   | `/api/reports/`                  | Submit a symptom report (signed in): `lat` + `lon` (exact position), the VAS answers `vas` (0-12), `at_work`, and the six `symptoms` |
 | GET    | `/api/reports`                   | Recent reports without personal fields (`?city=Athens&days=30&limit=50`); a report belongs to the city nearest to its coordinates |
-| GET    | `/api/reports/me/summary`        | A summary of your own symptom reports: how many, mean and highest severity, the last 7 days against the 7 before, each symptom's mean, one figure per report day (signed in; `?days=30`, up to 365) |
+| GET    | `/api/reports/me/summary`        | Your own symptom reports over a period: how many, mean and highest severity, the last 7 days against the 7 before, each symptom's mean, one figure per report day for every question, and the episodes (when symptoms started, peaked and dropped) (signed in; `?days=30`, up to 365, or `?from=2026-11-01&to=2026-11-30`) |
 | GET    | `/api/reports/heatmap`           | GeoJSON of report positions (rounded to ~1 km) and severity |
 | GET    | `/api/reports/crowd`             | The symptom reports map (crowdsensing): reports per cell with their number (density) and mean score (intensity). `?hours=168&measure=overall&zoom=6&bbox=&simulated=1`; `?from=2026-11-23&to=2026-11-25` in place of `hours` for a range of whole days |
 | GET    | `/api/reports/crowd/cell`        | Every VAS question for the cell of one position (`?lat=&lon=&zoom=`, and the same period as `/crowd`) |

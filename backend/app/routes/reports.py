@@ -7,8 +7,9 @@ Routes:
                                    and how strong (public; ?hours= or ?from=&to=, and
                                    &measure=&zoom=&bbox=&simulated=)
   GET  /api/reports/crowd/cell  — every measure for the cell of one position (public)
-  GET  /api/reports/me/summary  — the signed-in participant's own reports, summarised
-                                   for the health status page (?days=30)
+  GET  /api/reports/me/summary  — the signed-in participant's own reports over a period,
+                                   summarised for myHealth, with one figure per day and
+                                   their episodes (?days=30, or ?from=&to=)
 
 A submitted report is attributed to the signed-in account (``g.user_id``, see
 `app.utils.auth`), never to an identifier chosen in the request body.
@@ -41,7 +42,7 @@ simulated so that the page can label them.
 """
 import math
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from flask import Blueprint, g, jsonify, request
 
@@ -371,31 +372,44 @@ def list_reports():
 def my_summary():
     """Summarise the signed-in participant's own symptom reports.
 
-    For the health status page: how many reports, when the last one was, the
-    average scores, the last week against the one before, and one figure per
-    day (`app.services.symptom_summary`). Only this participant's reports
-    are read; a demo account's simulated reports are its own and are
-    included, as they are everywhere that account looks at itself.
+    For myHealth ("My symptoms"): how many reports, when the last one was,
+    the average scores, the last week against the one before, one figure
+    per day and question, and when the symptoms started, peaked and dropped
+    (`app.services.symptom_summary`). Only this participant's reports are
+    read; a demo account's simulated reports are its own and are included,
+    as they are everywhere that account looks at itself.
 
     Query params:
-        days (int): Length of the window in days, today included
+        days (int): Length of the period in days, today included
             (default 30, max 365).
+        from, to (str): Instead of `days`, a range of whole days,
+            ``YYYY-MM-DD``, both included, in Athens time; at most 366
+            days, not after today. One of the two alone is that single day.
 
     Returns:
-        200 with the summary; 400 on a bad `days`; 401 when not signed in.
+        200 with the summary; 400 on a bad `days` or range; 401 when not
+        signed in.
     """
+    now = datetime.now(timezone.utc)
+    first_day = last_day = None
     try:
-        days = parse_positive_int(request.args, "days", default=symptom_summary.DEFAULT_DAYS,
-                                  maximum=symptom_summary.MAX_DAYS)
+        if request.args.get("from") or request.args.get("to"):
+            period = crowd_map.parse_period(None, request.args.get("from"), request.args.get("to"), now)
+            first_day = date.fromisoformat(period["from_date"])
+            last_day = date.fromisoformat(period["to_date"])
+            when = {"$gte": period["since"], "$lt": period["until"]}
+            days = None
+        else:
+            days = parse_positive_int(request.args, "days", default=symptom_summary.DEFAULT_DAYS,
+                                      maximum=symptom_summary.MAX_DAYS)
+            # One day more than the period: local days start before the UTC ones.
+            when = {"$gte": now - timedelta(days=days + 1)}
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    now = datetime.now(timezone.utc)
-    # One day more than the window: local days start before the UTC ones.
-    since = now - timedelta(days=days + 1)
-    reports = mongo.db.reports.find(
-        {"user_id": g.user_id, "timestamp": {"$gte": since}}, SUMMARY_PROJECTION)
-    response = jsonify(serialize_nested(symptom_summary.summarise(reports, now, days)))
+    reports = mongo.db.reports.find({"user_id": g.user_id, "timestamp": when}, SUMMARY_PROJECTION)
+    summary = symptom_summary.summarise(reports, now, days, first_day=first_day, last_day=last_day)
+    response = jsonify(serialize_nested(summary))
     # Personal data: the app-wide rule only covers paths that end in /me.
     response.headers["Cache-Control"] = "no-store"
     return response, 200

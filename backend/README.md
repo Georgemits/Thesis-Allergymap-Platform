@@ -1032,6 +1032,15 @@ the Cache-Control headers, the 503/400/404 rules and the nearest station in
 on the real grid reads its own cell), the correlation routes' city scope
 (judged from the coordinates) and the cleanup script. Install it with
 `pip install -r requirements-dev.txt`; without it those tests are skipped.
+
+One test file is about the frontend: `test_frontend_i18n.py` reads the pages,
+their scripts and the Greek texts (`frontend/js/lang/`) as text, without a
+browser, and fails when a text has no Greek, when the Greek lost a value or
+a tag of the English, when a translated page has text left unmarked, or when
+an account message written here (`app/routes/auth.py`, `app/models/user.py`,
+`app/utils/auth.py`) has no Greek. So changing the wording of such a message
+means changing its entry in `frontend/js/lang/el.js` too; the test names it.
+It is skipped where the frontend is not beside the backend.
 mongomock does not apply `partialFilterExpression` while building an index, so
 that one MongoDB behaviour is documented rather than tested.
 

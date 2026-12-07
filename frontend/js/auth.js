@@ -12,8 +12,13 @@
  * and sent again together with the code: the server creates the account from
  * the password that arrives *with* the code (see backend/app/routes/auth.py).
  * It is never written to storage.
+ *
+ * The page's own text is translated by `I18n.apply()` before this script
+ * runs (login.html); what this script writes goes through `I18n.t`.
  */
 (() => {
+  const t = I18n.t;
+  const key = I18n.key;        // a text kept in a table here, translated where it is shown
   const params = new URLSearchParams(window.location.search);
   const next = Session.safeNext(params.get("next"));
 
@@ -26,38 +31,38 @@
   const VIEWS = {
     signin: {
       el: $("viewSignin"), tab: $("tabSignin"),
-      title: "Sign in",
-      subtitle: "Welcome back. Sign in to report symptoms and keep your allergy profile.",
+      title: key("Sign in"),
+      subtitle: key("Welcome back. Sign in to report symptoms and keep your allergy profile."),
       focus: "signinEmail",
     },
     register: {
       el: $("viewRegister"), tab: $("tabRegister"),
-      title: "Create your account",
-      subtitle: "It takes a minute: your email, a password, and a code we send you.",
+      title: key("Create your account"),
+      subtitle: key("It takes a minute: your email, a password, and a code we send you."),
       focus: "registerEmail",
     },
     verify: {
       el: $("viewVerify"),
-      title: "Check your email",
-      subtitle: "Enter the code to finish creating your account.",
+      title: key("Check your email"),
+      subtitle: key("Enter the code to finish creating your account."),
       focus: "verifyCode",
     },
     forgot: {
       el: $("viewForgot"),
-      title: "Reset your password",
-      subtitle: "Enter the email you signed up with and we will send you a code.",
+      title: key("Reset your password"),
+      subtitle: key("Enter the email you signed up with and we will send you a code."),
       focus: "forgotEmail",
     },
     reset: {
       el: $("viewReset"),
-      title: "Choose a new password",
-      subtitle: "Enter the code from the email and your new password.",
+      title: key("Choose a new password"),
+      subtitle: key("Enter the code from the email and your new password."),
       focus: "resetCode",
     },
     signedin: {
       el: $("viewSignedIn"),
-      title: "You are signed in",
-      subtitle: "Carry on where you were, or sign out on this device.",
+      title: key("You are signed in"),
+      subtitle: key("Carry on where you were, or sign out on this device."),
       focus: "continueLink",
     },
   };
@@ -89,8 +94,8 @@
    */
   function noteCodeDelivery(response) {
     if (response && response.delivery === "log") {
-      say("This copy of AllergyMap has no email service set up, so codes are not emailed: " +
-          "they are written to the server log (with Docker: docker compose logs backend).", "info");
+      say(t("This copy of AllergyMap has no email service set up, so codes are not emailed: " +
+            "they are written to the server log (with Docker: docker compose logs backend)."), "info");
     }
   }
 
@@ -137,17 +142,17 @@
   }
 
   const emailProblem = (value) =>
-    !value ? "Enter your email address." :
-      !EMAIL_PATTERN.test(value) ? "Enter a valid email address, like name@example.com." : "";
+    !value ? t("Enter your email address.") :
+      !EMAIL_PATTERN.test(value) ? t("Enter a valid email address, like name@example.com.") : "";
 
   const passwordProblem = (value) =>
-    !value ? "Enter a password." :
-      value.length < PASSWORD_MIN ? `Use at least ${PASSWORD_MIN} characters.` :
-        value.length > PASSWORD_MAX ? `Use at most ${PASSWORD_MAX} characters.` : "";
+    !value ? t("Enter a password.") :
+      value.length < PASSWORD_MIN ? t("Use at least {n} characters.", { n: PASSWORD_MIN }) :
+        value.length > PASSWORD_MAX ? t("Use at most {n} characters.", { n: PASSWORD_MAX }) : "";
 
   const codeOf = (value) => value.replace(/[\s-]/g, "");
   const codeProblem = (value) =>
-    /^\d{6}$/.test(codeOf(value)) ? "" : "Enter the 6-digit code from the email.";
+    /^\d{6}$/.test(codeOf(value)) ? "" : t("Enter the 6-digit code from the email.");
 
   // ── Views ────────────────────────────────────────────────────────────────
   function show(name, { keepMessage = false, focus = true } = {}) {
@@ -164,9 +169,9 @@
       v.tab.tabIndex = selected ? 0 : -1;
     });
 
-    titleEl.textContent = view.title;
-    subtitleEl.textContent = view.subtitle;
-    document.title = `AllergyMap — ${view.title}`;
+    titleEl.textContent = t(view.title);
+    subtitleEl.textContent = t(view.subtitle);
+    document.title = `AllergyMap — ${t(view.title)}`;
     if (!keepMessage) clearMessage();
     if (focus) $(view.focus)?.focus();
 
@@ -203,9 +208,9 @@
       const input = $(button.getAttribute("aria-controls"));
       const reveal = input.type === "password";
       input.type = reveal ? "text" : "password";
-      button.textContent = reveal ? "Hide" : "Show";
+      button.textContent = reveal ? t("Hide") : t("Show");
       button.setAttribute("aria-pressed", String(reveal));
-      button.setAttribute("aria-label", reveal ? "Hide password" : "Show password");
+      button.setAttribute("aria-label", reveal ? t("Hide password") : t("Show password"));
     });
   });
 
@@ -238,18 +243,18 @@
     const left = Math.ceil((timer.until - Date.now()) / 1000);
     if (left > 0) {
       button.disabled = true;
-      button.textContent = `Resend code in ${left} s`;
+      button.textContent = t("Resend code in {seconds} s", { seconds: left });
     } else {
       clearInterval(timer.interval);
       delete resendTimers[buttonId];
       button.disabled = false;
-      button.textContent = "Resend code";
+      button.textContent = t("Resend code");
     }
   }
 
   function describeError(err) {
     if (err.status === 429) {
-      return err.message || "Too many attempts. Please wait a little and try again.";
+      return err.message || t("Too many attempts. Please wait a little and try again.");
     }
     return err.message;
   }
@@ -269,7 +274,7 @@
     const password = passwordInput.value;
     if (!validate(form, [
       [emailInput, emailProblem(email)],
-      [passwordInput, password ? "" : "Enter your password."],
+      [passwordInput, password ? "" : t("Enter your password.")],
     ])) return;
 
     clearMessage();
@@ -277,7 +282,7 @@
       try {
         await API.login(email, password);
         await Session.current({ refresh: true });
-        finishSignIn("Signed in. Taking you back…");
+        finishSignIn(t("Signed in. Taking you back…"));
       } catch (err) {
         say(describeError(err));
         if (err.status === 401) {
@@ -308,7 +313,7 @@
       [emailInput, emailProblem(email)],
       [passwordInput, passwordProblem(password)],
       [repeatInput, !passwordProblem(password) && repeat !== password
-        ? "The two passwords do not match." : ""],
+        ? t("The two passwords do not match.") : ""],
     ])) return;
 
     clearMessage();
@@ -332,7 +337,7 @@
     await busy(form, async () => {
       try {
         const response = await requestSignUpCode();
-        say("If the address can be used, a new code is on its way. Only the newest code works.", "success");
+        say(t("If the address can be used, a new code is on its way. Only the newest code works."), "success");
         noteCodeDelivery(response);
       } catch (err) {
         say(describeError(err));
@@ -347,7 +352,7 @@
     if (!pending.password) {
       // The page was reloaded between the two steps: start again.
       show("register");
-      say("Please enter your details again, then use the code from your email.");
+      say(t("Please enter your details again, then use the code from your email."));
       return;
     }
     if (!validate(form, [[codeInput, codeProblem(codeInput.value)]])) return;
@@ -358,7 +363,7 @@
         await API.verifyEmail(pending.email, codeOf(codeInput.value), pending.password);
         pending.password = "";
         await Session.current({ refresh: true });
-        finishSignIn("Your account is ready and you are signed in.");
+        finishSignIn(t("Your account is ready and you are signed in."));
       } catch (err) {
         say(describeError(err));
         if (err.status === 409) {
@@ -404,7 +409,7 @@
     await busy(VIEWS.reset.el, async () => {
       try {
         const response = await requestResetCode();
-        say("If the address has an account, a new code is on its way. Only the newest code works.", "success");
+        say(t("If the address has an account, a new code is on its way. Only the newest code works."), "success");
         noteCodeDelivery(response);
       } catch (err) {
         say(describeError(err));
@@ -423,7 +428,7 @@
       [codeInput, codeProblem(codeInput.value)],
       [passwordInput, passwordProblem(password)],
       [repeatInput, !passwordProblem(password) && repeatInput.value !== password
-        ? "The two passwords do not match." : ""],
+        ? t("The two passwords do not match.") : ""],
     ])) return;
 
     clearMessage();
@@ -431,7 +436,7 @@
       try {
         await API.resetPassword(pending.email, codeOf(codeInput.value), password);
         await Session.current({ refresh: true });
-        finishSignIn("Password changed. You are signed in.");
+        finishSignIn(t("Password changed. You are signed in."));
       } catch (err) {
         say(describeError(err));
       }
@@ -454,7 +459,7 @@
       $("signedInEmail").textContent = user.email;
       show("signedin", { focus: false });
     } else if (params.get("next")) {
-      say("Please sign in or create an account to continue.", "info");
+      say(t("Please sign in or create an account to continue."), "info");
     }
   }
 

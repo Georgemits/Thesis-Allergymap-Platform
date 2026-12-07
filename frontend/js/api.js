@@ -10,7 +10,9 @@
  *
  * Errors are thrown as `Error` objects carrying `status` (the HTTP status) and,
  * for 429 responses, `retryAfter` (seconds), so pages can react to "not signed
- * in" (401) or "slow down" (429) specifically.
+ * in" (401) or "slow down" (429) specifically. The backend writes its error
+ * messages in English; here they are put into the language of the page's
+ * text (`I18n.message`, js/i18n.js), so that every page shows them translated.
  */
 const API = (() => {
   async function request(path, options = {}) {
@@ -22,14 +24,14 @@ const API = (() => {
     try {
       res = await fetch(path, { credentials: "same-origin", headers, ...rest });
     } catch (err) {
-      const error = new Error("Could not reach the server. Check your connection and try again.");
+      const error = new Error(I18n.message("Could not reach the server. Check your connection and try again."));
       error.status = 0;
       throw error;
     }
 
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const error = new Error(body.error || `Request failed (HTTP ${res.status}).`);
+      const error = new Error(I18n.message(body.error || `Request failed (HTTP ${res.status}).`));
       error.status = res.status;
       error.body = body;
       if (res.status === 429) {

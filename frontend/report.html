@@ -3,29 +3,33 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AllergyMap — Report Symptoms</title>
+  <title data-i18n>AllergyMap — Report Symptoms</title>
   <link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
+  <!-- The two languages (js/i18n.js) and the Greek texts, before anything is drawn. -->
+  <script src="js/i18n.js"></script>
+  <script src="js/lang/el.js"></script>
+  <script src="js/lang/el-report.js"></script>
 </head>
 <body>
   <header class="site-header" id="siteHeader" data-page="report"></header>
   <script src="js/navbar.js"></script>
 
   <main class="container">
-    <h1>Report Your Symptoms</h1>
-    <p class="hint">Say how you feel right now, where you are. Every slider runs from 0 (no symptoms)
+    <h1 data-i18n>Report Your Symptoms</h1>
+    <p class="hint" data-i18n>Say how you feel right now, where you are. Every slider runs from 0 (no symptoms)
       to 12 (a severe allergic outbreak).</p>
 
     <section id="signInNotice" class="card notice-card" hidden>
-      <h2>Sign in to report symptoms</h2>
-      <p>Reports are linked to your account, so your own history and personal
+      <h2 data-i18n>Sign in to report symptoms</h2>
+      <p data-i18n>Reports are linked to your account, so your own history and personal
         risk estimates can be built from them. Nobody else can see who sent a report.</p>
       <div class="button-row">
-        <a class="btn-primary" id="reportSignIn" href="login.html?next=report.html">Sign in</a>
-        <a class="btn-secondary" id="reportRegister" href="login.html?next=report.html#register">Create an account</a>
+        <a class="btn-primary" id="reportSignIn" href="login.html?next=report.html" data-i18n>Sign in</a>
+        <a class="btn-secondary" id="reportRegister" href="login.html?next=report.html#register" data-i18n>Create an account</a>
       </div>
     </section>
 
@@ -36,25 +40,25 @@
            shown as a pin the participant can move; or a pin they place
            themselves when the browser has no position to give. -->
       <fieldset>
-        <legend>Where you are</legend>
-        <div id="locationStatus" class="info-box" role="status">Detecting your location…</div>
-        <div id="pinMap" class="pin-map" role="region" hidden
+        <legend data-i18n>Where you are</legend>
+        <div id="locationStatus" class="info-box" role="status" data-i18n>Detecting your location…</div>
+        <div id="pinMap" class="pin-map" role="region" hidden data-i18n-attr="aria-label"
              aria-label="Map with a pin at the position of your report. Click the map or drag the pin to move it."></div>
         <div class="pin-row">
           <span id="pinReadout" class="pin-readout mono" aria-live="polite"></span>
-          <button type="button" id="useMyLocation" class="btn-secondary btn-small" hidden>Use my location</button>
+          <button type="button" id="useMyLocation" class="btn-secondary btn-small" hidden data-i18n>Use my location</button>
         </div>
-        <p class="hint pin-note" id="pinNote" hidden>
+        <p class="hint pin-note" id="pinNote" hidden data-i18n>
           Is the pin where you are? If not, drag it or click the map. The exact position is stored
           with your report; the public map never shows single reports, only areas of about 450 m and larger.
         </p>
 
         <div class="form-group city-field" id="cityField" hidden>
-          <label for="city">City</label>
+          <label for="city" data-i18n>City</label>
           <select id="city" name="city" aria-describedby="cityHint">
-            <option value="">Choose your city…</option>
+            <option value="" data-i18n>Choose your city…</option>
           </select>
-          <small id="cityHint" class="hint">The map could not be shown here, so pick the city nearest to you instead.</small>
+          <small id="cityHint" class="hint" data-i18n>The map could not be shown here, so pick the city nearest to you instead.</small>
         </div>
       </fieldset>
 
@@ -62,58 +66,58 @@
            (Kalogiros et al. 2018, Fig. 2), with their wording and their
            scale: Low to High, 0 to 12. -->
       <fieldset>
-        <legend>Your day (VAS 0–12)</legend>
+        <legend data-i18n>Your day (VAS 0–12)</legend>
         <datalist id="vasTicks">
           <option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option><option value="4"></option><option value="5"></option><option value="6"></option><option value="7"></option><option value="8"></option><option value="9"></option><option value="10"></option><option value="11"></option><option value="12"></option>
         </datalist>
         <div class="symptom-grid">
           <div class="symptom-row vas-row" data-vas="overall">
-            <label for="vas-overall">Symptoms today?</label>
+            <label for="vas-overall" data-i18n>Symptoms today?</label>
             <div class="slider-track">
-              <span class="slider-endpoint">Low</span>
+              <span class="slider-endpoint" data-i18n="symptoms">Low</span>
               <input id="vas-overall" type="range" min="0" max="12" value="0" step="1" list="vasTicks" />
-              <span class="slider-endpoint">High</span>
+              <span class="slider-endpoint" data-i18n="symptoms">High</span>
             </div>
             <output for="vas-overall">0</output>
           </div>
           <div class="symptom-row vas-row" data-vas="rhinitis">
-            <label for="vas-rhinitis">Rhinitis symptoms today?</label>
+            <label for="vas-rhinitis" data-i18n>Rhinitis symptoms today?</label>
             <div class="slider-track">
-              <span class="slider-endpoint">Low</span>
+              <span class="slider-endpoint" data-i18n="symptoms">Low</span>
               <input id="vas-rhinitis" type="range" min="0" max="12" value="0" step="1" list="vasTicks" />
-              <span class="slider-endpoint">High</span>
+              <span class="slider-endpoint" data-i18n="symptoms">High</span>
             </div>
             <output for="vas-rhinitis">0</output>
           </div>
           <div class="symptom-row vas-row" data-vas="asthma">
-            <label for="vas-asthma">Asthma symptoms today?</label>
+            <label for="vas-asthma" data-i18n>Asthma symptoms today?</label>
             <div class="slider-track">
-              <span class="slider-endpoint">Low</span>
+              <span class="slider-endpoint" data-i18n="symptoms">Low</span>
               <input id="vas-asthma" type="range" min="0" max="12" value="0" step="1" list="vasTicks" />
-              <span class="slider-endpoint">High</span>
+              <span class="slider-endpoint" data-i18n="symptoms">High</span>
             </div>
             <output for="vas-asthma">0</output>
           </div>
           <div class="symptom-row vas-row" data-vas="conjunctivitis">
-            <label for="vas-conjunctivitis">Conjunctivitis (eyes) symptoms today?</label>
+            <label for="vas-conjunctivitis" data-i18n>Conjunctivitis (eyes) symptoms today?</label>
             <div class="slider-track">
-              <span class="slider-endpoint">Low</span>
+              <span class="slider-endpoint" data-i18n="symptoms">Low</span>
               <input id="vas-conjunctivitis" type="range" min="0" max="12" value="0" step="1" list="vasTicks" />
-              <span class="slider-endpoint">High</span>
+              <span class="slider-endpoint" data-i18n="symptoms">High</span>
             </div>
             <output for="vas-conjunctivitis">0</output>
           </div>
           <div class="work-row" role="radiogroup" aria-labelledby="workLabel">
-            <span id="workLabel" class="work-label">Work/School today?</span>
-            <label class="work-option"><input type="radio" name="atWork" value="yes" /> <span>Yes</span></label>
-            <label class="work-option"><input type="radio" name="atWork" value="no" /> <span>No</span></label>
+            <span id="workLabel" class="work-label" data-i18n>Work/School today?</span>
+            <label class="work-option"><input type="radio" name="atWork" value="yes" /> <span data-i18n>Yes</span></label>
+            <label class="work-option"><input type="radio" name="atWork" value="no" /> <span data-i18n>No</span></label>
           </div>
           <div class="symptom-row vas-row" data-vas="work_impact" id="workImpactRow">
-            <label for="vas-work_impact">Allergy symptoms affect your work today?</label>
+            <label for="vas-work_impact" data-i18n>Allergy symptoms affect your work today?</label>
             <div class="slider-track">
-              <span class="slider-endpoint">Low</span>
+              <span class="slider-endpoint" data-i18n="impact">Low</span>
               <input id="vas-work_impact" type="range" min="0" max="12" value="0" step="1" list="vasTicks" />
-              <span class="slider-endpoint">High</span>
+              <span class="slider-endpoint" data-i18n="impact">High</span>
             </div>
             <output for="vas-work_impact">0</output>
           </div>
@@ -121,60 +125,60 @@
       </fieldset>
 
       <fieldset>
-        <legend>Symptoms in detail (0–12)</legend>
-        <p class="hint fieldset-hint">Optional. The same day, symptom by symptom.</p>
+        <legend data-i18n>Symptoms in detail (0–12)</legend>
+        <p class="hint fieldset-hint" data-i18n>Optional. The same day, symptom by symptom.</p>
         <div class="symptom-grid">
           <div class="symptom-row" data-symptom="sneezing">
-            <label for="symptom-sneezing">Sneezing</label>
+            <label for="symptom-sneezing" data-i18n>Sneezing</label>
             <div class="slider-track">
-              <span class="slider-endpoint">None</span>
+              <span class="slider-endpoint" data-i18n>None</span>
               <input id="symptom-sneezing" type="range" min="0" max="12" value="0" step="1" list="vasTicks" />
-              <span class="slider-endpoint">Severe</span>
+              <span class="slider-endpoint" data-i18n>Severe</span>
             </div>
             <output for="symptom-sneezing">0</output>
           </div>
           <div class="symptom-row" data-symptom="runny_nose">
-            <label for="symptom-runny_nose">Runny Nose</label>
+            <label for="symptom-runny_nose" data-i18n>Runny Nose</label>
             <div class="slider-track">
-              <span class="slider-endpoint">None</span>
+              <span class="slider-endpoint" data-i18n>None</span>
               <input id="symptom-runny_nose" type="range" min="0" max="12" value="0" step="1" list="vasTicks" />
-              <span class="slider-endpoint">Severe</span>
+              <span class="slider-endpoint" data-i18n>Severe</span>
             </div>
             <output for="symptom-runny_nose">0</output>
           </div>
           <div class="symptom-row" data-symptom="itchy_eyes">
-            <label for="symptom-itchy_eyes">Itchy Eyes</label>
+            <label for="symptom-itchy_eyes" data-i18n>Itchy Eyes</label>
             <div class="slider-track">
-              <span class="slider-endpoint">None</span>
+              <span class="slider-endpoint" data-i18n>None</span>
               <input id="symptom-itchy_eyes" type="range" min="0" max="12" value="0" step="1" list="vasTicks" />
-              <span class="slider-endpoint">Severe</span>
+              <span class="slider-endpoint" data-i18n>Severe</span>
             </div>
             <output for="symptom-itchy_eyes">0</output>
           </div>
           <div class="symptom-row" data-symptom="cough">
-            <label for="symptom-cough">Cough</label>
+            <label for="symptom-cough" data-i18n>Cough</label>
             <div class="slider-track">
-              <span class="slider-endpoint">None</span>
+              <span class="slider-endpoint" data-i18n>None</span>
               <input id="symptom-cough" type="range" min="0" max="12" value="0" step="1" list="vasTicks" />
-              <span class="slider-endpoint">Severe</span>
+              <span class="slider-endpoint" data-i18n>Severe</span>
             </div>
             <output for="symptom-cough">0</output>
           </div>
           <div class="symptom-row" data-symptom="skin_rash">
-            <label for="symptom-skin_rash">Skin Rash</label>
+            <label for="symptom-skin_rash" data-i18n>Skin Rash</label>
             <div class="slider-track">
-              <span class="slider-endpoint">None</span>
+              <span class="slider-endpoint" data-i18n>None</span>
               <input id="symptom-skin_rash" type="range" min="0" max="12" value="0" step="1" list="vasTicks" />
-              <span class="slider-endpoint">Severe</span>
+              <span class="slider-endpoint" data-i18n>Severe</span>
             </div>
             <output for="symptom-skin_rash">0</output>
           </div>
           <div class="symptom-row" data-symptom="wheezing">
-            <label for="symptom-wheezing">Wheezing</label>
+            <label for="symptom-wheezing" data-i18n>Wheezing</label>
             <div class="slider-track">
-              <span class="slider-endpoint">None</span>
+              <span class="slider-endpoint" data-i18n>None</span>
               <input id="symptom-wheezing" type="range" min="0" max="12" value="0" step="1" list="vasTicks" />
-              <span class="slider-endpoint">Severe</span>
+              <span class="slider-endpoint" data-i18n>Severe</span>
             </div>
             <output for="symptom-wheezing">0</output>
           </div>
@@ -182,17 +186,19 @@
       </fieldset>
 
       <div class="form-group">
-        <label for="notes">Notes (optional, private)</label>
-        <textarea id="notes" name="notes" rows="3" maxlength="500"
+        <label for="notes" data-i18n>Notes (optional, private)</label>
+        <textarea id="notes" name="notes" rows="3" maxlength="500" data-i18n-attr="placeholder"
                   placeholder="Any additional context…"></textarea>
       </div>
 
-      <button type="submit" class="btn-primary">Submit Report</button>
+      <button type="submit" class="btn-primary" data-i18n>Submit Report</button>
       </fieldset>
       <div id="formMsg" class="form-msg hidden" role="status" aria-live="polite"></div>
     </form>
   </main>
 
+  <!-- The page in the participant's language, before its scripts read it. -->
+  <script>I18n.apply();</script>
   <script src="js/api.js"></script>
   <script src="js/session.js"></script>
   <script src="js/report.js"></script>

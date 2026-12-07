@@ -21,6 +21,9 @@
  * supported, no answer), the participant places the pin themselves. Only
  * when the small map itself cannot be drawn does the form fall back to the
  * list of collected cities.
+ *
+ * The page's own text is translated by `I18n.apply()` before this script
+ * runs (report.html); what this script writes goes through `I18n.t`.
  */
 
 const VAS_MAX = 12;
@@ -41,7 +44,7 @@ function updateRow(row) {
   output.textContent = value;
   output.classList.remove("sev-low", "sev-mid", "sev-high");
   output.classList.add(severityClass(value));
-  slider.setAttribute("aria-valuetext", `${value} of ${VAS_MAX}`);
+  slider.setAttribute("aria-valuetext", I18n.t("{value} of {max}", { value, max: VAS_MAX }));
   // How much of the track is filled in (css/style.css draws it).
   slider.style.setProperty("--fill", `${(value / VAS_MAX) * 100}%`);
 }
@@ -124,11 +127,12 @@ function renderPlace() {
   cityFieldEl.hidden = !(place.map === "failed" && !place.position);
   cityEl.required = !cityFieldEl.hidden;
   pinNoteEl.hidden = !(mapReady && place.position);
-  pinReadoutEl.textContent = place.position ? `Position: ${formatPosition(place.position)}` : "";
+  pinReadoutEl.textContent = place.position
+    ? I18n.t("Position: {position}", { position: formatPosition(place.position) }) : "";
   useMyLocationBtn.hidden = !(place.source === "pin" && place.device);
 
   if (place.state === "signed-out") {
-    setStatus("Your location is asked for once you are signed in.");
+    setStatus(I18n.t("Your location is asked for once you are signed in."));
     return;
   }
 
@@ -138,29 +142,33 @@ function renderPlace() {
   }
 
   if (place.position && place.source === "pin") {
-    setStatus("Your report will be placed at the pin you set.", "success");
+    setStatus(I18n.t("Your report will be placed at the pin you set."), "success");
     return;
   }
   if (place.position) {
     setStatus(mapReady
-      ? "Location detected. Check the pin below: drag it or click the map if it is not where you are."
-      : "Location detected. Your report will be placed at your position.", "success");
+      ? I18n.t("Location detected. Check the pin below: drag it or click the map if it is not where you are.")
+      : I18n.t("Location detected. Your report will be placed at your position."), "success");
     return;
   }
   if (place.state === "detecting") {
-    setStatus("Detecting your location… If your browser asks, allow it, or click the map to place the pin yourself.");
+    setStatus(I18n.t(
+      "Detecting your location… If your browser asks, allow it, or click the map to place the pin yourself."));
     return;
   }
 
-  // The browser gave no position.
+  // The browser gave no position: why (already in the page's language), then what to do.
+  const { reason } = place;
   if (mapReady) {
-    setStatus(`${place.reason} Click the map to put the pin where you are; zoom in for an exact position.`, "warn-box");
+    setStatus(I18n.t("{reason} Click the map to put the pin where you are; zoom in for an exact position.",
+      { reason }), "warn-box");
   } else if (place.map === "loading") {
-    setStatus(`${place.reason} Loading the map…`, "warn-box");
+    setStatus(I18n.t("{reason} Loading the map…", { reason }), "warn-box");
   } else if (place.cities === "failed") {
-    setStatus(`${place.reason} The list of cities could not be loaded either. Reload the page to try again.`, "error");
+    setStatus(I18n.t("{reason} The list of cities could not be loaded either. Reload the page to try again.",
+      { reason }), "error");
   } else {
-    setStatus(`${place.reason} Choose the city you are in below.`, "warn-box");
+    setStatus(I18n.t("{reason} Choose the city you are in below.", { reason }), "warn-box");
   }
 }
 
@@ -182,7 +190,7 @@ function showPosition({ animate = true } = {}) {
 function locateMe() {
   if (!navigator.geolocation) {
     place.state = "unavailable";
-    place.reason = "This browser cannot share a location.";
+    place.reason = I18n.t("This browser cannot share a location.");
     renderPlace();
     return;
   }
@@ -204,8 +212,8 @@ function locateMe() {
     (error) => {
       place.state = "unavailable";
       place.reason = error && error.code === error.PERMISSION_DENIED
-        ? "Location access is turned off for this site."
-        : "Your location could not be detected.";
+        ? I18n.t("Location access is turned off for this site.")
+        : I18n.t("Your location could not be detected.");
       renderPlace();
       openNearHome();
     },
@@ -258,6 +266,7 @@ async function startPinMap() {
       minZoom: 4, maxZoom: 18, renderWorldCopies: false,
       dragRotate: false, pitchWithRotate: false, touchPitch: false,
       cooperativeGestures: true,   // the page scrolls past the map; two fingers (or Ctrl) move it
+      locale: I18n.mapLocale(),    // the engine's own texts ("use two fingers…") in the page's language
     });
     pinMap.touchZoomRotate.disableRotation();
     pinMap.addControl(new maplibre.NavigationControl({ showCompass: false }), "top-right");
@@ -290,7 +299,7 @@ async function loadCities() {
   place.cities = "loading";
   try {
     const catalogue = await API.getAllergens();
-    (catalogue.cities || []).forEach((city) => cityEl.append(new Option(city, city)));
+    (catalogue.cities || []).forEach((city) => cityEl.append(new Option(I18n.t(city), city)));
     place.cities = cityEl.options.length > 1 ? "loaded" : "failed";
     if (place.profileCity && [...cityEl.options].some((option) => option.value === place.profileCity)) {
       cityEl.value = place.profileCity;
@@ -373,10 +382,10 @@ form.addEventListener("submit", async (e) => {
   const where = placePayload();
   if (!where) {
     msgEl.textContent = place.map === "failed"
-      ? "Choose your city above, so that the report can be placed."
+      ? I18n.t("Choose your city above, so that the report can be placed.")
       : place.state === "detecting"
-        ? "Your location has not arrived yet. Allow it in your browser, or click the map above to place the pin."
-        : "Click the map above to put the pin where you are.";
+        ? I18n.t("Your location has not arrived yet. Allow it in your browser, or click the map above to place the pin.")
+        : I18n.t("Click the map above to put the pin where you are.");
     msgEl.className = "form-msg error";
     (place.map === "failed" ? cityEl : pinMapEl).scrollIntoView({ block: "center", behavior: "smooth" });
     return;
@@ -407,7 +416,7 @@ form.addEventListener("submit", async (e) => {
   submitButton.disabled = true;
   try {
     await API.submitReport(payload);
-    msgEl.textContent = "Report submitted. Thank you! It is on the map under “Symptom reports”.";
+    msgEl.textContent = I18n.t("Report submitted. Thank you! It is on the map under “Symptom reports”.");
     msgEl.className = "form-msg success";
     form.reset();
     document.querySelectorAll(".symptom-row").forEach(updateRow);
@@ -416,9 +425,9 @@ form.addEventListener("submit", async (e) => {
   } catch (err) {
     if (err.status === 401) {
       showSignInNotice();
-      msgEl.textContent = "Your session has ended. Please sign in again; nothing was sent.";
+      msgEl.textContent = I18n.t("Your session has ended. Please sign in again; nothing was sent.");
     } else {
-      msgEl.textContent = `Error: ${err.message}`;
+      msgEl.textContent = I18n.t("Error: {message}", { message: err.message });
     }
     msgEl.className = "form-msg error";
   } finally {

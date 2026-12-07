@@ -129,6 +129,8 @@ th-allergymap/
 │   ├── vendor/                ← MapLibre GL JS, d3-contour and the map's fonts, copied in (see vendor/README.md)
 │   ├── README.md               ← Frontend-specific notes (design system, contrast notes)
 │   └── js/
+│       ├── i18n.js            ← The two languages (English, Greek): which one, and how a text gets its Greek
+│       ├── lang/              ← The Greek texts: el.js (what every page shares) and one file per translated page
 │       ├── api.js             ← Handles all communication with the backend
 │       ├── session.js         ← Who is signed in (asks the server once per page)
 │       ├── scales.js          ← The colour classes: one flat colour per published level or value class
@@ -143,7 +145,8 @@ th-allergymap/
 │       ├── heatsurface.js     ← The heat surface both report maps are drawn with
 │       ├── auth.js            ← The sign-in page
 │       ├── profile.js         ← myHealth, "My allergy data": allergy profile, password change, account deletion
-│       ├── navbar.js           ← The site header (one script draws it on every page) + alert / demo banners
+│       ├── navbar.js           ← The site header (one script draws it on every page), with the language
+│       │                        switch (EN | GR) + alert / demo banners
 │       ├── report.js          ← Handles form submission + where the report was made (GPS, or a chosen city)
 │       ├── forecast.js        ← "Your forecast": personal risk for the next 3 days
 │       ├── correlations.js    ← "Symptoms and environment": the correlation results, the delays

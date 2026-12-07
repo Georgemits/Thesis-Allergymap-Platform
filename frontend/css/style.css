@@ -129,12 +129,33 @@ a { color: var(--accent); }
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
 }
 .utility-note { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The language switch (js/navbar.js): EN | GR at the right end of the strip,
+   the current language filled in. White on --accent-dark 12.6:1, and
+   --accent-dark on white the same. Each button is 24px high at least. */
+.lang-switch {
+  flex: none; display: inline-flex;
+  border: 1px solid rgba(255, 255, 255, .55); border-radius: var(--radius-pill); overflow: hidden;
+}
+.lang-option {
+  min-width: 2.1rem; height: 24px; padding: 0 .5rem;
+  background: none; border: 0; border-radius: 0; cursor: pointer;
+  color: #ffffff; font: inherit; font-size: .66rem; font-weight: 700; letter-spacing: .06em; line-height: 1;
+}
+.lang-option + .lang-option { border-left: 1px solid rgba(255, 255, 255, .55); }
+.lang-option:hover { background: rgba(255, 255, 255, .16); }
+.lang-option[aria-pressed="true"] { background: #ffffff; color: var(--accent-dark); cursor: default; }
+.lang-option:focus-visible { outline: 2px solid #ffffff; outline-offset: -4px; }
+.lang-option[aria-pressed="true"]:focus-visible { outline-color: var(--accent-dark); }
 .utility-narrow { display: none; }
 .utility-tag {
   display: inline-block; margin-right: .6rem; padding: 0 .5rem;
   border: 1px solid rgba(255, 255, 255, .5); border-radius: var(--radius-pill);
   color: #ffffff; font-size: .64rem; font-weight: 600; letter-spacing: .07em; text-transform: uppercase;
 }
+/* On a phone the strip has room for the switch and one more thing: the
+   "not medical advice" note stays whole, the tag gives way. */
+@media (max-width: 480px) { .utility-tag { display: none; } }
 
 .main-bar {
   height: var(--mainbar-height); padding: 0 var(--space-4);
@@ -361,6 +382,11 @@ legend {
   fieldset { min-width: 0; }
   .symptom-row { grid-template-columns: minmax(0, 1fr) 2.5rem; }
   .symptom-row label { grid-column: 1 / -1; }
+  /* The words at the two ends of a slider go under it: beside it they left
+     the slider 60 to 80px in English and half of that in Greek. */
+  .slider-track { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .6rem; }
+  .slider-track input[type=range] { grid-column: 1 / -1; grid-row: 1; width: 100%; }
+  .slider-endpoint:last-child { text-align: right; }
 }
 
 .btn-primary {

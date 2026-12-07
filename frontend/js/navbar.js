@@ -13,7 +13,8 @@
  * The header has two tiers, as clinical sites do:
  *
  * - a slim strip that says what this is (a research platform, information
- *   and not medical advice);
+ *   and not medical advice), with the language switch (EN | GR) at its
+ *   right end;
  * - the main bar: the brand, the pages (Map, myHealth), the one action the
  *   platform asks of a participant ("Report symptoms") as a button, and the
  *   account ("Sign in", or "Sign out" once the server confirms a session;
@@ -23,6 +24,9 @@
  * Under the header come the banners every page must show: that a demo
  * account's symptom data is simulated, and that a high-risk day is coming.
  *
+ * Every text here goes through js/i18n.js, which every page loads in its
+ * <head>: the header is in the participant's language on every page.
+ *
  * Uses session.js when the page loads it (the account area and the banners
  * wait for DOMContentLoaded, by which time it is there). Also defines the
  * small helpers the pages share: RISK_BAND_NAMES, formatForecastDay,
@@ -31,8 +35,8 @@
 
 /** The pages of the main menu, in order: [data-page value, file, label]. */
 const NAV_PAGES = [
-  ["map", "index.html", "Map"],
-  ["myhealth", "myhealth.html", "myHealth"],
+  ["map", "index.html", I18n.key("Map")],
+  ["myhealth", "myhealth.html", I18n.key("myHealth")],
 ];
 
 /** The brand mark: a map pin carrying a cross (drawn here, not an image file). */
@@ -42,40 +46,61 @@ const BRAND_MARK =
   '<path class="brand-mark-cross" d="M14.3 7.5h3.4v3.8h3.8v3.4h-3.8v3.8h-3.4v-3.8h-3.8v-3.4h3.8z"/>' +
   "</svg>";
 
+/**
+ * The language switch: one button per language, the current one pressed.
+ * Each button is written in its own language ("GR", read out as "Ελληνικά").
+ */
+function languageSwitch() {
+  const buttons = I18n.languages.map(({ code, short, name }) =>
+    `<button type="button" class="lang-option" data-lang="${code}" lang="${code}" ` +
+      `aria-pressed="${code === I18n.lang}" title="${name}">` +
+      `<span aria-hidden="true">${short}</span><span class="visually-hidden">${name} (${short})</span></button>`);
+  return `<div class="lang-switch" role="group" aria-label="${I18n.t("Language")}">${buttons.join("")}</div>`;
+}
+
 function renderHeader() {
   const header = document.getElementById("siteHeader");
   if (!header) return;
+  const t = I18n.t;
   const page = header.dataset.page || "";
   const current = (name) => (name === page ? ' aria-current="page"' : "");
   const links = NAV_PAGES
-    .map(([name, file, label]) => `<li><a href="${file}"${current(name)}>${label}</a></li>`)
+    .map(([name, file, label]) => `<li><a href="${file}"${current(name)}>${t(label)}</a></li>`)
     .join("");
 
+  // The header is in the chosen language on every page, also on a page
+  // whose own text is not translated: it says so for itself.
+  header.lang = I18n.lang;
   header.innerHTML =
     '<div class="utility-bar">' +
       '<div class="utility-inner">' +
-        '<p class="utility-note"><span class="utility-tag">Research platform</span>' +
-          '<span class="utility-wide">University of Patras · Information only, not medical advice</span>' +
-          '<span class="utility-narrow">Not medical advice</span></p>' +
+        `<p class="utility-note"><span class="utility-tag">${t("Research platform")}</span>` +
+          `<span class="utility-wide">${t("University of Patras · Information only, not medical advice")}</span>` +
+          `<span class="utility-narrow">${t("Not medical advice")}</span></p>` +
+        languageSwitch() +
       "</div>" +
     "</div>" +
     '<div class="main-bar">' +
-      '<a class="brand" href="index.html" aria-label="AllergyMap: the map">' +
+      `<a class="brand" href="index.html" aria-label="${t("AllergyMap: the map")}">` +
         BRAND_MARK +
         '<span class="brand-text"><span class="brand-name">AllergyMap</span>' +
-        '<span class="brand-tagline">Allergy and air monitoring Greece</span></span>' +
+        `<span class="brand-tagline">${t("Allergy and air monitoring Greece")}</span></span>` +
       "</a>" +
-      '<button type="button" class="nav-toggle" aria-label="Menu" aria-expanded="false" aria-controls="siteNav">' +
+      `<button type="button" class="nav-toggle" aria-label="${t("Menu")}" aria-expanded="false" aria-controls="siteNav">` +
         "<span></span><span></span><span></span>" +
       "</button>" +
-      '<nav class="site-nav" id="siteNav" aria-label="Main">' +
+      `<nav class="site-nav" id="siteNav" aria-label="${I18n.tc("navigation", "Main")}">` +
         `<ul class="nav-links">${links}</ul>` +
         '<div class="nav-actions">' +
-          `<a class="nav-cta" href="report.html"${current("report")}>Report symptoms</a>` +
-          `<a class="nav-account" id="navAccount" href="login.html"${current("login")}>Sign in</a>` +
+          `<a class="nav-cta" href="report.html"${current("report")}>${t("Report symptoms")}</a>` +
+          `<a class="nav-account" id="navAccount" href="login.html"${current("login")}>${t("Sign in")}</a>` +
         "</div>" +
       "</nav>" +
     "</div>";
+
+  header.querySelectorAll(".lang-option").forEach((button) => {
+    button.addEventListener("click", () => I18n.set(button.dataset.lang));
+  });
 
   const toggle = header.querySelector(".nav-toggle");
   const nav = header.querySelector(".site-nav");
@@ -111,7 +136,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const signOut = document.createElement("button");
   signOut.type = "button";
   signOut.className = "nav-account nav-signout";
-  signOut.textContent = "Sign out";
+  signOut.textContent = I18n.t("Sign out");
   signOut.addEventListener("click", async () => {
     signOut.disabled = true;
     await Session.signOut();
@@ -128,10 +153,19 @@ document.addEventListener("DOMContentLoaded", async () => {
 /** Names of the risk bands, as the backend sends them (app/services/risk.py). */
 const RISK_BAND_NAMES = { low: "Low", moderate: "Moderate", high: "High", "very high": "Very high" };
 
-/** "Wednesday 30 September" for an ISO date, read as a local calendar day. */
-function formatForecastDay(iso, options = { weekday: "long", day: "numeric", month: "long" }) {
+/** The headline of the alert for each band; `{day}` is the day it is about. */
+const ALERT_HEADLINES = {
+  low: I18n.key("Low allergy risk on {day}"),
+  moderate: I18n.key("Moderate allergy risk on {day}"),
+  high: I18n.key("High allergy risk on {day}"),
+  "very high": I18n.key("Very high allergy risk on {day}"),
+};
+
+/** "Wednesday 30 September" for an ISO date, read as a local calendar day, in the language of the page's text. */
+function formatForecastDay(iso, options = { weekday: "long", day: "numeric", month: "long" },
+  locale = I18n.pageLocale()) {
   const [year, month, day] = iso.split("-").map(Number);
-  return new Date(year, month - 1, day).toLocaleDateString("en-GB", options);
+  return new Date(year, month - 1, day).toLocaleDateString(locale, options);
 }
 
 /** The allergen label behind a day's score, from the day's own factors. */
@@ -147,6 +181,7 @@ const PROPER_FIRST_WORDS = new Set(["Saharan"]);
  * A factor's label as it reads inside a sentence: "Olive pollen" becomes
  * "olive pollen", while an abbreviation or a name at the start keeps its
  * capitals ("PM2.5", "Saharan dust"). Only the first letter can change.
+ * The same holds for the Greek labels ("Γύρη ελιάς" becomes "γύρη ελιάς").
  */
 function midSentence(label) {
   if (!label) return "";
@@ -168,10 +203,10 @@ function demoBanner() {
   banner.className = "site-banner demo-banner";
   banner.setAttribute("role", "note");
   // One span, so the banner's flex gap does not split the sentence apart.
-  banner.innerHTML =
-    "<span><strong>Demo account.</strong> The symptom reports of this account are " +
+  banner.innerHTML = `<span>${I18n.t(
+    "<strong>Demo account.</strong> The symptom reports of this account are " +
     "<strong>simulated</strong>, to show how the forecast learns; the pollen, " +
-    "dust and weather data are real.</span>";
+    "dust and weather data are real.")}</span>`;
   return banner;
 }
 
@@ -188,22 +223,22 @@ function alertBanner(alert, city) {
 
   const text = document.createElement("span");
   const headline = document.createElement("strong");
-  headline.textContent =
-    `${RISK_BAND_NAMES[alert.band] || alert.band} allergy risk on ${formatForecastDay(alert.date)}`;
-  const cause = driverLabel(alert);
-  text.append(
-    headline,
-    (city ? ` in ${city}` : "") + (cause ? `, mainly from ${midSentence(cause)}. ` : ". ")
-  );
+  headline.textContent = I18n.t(ALERT_HEADLINES[alert.band] || I18n.key("Allergy risk on {day}"),
+    { day: formatForecastDay(alert.date, undefined, I18n.locale) });
+  // Where and from what, as whole phrases: Greek says "in Athens" with the
+  // city's own article, and the cause in its own form.
+  const where = city ? ` ${I18n.t(`in ${city}`)}` : "";
+  const cause = midSentence(I18n.t(driverLabel(alert)));
+  text.append(headline, `${where}${cause ? I18n.t(", mainly from {cause}.", { cause }) : "."} `);
 
   const link = document.createElement("a");
   link.href = "myhealth.html#forecast";
-  link.textContent = "See your forecast";
+  link.textContent = I18n.t("See your forecast");
 
   const close = document.createElement("button");
   close.type = "button";
   close.className = "banner-close";
-  close.setAttribute("aria-label", "Dismiss this alert");
+  close.setAttribute("aria-label", I18n.t("Dismiss this alert"));
   close.textContent = "×";
   close.addEventListener("click", () => {
     banner.remove();

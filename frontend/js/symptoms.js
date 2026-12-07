@@ -14,6 +14,8 @@
  *   or above the line), and a ring its highest day;
  * - the episodes in words: when the symptoms started, peaked and dropped;
  * - the same days as a table (the chart's accessible twin);
+ * - a map of where the reports of the period were made, coloured by their
+ *   mean score (js/ownmap.js, which this script loads and tells what to show);
  * - a bar per question and symptom, for the same period.
  *
  * Everything shown is worked out by the backend from the participant's own
@@ -29,7 +31,8 @@
  * (sp or sf+st, and sm).
  *
  * Uses api.js, session.js, scales.js and myhealth.js (the section loads the
- * first time it is opened).
+ * first time it is opened). The map is an ES module with the map engine
+ * behind it: it is loaded only once there are reports to place.
  */
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -81,6 +84,7 @@
     summary: null,
     requestId: 0,
     chartWidth: 0,
+    ownMap: null,          // the map of where the reports were made: a promise of js/ownmap.js's OwnMap
   };
 
   // ── Small helpers ────────────────────────────────────────────────────────
@@ -632,6 +636,30 @@
       `The line breaks where more than ${plural(summary.episode_gap_days, "day")} passed without a report.`;
   }
 
+  // ── The map: where the reports of the period were made ───────────────────
+  /**
+   * Tell the map which period and question to show: the ones of the chart.
+   * The map's module, and the map engine with it, are fetched the first
+   * time there is something to place.
+   */
+  function renderMap() {
+    if (!state.ownMap) {
+      state.ownMap = import(new URL("js/ownmap.js", document.baseURI).href)
+        .then((module) => new module.OwnMap({ $, formatSpan, formatDay: (iso) => format("weekdayDay", iso) }));
+    }
+    // What is asked for now, read before the module arrives: a later change asks again.
+    const what = {
+      query: state.period === "range" ? { from: state.from, to: state.to } : { days: state.days },
+      key: state.period === "range" ? `${state.from}..${state.to}` : `days:${state.days}`,
+      measure: state.measure,
+    };
+    state.ownMap.then((ownMap) => ownMap.show(what)).catch((err) => {
+      console.error("My map:", err);
+      $("ownMapStatus").textContent = "The map could not be loaded. Reload the page to try again.";
+      $("ownMapStatus").hidden = false;
+    });
+  }
+
   function render() {
     const summary = state.summary;
     renderControls();
@@ -640,7 +668,7 @@
     const empty = !summary.reports;
     $("timelineSub").textContent = subtitle(summary);
     $("symptomsEmpty").hidden = !empty;
-    ["symFigures", "timeline", "timelineLegendBox", "episodesBox", "timelineTableBox", "barsCard"].forEach((id) => {
+    ["symFigures", "timeline", "timelineLegendBox", "episodesBox", "timelineTableBox", "ownMapCard", "barsCard"].forEach((id) => {
       $(id).hidden = empty;
     });
     if (empty) return;
@@ -649,6 +677,7 @@
     renderLegend(summary);
     renderEpisodes(summary);
     renderTable(summary);
+    renderMap();
     renderBars(summary);
   }
 

@@ -32,7 +32,7 @@ backend/
     │   ├── users.py          ← DELETE /api/users/me (erase the account)
     │   ├── profiles.py       ← GET/PUT/DELETE /api/profiles/me, GET /api/profiles/me/risk, GET /api/profiles/allergens
     │   ├── correlations.py   ← GET /api/correlations[/lags|/combinations|/me|/me/lags|/me/combinations]
-    │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/me/summary, /heatmap, /crowd and /crowd/cell (the symptom reports map)
+    │   ├── reports.py        ← POST/GET /api/reports, GET /api/reports/me/summary and /me/map (a participant's own reports), /heatmap, /crowd and /crowd/cell (the symptom reports map)
     │   ├── env_data.py       ← GET /api/env/latest, /city/<city>, /capabilities, /map
     │   ├── grid.py           ← GET /api/env/grid[/times|/hourly|/daily|/point|/region] (the Greece-wide map frames)
     │   ├── stations.py       ← GET /api/env/stations[/<id>|/evaluation] (measured values at the monitoring stations)
@@ -52,6 +52,7 @@ backend/
     │   ├── regions.py         ← one value per prefecture from a frame: area-weighted mean and highest cell
     │   ├── health_status.py   ← a city's day read against the published scales: level of the day, per-factor lines, outlook
     │   ├── symptom_summary.py ← a participant's own reports over a period: counts, means, one figure per day, and the episodes
+    │   ├── own_map.py         ← a participant's own map: their reports of a period per area, down to about 56 m
     │   ├── station_frames.py  ← station observations: the hour's measurement, the model value of the station's cell, agreement statistics
     │   ├── otp.py             ← 6-digit email codes: generation, keyed hashing, expiry rules
     │   ├── sessions.py        ← session tokens and their stored form
@@ -227,8 +228,9 @@ reports as another participant. `GET /api/reports` returns only `timestamp`,
 `city`, `overall_severity` and `symptoms`; `/api/reports/heatmap` rounds
 positions to two decimals (about a kilometre). `GET /api/reports/me/summary`
 (signed in, `?days=30`, at most 365, or `?from=&to=`, `Cache-Control:
-no-store`) summarises the participant's own reports for myHealth; see "My
-symptoms" below.
+no-store`) summarises the participant's own reports for myHealth, and
+`GET /api/reports/me/map` (signed in, the same period, `&measure=&zoom=`)
+places them on the participant's own map; see "My symptoms" below.
 
 **Where a report was made.** The body carries `lat` and `lon`: the browser's
 position or, with `location_source: "pin"`, a pin the participant put on the
@@ -766,6 +768,49 @@ chart draws behind the scores. The threshold and the three-day rule are
 choices of this project, not published cut-offs: the Allergymap papers name
 mild, moderate and severe symptoms on their 0-12 scale without giving limits.
 
+### Where: the participant's own map
+
+`GET /api/reports/me/map` (`app/services/own_map.py`) is the data of the map
+under that chart, the papers' "myAllergymap": where the participant had
+their symptoms. The chart says when, the map says where.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `days`, or `from` and `to` | The period, exactly as for `/me/summary`. Both routes read it through the same code (`_own_period` in the route, `symptom_summary.period_days` in the services), so chart and map are about the same reports |
+| `measure` | What the mean is taken of: `overall` (default), `rhinitis`, `asthma` or `conjunctivitis` |
+| `zoom` | The map's zoom, which decides how large an area is (default 6) |
+
+It is built on the cells of the public reports map (`crowd_map`), with the
+same two separate numbers per area: the mean score (the colour) and the
+number of reports (the opacity). What differs:
+
+- **Whose reports.** Only the signed-in participant's (`user_id`), served
+  only to them, never cached (`Cache-Control: no-store`). A demo account's
+  simulated reports are its own and are on its map.
+- **How small an area gets.** The public map stops at cells of about 445 m
+  so that nobody can tell where a report was made. Here the reader is the
+  person who made the reports, so the cells go on halving with the zoom for
+  three more levels, down to 0.0005° of latitude, about 56 m (`cell.zoom`
+  6 to 14; `smallest_cell_m`). `crowd_map.cell_size` takes the last level
+  and the floor as parameters; the public routes use its defaults.
+- **What an area says.** Each entry of `areas` gives the centre (`lat`,
+  `lon`), `n`, `mean`, `max` and the day of that highest score (`max_day`),
+  the number of days with a report (`days`) and the first and last of them,
+  `symptom_days` (the days whose mean in that area is at or above
+  `threshold`, the chart's dashed line), the nearest collected city, and
+  `by_city`: how many of its reports were placed by picking a city and so
+  sit at the city's reference point, not where the participant was. The
+  area with the most reports comes first.
+
+`reports` counts the reports of the period (`period`), those with a usable
+position (`placed`), those on the map, which also answer the question
+(`total`), and those of them placed by city (`by_city`). `bounds` is the box
+around every placed report of the period, whatever the question, which the
+page frames; it does not move when the question changes. `density_reference`
+is the number of reports from which an area is drawn solid: the 90th
+percentile of the areas' counts as on the public map, but at least 3 instead
+of 5, because one person's places hold few reports each.
+
 ## Station observations (measured PM at the monitoring stations)
 
 The heatmap is a model field. The 2018 Allergymap paper set crowd inputs
@@ -941,6 +986,15 @@ old reports and that it happens once), the symptom reports map
 kept apart, the mean of the chosen measure, the box, the density reference,
 that nothing identifying leaves the routes, the simulated crowd only on
 request and never in a view of real participants, seeding and removing it),
+a participant's own map (`test_own_map.py`: areas halving past the public
+floor down to about 56 m while the public map keeps its own, two addresses
+that are one area publicly and two on one's own map, what an area says of
+its days, the highest day and its tie rule, the reports placed by city, the
+question, the period in local days and that it is the summary's, the
+counts, the bounds, the density reference; and the route: signed out, only
+one's own reports, a demo account's, the question and the zoom, the same
+period as the summary route for every form of it, bad parameters, never
+cached and nothing identifying, a report sent through the form),
 the
 station observations (`test_station_frames.py`: the hour's measurement and
 the window edges, the nearest frame and its tie rule, one decode per frame,

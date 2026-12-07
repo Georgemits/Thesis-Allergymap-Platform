@@ -126,6 +126,31 @@ def find_episodes(days, last_day: date, threshold: float = EPISODE_THRESHOLD,
     return episodes
 
 
+def period_days(now: datetime, days: int = DEFAULT_DAYS, tz=LOCAL_TIMEZONE,
+                first_day: date = None, last_day: date = None) -> tuple:
+    """The period a participant looks at, as local days.
+
+    Everything "My symptoms" shows is of one period: the summary and the
+    chart here, and the participant's own map (`app.services.own_map`). Both
+    read it through this function, so that they are about the same days.
+
+    Args:
+        now: The current instant.
+        days: Length of the period in local days, today included; used when
+            `first_day` and `last_day` are not given.
+        tz: The time zone whose days are used.
+        first_day, last_day: The period as two local days, both included,
+            in place of `days`.
+
+    Returns:
+        ``(first_day, last_day, days)``: the two ends and the length.
+    """
+    if first_day is None or last_day is None:
+        last_day = local_date(now, tz)
+        first_day = last_day - timedelta(days=days - 1)
+    return first_day, last_day, (last_day - first_day).days + 1
+
+
 def summarise(reports, now: datetime, days: int = DEFAULT_DAYS, tz=LOCAL_TIMEZONE,
               first_day: date = None, last_day: date = None) -> dict:
     """Summarise one participant's reports of a period of local days.
@@ -163,11 +188,7 @@ def summarise(reports, now: datetime, days: int = DEFAULT_DAYS, tz=LOCAL_TIMEZON
         `scale` is the classes the scores are coloured in, as on the reports
         map. Datetimes are still datetime objects.
     """
-    today = local_date(now, tz)
-    if first_day is None or last_day is None:
-        last_day = today
-        first_day = today - timedelta(days=days - 1)
-    days = (last_day - first_day).days + 1
+    first_day, last_day, days = period_days(now, days, tz, first_day, last_day)
     kept = []
     for report in reports:
         stamp = report.get("timestamp")

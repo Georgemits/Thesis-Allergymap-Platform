@@ -37,7 +37,8 @@
  *   page takes the weighted mean of the scores around it (the colour, on a
  *   continuous green-yellow-orange-red ramp through the class colours) and
  *   the weighted number of reports around it (the opacity). The surface is
- *   computed here, on a small canvas, and handed to the map as an image laid
+ *   computed on a small canvas (js/heatsurface.js, which a participant's own
+ *   map in myHealth draws with too) and handed to the map as an image laid
  *   over the screen's area; it is drawn again whenever the map stops moving.
  *   It is drawing, not data: neighbouring areas run into each other so that
  *   the country reads as one picture. The readout and the popup always give
@@ -51,21 +52,9 @@
  * An ES module used by js/map.js, which owns the map and tells this module
  * when its view is the one on screen. `API`, `Scales` are globals.
  */
+import { areaOpacity, blankImage, buildRamp, drawSurface } from "./heatsurface.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
-//: Opacity of a cell with one report, and of one at the density reference.
-const MIN_OPACITY = 0.28;
-const MAX_OPACITY = 0.92;
-//: The heat surface. How far a cell is spread, as the standard deviation of
-//: the bell in cell widths; how far out the bell is followed, in standard
-//: deviations; and how many pixels the surface may have (it is stretched
-//: over the screen, so it needs far fewer than the screen has).
-const SURFACE_SIGMA_CELLS = 1.15;
-const SURFACE_REACH = 2.6;
-const SURFACE_MAX_PIXELS = 240000;
-//: Opacity of the surface rises with the logarithm of the local number of
-//: reports per cell; this sets how early it rises.
-const SURFACE_GAIN = 8;
 //: How far past the screen cells are asked for, as a share of its size.
 const FETCH_PADDING = 0.3;
 const MOVE_DEBOUNCE_MS = 220;
@@ -82,49 +71,6 @@ const DAYS_TIME_ZONE = "Europe/Athens";
 export const CROWD_VIEWS = ["heat", "cells"];
 //: The layers of this view, for the page to show and hide.
 export const CROWD_LAYER_IDS = ["crowd-cells", "crowd-heat", "crowd-cells-line", "crowd-focus-halo", "crowd-focus"];
-
-/** "#rrggbb" as [r, g, b]. */
-const rgbOf = (hex) => [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
-/** Web Mercator's y of a latitude: the map's vertical axis. */
-const mercatorY = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
-
-/** A transparent image, for the surface's source until the first surface is drawn. */
-function blankImage() {
-  const canvas = document.createElement("canvas");
-  canvas.width = 2;
-  canvas.height = 2;
-  return canvas.toDataURL("image/png");
-}
-
-/**
- * The continuous colour ramp of the heat surface: the colour of each class
- * at the middle of the class, blended in between, and held beyond the first
- * and last middles.
- * @param {{edges: number[], colours: string[]}} scale from `Scales.build`
- * @param {number} top the top of the score scale
- * @returns {{stops: Array<{at: number, rgb: number[]}>, colourOf: function(number): number[], css: string}}
- */
-export function buildRamp(scale, top) {
-  const bounds = [0, ...scale.edges, top];
-  const stops = scale.colours.map((colour, index) => ({
-    at: (bounds[index] + bounds[index + 1]) / 2, rgb: rgbOf(colour),
-  }));
-  const colourOf = (value) => {
-    if (value <= stops[0].at) return stops[0].rgb;
-    for (let index = 1; index < stops.length; index += 1) {
-      if (value <= stops[index].at) {
-        const low = stops[index - 1];
-        const high = stops[index];
-        const share = (value - low.at) / (high.at - low.at);
-        return low.rgb.map((channel, i) => Math.round(channel + (high.rgb[i] - channel) * share));
-      }
-    }
-    return stops[stops.length - 1].rgb;
-  };
-  const css = `linear-gradient(to right, ${stops.map((stop) =>
-    `rgb(${stop.rgb.join(",")}) ${((stop.at / top) * 100).toFixed(1)}%`).join(", ")})`;
-  return { stops, colourOf, css };
-}
 
 const wholeFormat = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
 const scoreFormat = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -471,9 +417,7 @@ export class CrowdMap {
 
   /** How opaque a cell with `n` reports is drawn. */
   _opacity(n) {
-    const reference = Math.max(2, this.payload?.density_reference || 5);
-    const share = Math.min(1, Math.log(1 + n) / Math.log(1 + reference));
-    return +(MIN_OPACITY + (MAX_OPACITY - MIN_OPACITY) * share).toFixed(3);
+    return areaOpacity(n, this.payload?.density_reference);
   }
 
   /** Put the cells of the last answer on the map. */
@@ -510,16 +454,8 @@ export class CrowdMap {
   }
 
   /**
-   * Draw the heat surface for what is on screen and hand it to the map.
-   *
-   * Every cell with reports is spread over its neighbourhood with a
-   * bell-shaped weight (a Gaussian, `SURFACE_SIGMA_CELLS` cell widths wide),
-   * multiplied by its number of reports. At each pixel two sums are kept:
-   * the weights, and the weights times the cells' mean scores. Their ratio
-   * is the mean score of the reports around the pixel, which gives the
-   * colour; the sum of weights, divided by what one cell's bell adds up to,
-   * is the number of reports per cell around it, which gives the opacity.
-   * A place far from every report gets no weight and stays clear.
+   * Draw the heat surface for what is on screen and hand it to the map
+   * (js/heatsurface.js says how a surface is made of the cells).
    */
   _renderSurface() {
     const map = this.map;
@@ -527,83 +463,19 @@ export class CrowdMap {
     if (!map || !payload || !this.ramp || !this.active || this.view !== "heat") return;
     const source = map.getSource("crowd-surface");
     if (!source) return;
-
     // The area drawn: the screen and a margin, so that a small pan shows no edge.
-    const [west, south, east, north] = this._wantedBox();
     const container = map.getContainer();
-    const fullWidth = container.clientWidth * (1 + 2 * FETCH_PADDING);
-    const fullHeight = container.clientHeight * (1 + 2 * FETCH_PADDING);
-    if (!(fullWidth > 0 && fullHeight > 0)) return;
-    const shrink = Math.min(0.5, Math.sqrt(SURFACE_MAX_PIXELS / (fullWidth * fullHeight)));
-    const width = Math.max(2, Math.round(fullWidth * shrink));
-    const height = Math.max(2, Math.round(fullHeight * shrink));
-
-    const top = mercatorY(Math.min(85, north));
-    const bottom = mercatorY(Math.max(-85, south));
-    const perLng = width / (east - west);
-    const perY = height / (top - bottom);
-    const sigma = Math.max(0.8, SURFACE_SIGMA_CELLS * payload.cell.lon_deg * perLng);   // pixels
-    const reach = Math.ceil(sigma * SURFACE_REACH);
-    const falloff = 1 / (2 * sigma * sigma);
-
-    const weights = new Float32Array(width * height);
-    const scores = new Float32Array(width * height);
-    const bellX = new Float32Array(2 * reach + 3);
-    this.cells.forEach((cell) => {
-      const x = (cell.lon - west) * perLng;
-      const y = (top - mercatorY(cell.lat)) * perY;
-      const x0 = Math.max(0, Math.floor(x - reach));
-      const x1 = Math.min(width - 1, Math.ceil(x + reach));
-      const y0 = Math.max(0, Math.floor(y - reach));
-      const y1 = Math.min(height - 1, Math.ceil(y + reach));
-      if (x0 > x1 || y0 > y1) return;
-      for (let px = x0; px <= x1; px += 1) {
-        const dx = px + 0.5 - x;
-        bellX[px - x0] = Math.exp(-dx * dx * falloff);
-      }
-      for (let py = y0; py <= y1; py += 1) {
-        const dy = py + 0.5 - y;
-        const column = cell.n * Math.exp(-dy * dy * falloff);
-        let index = py * width + x0;
-        for (let px = x0; px <= x1; px += 1, index += 1) {
-          const weight = column * bellX[px - x0];
-          weights[index] += weight;
-          scores[index] += weight * cell.mean;
-        }
-      }
+    const surface = drawSurface({
+      canvas: this.surfaceCanvas || (this.surfaceCanvas = document.createElement("canvas")),
+      box: this._wantedBox(),
+      screenWidth: container.clientWidth * (1 + 2 * FETCH_PADDING),
+      screenHeight: container.clientHeight * (1 + 2 * FETCH_PADDING),
+      areas: this.cells,
+      areaWidthDeg: payload.cell.lon_deg,
+      reference: payload.density_reference,
+      ramp: this.ramp,
     });
-
-    // What one cell's bell adds up to, in pixels: turns a sum of weights into
-    // reports per cell. The opacity then follows the same reference count as
-    // the cells view.
-    const cellPixels = payload.cell.lon_deg * perLng;
-    const bellMass = (2 * Math.PI * sigma * sigma) / (cellPixels * cellPixels);
-    const reference = Math.max(2, payload.density_reference);
-    const full = Math.log(1 + reference * SURFACE_GAIN);
-
-    const canvas = this.surfaceCanvas || (this.surfaceCanvas = document.createElement("canvas"));
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext("2d");
-    const image = context.createImageData(width, height);
-    const data = image.data;
-    for (let index = 0, offset = 0; index < weights.length; index += 1, offset += 4) {
-      const weight = weights[index];
-      if (weight < 1e-4) continue;
-      const density = weight / bellMass;
-      const opacity = MAX_OPACITY * Math.min(1, Math.log(1 + density * SURFACE_GAIN) / full);
-      if (opacity < 0.004) continue;
-      const rgb = this.ramp.colourOf(scores[index] / weight);
-      data[offset] = rgb[0];
-      data[offset + 1] = rgb[1];
-      data[offset + 2] = rgb[2];
-      data[offset + 3] = Math.round(opacity * 255);
-    }
-    context.putImageData(image, 0, 0);
-    source.updateImage({
-      url: canvas.toDataURL("image/png"),
-      coordinates: [[west, north], [east, north], [east, south], [west, south]],
-    });
+    if (surface) source.updateImage(surface);
   }
 
   /** A mean score as a chip: the class colour as a dot, beside the number. */

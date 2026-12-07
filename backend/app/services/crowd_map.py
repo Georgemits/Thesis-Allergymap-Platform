@@ -155,14 +155,17 @@ def parse_period(raw_hours, raw_from, raw_to, now: datetime) -> dict:
             "since": now - timedelta(hours=hours), "until": None, "key": ("hours", hours)}
 
 
-def cell_zoom(zoom) -> int:
+def cell_zoom(zoom, max_zoom: int = MAX_ZOOM) -> int:
     """The zoom level whose cells are used for a map zoom.
 
     Args:
         zoom: The map's zoom, any number.
+        max_zoom: The last level the cells follow: this map's by default. A
+            participant's own map follows the zoom further
+            (`app.services.own_map`).
 
     Returns:
-        A whole level between `MIN_ZOOM` and `MAX_ZOOM`.
+        A whole level between `MIN_ZOOM` and `max_zoom`.
     """
     try:
         level = math.floor(float(zoom))
@@ -170,19 +173,22 @@ def cell_zoom(zoom) -> int:
         level = MIN_ZOOM
     if not math.isfinite(level):
         level = MIN_ZOOM
-    return max(MIN_ZOOM, min(MAX_ZOOM, level))
+    return max(MIN_ZOOM, min(max_zoom, level))
 
 
-def cell_size(zoom) -> tuple:
+def cell_size(zoom, max_zoom: int = MAX_ZOOM, min_cell_deg: float = MIN_CELL_DEG) -> tuple:
     """Height and width of a cell, in degrees, at a zoom.
 
     Args:
         zoom: The map's zoom.
+        max_zoom: The last level the cells follow (see `cell_zoom`).
+        min_cell_deg: The smallest height a cell may have: this map's
+            privacy floor by default.
 
     Returns:
         ``(lat_size, lon_size)``.
     """
-    lat_size = max(MIN_CELL_DEG, BASE_CELL_DEG / 2 ** (cell_zoom(zoom) - MIN_ZOOM))
+    lat_size = max(min_cell_deg, BASE_CELL_DEG / 2 ** (cell_zoom(zoom, max_zoom) - MIN_ZOOM))
     return lat_size, lat_size * LON_FACTOR
 
 
@@ -273,7 +279,7 @@ def aggregate(points, zoom, measure: str = "overall") -> dict:
     return cells
 
 
-def density_reference(counts) -> int:
+def density_reference(counts, minimum: int = MIN_REFERENCE) -> int:
     """The number of reports at which a cell counts as dense.
 
     The page draws a cell with this many reports, or more, fully opaque, and
@@ -283,15 +289,16 @@ def density_reference(counts) -> int:
 
     Args:
         counts: Reports per cell, for the cells that have any.
+        minimum: The least the reference may be.
 
     Returns:
-        The reference count, at least `MIN_REFERENCE`.
+        The reference count, at least `minimum`.
     """
     ordered = sorted(counts)
     if not ordered:
-        return MIN_REFERENCE
+        return minimum
     rank = math.ceil(len(ordered) * REFERENCE_PERCENTILE / 100) - 1
-    return max(MIN_REFERENCE, ordered[max(0, min(rank, len(ordered) - 1))])
+    return max(minimum, ordered[max(0, min(rank, len(ordered) - 1))])
 
 
 def parse_bbox(text):

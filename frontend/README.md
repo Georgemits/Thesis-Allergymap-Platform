@@ -30,11 +30,13 @@ session cookie, which the browser only sends to the address that set it.
 | `myhealth.js`       | The sections (tabs) of myHealth: switching, the arrow keys, the open section in the page's #fragment, and starting a section's script the first time the section is opened |
 | `moved.js`          | Sends the old addresses (`health.html`, `dashboard.html`, `profile.html`) on to `myhealth.html`, keeping the query string and the #fragment |
 | `health.js`         | myHealth, *Today*: level of the day, outlook, the panel of factors, the participant's own risk, precautions. Draws its bars itself (no Chart.js) |
-| `symptoms.js`       | myHealth, *My symptoms*: the participant's own reports over a chosen period: figures, a chart of the score per day with the episodes marked (when symptoms started, peaked and dropped), the same days as a table, and a bar per question and symptom. Draws the chart itself as inline SVG (no Chart.js) |
+| `symptoms.js`       | myHealth, *My symptoms*: the participant's own reports over a chosen period: figures, a chart of the score per day with the episodes marked (when symptoms started, peaked and dropped), the same days as a table, the map of where they were made (`ownmap.js`), and a bar per question and symptom. Draws the chart itself as inline SVG (no Chart.js) |
+| `ownmap.js`         | myHealth, *My symptoms*, the participant's own map (ES module): their reports of the chart's period per area from `/api/reports/me/map`, drawn as the heat surface of the reports map, with the details of a clicked area under the map and the areas as a table |
+| `heatsurface.js`    | The heat surface of symptom reports (ES module, no imports): areas with a number of reports and a mean score, drawn as one picture whose colour is the mean around a place and whose opacity is the number of reports around it. Shared by `crowdmap.js` and `ownmap.js` |
 | `auth.js`           | The sign-in page's views and flows                            |
 | `profile.js`        | myHealth, *My allergy data*: allergy profile form (built from the API's allergen catalogue), password change, erasure |
 | `report.js`         | The VAS sliders, where the report is made (the browser's position as a movable pin on a small map, or a pin placed by hand), submission, sign-in gate |
-| `crowdmap.js`       | The symptom reports view of the map (ES module): reports per cell from `/api/reports/crowd`, drawn with colour for the mean score and opacity for the number of reports, as heat or as cells; its legend, readout, popup and controls |
+| `crowdmap.js`       | The symptom reports view of the map (ES module): reports per cell from `/api/reports/crowd`, drawn with colour for the mean score and opacity for the number of reports, as heat (`heatsurface.js`) or as cells; its legend, readout, popup and controls |
 | `forecast.js`       | The "Your forecast" card: risk per day, what drives it, and whether it comes from the declared profile or from what the participant's reports taught the model. Draws no chart, so it works even if Chart.js fails to load |
 | `correlations.js`   | The "Symptoms and environment" card: how closely each environmental factor moves with one symptom, for all participants, one city or the signed-in participant's own reports, at a chosen exposure lag; the same coefficients at every lag side by side; and the average score per band of one factor and of temperature or humidity. Draws no chart either |
 | `dashboard.js`      | myHealth, *Environment*: Chart.js charts (pollen, air quality, temperature, humidity, report severity) and date-range picker wiring |
@@ -46,7 +48,9 @@ then, at the end, `api.js`, `session.js` and the page script. The map loads
 which imports `mapstyle.js`, `maplayers.js` and MapLibre; myHealth loads
 `scales.js`, `myhealth.js` and then its sections' scripts (`health.js`,
 `symptoms.js`, `forecast.js`, `correlations.js`, `dashboard.js`,
-`profile.js`). Module
+`profile.js`); `symptoms.js` imports `ownmap.js` (and with it MapLibre,
+`mapstyle.js` and `heatsurface.js`) only once a signed-in participant has
+reports to place. Module
 scripts run after the classic ones,
 so `API`, `Session` and `Scales` exist by then. There is still no build step.
 
@@ -464,7 +468,8 @@ of reports around it. The mean gives the colour, on a continuous
 green-yellow-orange-red ramp that passes through the class colours at the
 middle of each class; the number of reports gives the opacity, on the same
 reference count as the cells. The surface is computed in the page on a small
-canvas (`_renderSurface`), handed to the map as an image laid over the
+canvas (`drawSurface` in `js/heatsurface.js`, which the participant's own
+map in myHealth draws with too), handed to the map as an image laid over the
 screen's area and its margin, under the sea like every other fill, and
 drawn again whenever the map stops moving. It is drawing, not data: the
 readout and the popup always give a cell's own count and mean, and *Cells*
@@ -542,8 +547,8 @@ question only redraws, because the answer holds every question. `sp` (or
 **What is shown**, top to bottom: four figures (reports, mean score, days at
 6 or more, episodes); the chart; its legend; the episodes in words
 ("Started Mon 9 Nov, peaked Sat 14 Nov at 11 / 12, dropped Sat 21 Nov");
-the same days as a table, folded; and a bar per question and symptom for
-the same period.
+the same days as a table, folded; the map of where the reports were made
+(below, "Where"); and a bar per question and symptom for the same period.
 
 **The chart** is inline SVG drawn by the script at the width of its box, and
 drawn again when the box changes width, so its text is the same size on a
@@ -574,6 +579,64 @@ table under the chart has every day.
 
 An episode that begins on the first day of the period reads "Started on or
 before", since the period does not show what came earlier.
+
+### Where: the participant's own map (`js/ownmap.js`)
+
+Under the chart, "Where you had your symptoms": what the Allergymap papers
+call "myAllergymap". The chart says when the symptoms started, peaked and
+dropped; the map says where the reports were made. Its data is
+`GET /api/reports/me/map` (`backend/README.md`, "Where: the participant's
+own map").
+
+**It is the public reports map, of one's own reports.** One continuous
+surface whose colour is the mean score around a place (the same
+green-yellow-orange-red ramp through the four classes) and whose opacity is
+how many reports are around it. Both maps draw it with the same code,
+`js/heatsurface.js`. One thing differs in the drawing: the public map
+spreads an area's reports over its neighbourhood, which suits a crowd where
+every area has neighbours; one person's places are few and far apart and
+would hardly show, so here an area counts whole at its centre (`whole` in
+`drawSurface`): a place with a single report is visible, and a place is
+solid from the number of reports the legend gives.
+
+**The period and the question are the ones of the filter row.**
+`symptoms.js` tells the module what to show (`OwnMap.show`) each time it
+draws, with the period it asked the summary for, so chart and map are always
+about the same reports. The map has no controls of its own for them, and
+nothing of its own in the page's address.
+
+**Framing.** The map opens on the box around the reports of the period, and
+is framed again only when the period changes; changing the question leaves
+it where the participant put it. All reports at one place open the map at
+zoom 13. While another section of myHealth is open the map's box has no
+size: a period that arrives then is framed when the section is back.
+
+**Areas follow the zoom**, halving at every level like the public map's
+cells, but past its 445 m and down to about 56 m, because the reader is the
+person who made the reports. Every zoom level is one request; answers are
+kept by period, question and level, so zooming back asks for nothing.
+
+**Reading an area.** The pointer over the surface reads the area under it
+(reports, days, mean score and its class, highest score). A click marks the
+area with an outline and writes its figures under the map: mean score,
+highest score and its day, the days with a report from the first to the
+last, the days at 6 or more, the nearest collected city, and whether its
+reports were placed by picking a city (they then sit at the city's
+reference point). The details are under the map and not in a popup over it,
+because the map is small and a popup would cover it on a phone. The surface
+of an area reaches past the area itself, so a click up to two area widths
+from an area's centre still means it.
+
+**The areas as a table**, folded under the map, is the map's accessible
+twin: the same areas with the same figures, the one with the most reports
+first, following the map's zoom. When the browser cannot draw a map (no
+WebGL 2) the section says so and opens the table, filled with areas of
+445 m.
+
+The module is an ES module with the map engine behind it, and it is fetched
+only when a signed-in participant has reports in the period. The map moves
+with two fingers or Ctrl + scroll (`cooperativeGestures`), like the small
+map of the report form, so that the page scrolls past it.
 
 ## Health status ("Today" in myHealth, `js/health.js`)
 

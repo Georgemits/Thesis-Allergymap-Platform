@@ -10,6 +10,9 @@ Routes:
   GET  /api/reports/me/summary  — the signed-in participant's own reports over a period,
                                    summarised for myHealth, with one figure per day and
                                    their episodes (?days=30, or ?from=&to=)
+  GET  /api/reports/me/map      — where the signed-in participant had their symptoms:
+                                   their own reports of the same period per area, with
+                                   how many and how strong (&measure=&zoom=)
 
 A submitted report is attributed to the signed-in account (``g.user_id``, see
 `app.utils.auth`), never to an identifier chosen in the request body.
@@ -35,6 +38,10 @@ positions to two decimal places, roughly one kilometre, and the crowdsensing
 map gives cells of at least 440 m with a count and a mean, never a report
 (`app.services.crowd_map`).
 
+A participant's own map (`/me/map`) is the one place where smaller areas are
+given, down to about 56 m: it holds only that participant's reports and is
+served only to them (`app.services.own_map`).
+
 The crowdsensing map can also draw the simulated crowd
 (scripts/seed_crowd_reports.py), but only when the request asks for it
 (`simulated=1`), and its answer says how many of the reports behind it are
@@ -55,7 +62,7 @@ from ..models.report import (
     SIMULATED_CROWD_FIELD,
     build_report,
 )
-from ..services import crowd_map, symptom_summary
+from ..services import crowd_map, own_map, symptom_summary
 from ..services.correlation import report_city
 from ..utils.auth import login_required
 from ..utils.geo import GREEK_CITIES, nearest_city
@@ -66,6 +73,9 @@ bp = Blueprint("reports", __name__)
 
 #: The parts of a report the participant's own summary reads.
 SUMMARY_PROJECTION = {"_id": 0, "timestamp": 1, "symptoms": 1, "vas": 1, "overall_severity": 1}
+#: The parts of a report the participant's own map reads.
+OWN_MAP_PROJECTION = {"_id": 0, "timestamp": 1, "location": 1, "location_source": 1,
+                      "overall_severity": 1, "vas": 1}
 
 #: Fields a public listing may show.
 PUBLIC_REPORT_PROJECTION = {
@@ -186,6 +196,19 @@ def _crowd_arguments() -> tuple:
     """
     period = crowd_map.parse_period(request.args.get("hours"), request.args.get("from"),
                                     request.args.get("to"), datetime.now(timezone.utc))
+    with_simulated = request.args.get("simulated") in ("1", "true", "yes")
+    return period, _zoom_argument(), with_simulated
+
+
+def _zoom_argument() -> float:
+    """Read ``zoom``, the map's zoom, which decides how large an area is.
+
+    Returns:
+        The zoom; the lowest level the cells follow when none is sent.
+
+    Raises:
+        ValueError: With a message for the client.
+    """
     raw_zoom = request.args.get("zoom")
     try:
         zoom = float(raw_zoom) if raw_zoom not in (None, "") else float(crowd_map.MIN_ZOOM)
@@ -193,8 +216,37 @@ def _crowd_arguments() -> tuple:
         raise ValueError("zoom must be a number.")
     if not math.isfinite(zoom):
         raise ValueError("zoom must be a number.")
-    with_simulated = request.args.get("simulated") in ("1", "true", "yes")
-    return period, zoom, with_simulated
+    return zoom
+
+
+def _own_period(now: datetime) -> tuple:
+    """Read the period of the routes about a participant's own reports.
+
+    ``days`` back from today, today included, or ``from`` and ``to``: a
+    range of whole days in Athens time. The summary and the map read it
+    here, so that the chart and the map of "My symptoms" are about the same
+    reports.
+
+    Args:
+        now: Current instant (aware, UTC).
+
+    Returns:
+        ``(days, first_day, last_day, when)``. For a range `days` is None
+        and the two days are set; otherwise the reverse. `when` is the
+        condition on the reports' timestamps: for `days` it reaches one day
+        further back than the period, because local days start before the
+        UTC ones, and the services keep only the period's own days.
+
+    Raises:
+        ValueError: With a message for the client.
+    """
+    if request.args.get("from") or request.args.get("to"):
+        period = crowd_map.parse_period(None, request.args.get("from"), request.args.get("to"), now)
+        return (None, date.fromisoformat(period["from_date"]), date.fromisoformat(period["to_date"]),
+                {"$gte": period["since"], "$lt": period["until"]})
+    days = parse_positive_int(request.args, "days", default=symptom_summary.DEFAULT_DAYS,
+                              maximum=symptom_summary.MAX_DAYS)
+    return days, None, None, {"$gte": now - timedelta(days=days + 1)}
 
 
 def _period_fields(period: dict, window: dict, with_simulated: bool) -> dict:
@@ -391,25 +443,55 @@ def my_summary():
         signed in.
     """
     now = datetime.now(timezone.utc)
-    first_day = last_day = None
     try:
-        if request.args.get("from") or request.args.get("to"):
-            period = crowd_map.parse_period(None, request.args.get("from"), request.args.get("to"), now)
-            first_day = date.fromisoformat(period["from_date"])
-            last_day = date.fromisoformat(period["to_date"])
-            when = {"$gte": period["since"], "$lt": period["until"]}
-            days = None
-        else:
-            days = parse_positive_int(request.args, "days", default=symptom_summary.DEFAULT_DAYS,
-                                      maximum=symptom_summary.MAX_DAYS)
-            # One day more than the period: local days start before the UTC ones.
-            when = {"$gte": now - timedelta(days=days + 1)}
+        days, first_day, last_day, when = _own_period(now)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
     reports = mongo.db.reports.find({"user_id": g.user_id, "timestamp": when}, SUMMARY_PROJECTION)
     summary = symptom_summary.summarise(reports, now, days, first_day=first_day, last_day=last_day)
     response = jsonify(serialize_nested(summary))
+    # Personal data: the app-wide rule only covers paths that end in /me.
+    response.headers["Cache-Control"] = "no-store"
+    return response, 200
+
+
+@bp.get("/me/map")
+@login_required
+def my_map():
+    """Where the signed-in participant had their symptoms: their own map.
+
+    For myHealth ("My symptoms"), under the chart: the participant's own
+    reports of the chart's period put into areas, each with how many
+    reports it has and how strong they were, the way the public map is
+    built but of one person's reports only and down to smaller areas
+    (`app.services.own_map`). Only this participant's reports are read; a
+    demo account's simulated reports are its own and are included.
+
+    Query params:
+        days, from, to: The period, as for `/me/summary`.
+        measure (str): What the mean is taken of: ``overall`` (default),
+            ``rhinitis``, ``asthma`` or ``conjunctivitis``.
+        zoom (number): The map's zoom; decides how large an area is
+            (default 6).
+
+    Returns:
+        200 with `app.services.own_map.map_payload`; 400 on a bad
+        parameter; 401 when not signed in.
+    """
+    now = datetime.now(timezone.utc)
+    try:
+        days, first_day, last_day, when = _own_period(now)
+        zoom = _zoom_argument()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    measure = request.args.get("measure") or "overall"
+    if measure not in crowd_map.MEASURES:
+        return jsonify({"error": f"measure must be one of: {', '.join(crowd_map.MEASURES)}."}), 400
+
+    reports = mongo.db.reports.find({"user_id": g.user_id, "timestamp": when}, OWN_MAP_PROJECTION)
+    body = own_map.map_payload(reports, now, days, zoom, measure, first_day=first_day, last_day=last_day)
+    response = jsonify(serialize_nested(body))
     # Personal data: the app-wide rule only covers paths that end in /me.
     response.headers["Cache-Control"] = "no-store"
     return response, 200

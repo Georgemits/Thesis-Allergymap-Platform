@@ -1542,6 +1542,33 @@ form[aria-busy="true"] { cursor: progress; }
 .table-view summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .table-view .table-scroll { margin-top: var(--space-2); max-height: 22rem; overflow: auto; }
 .readings-table th.is-number, .readings-table td.is-number { text-align: right; font-family: var(--font-mono); }
+/* The participant's own map under the chart ("Where you had your symptoms",
+   js/ownmap.js): the surface of the public reports map, of one's own reports.
+   Its legend is under the map, in the card, and not over it: the map is
+   small and the surface must stay readable. */
+.own-map-stage { position: relative; margin-top: var(--space-2); transition: opacity .15s; }
+.own-map-stage.is-refreshing { opacity: .6; }
+.own-map {
+  height: 420px; border: 1px solid var(--border-firm); border-radius: var(--radius);
+  overflow: hidden; background: #a9c8de;
+}
+.own-map-status.is-error { color: var(--danger); font-weight: 600; }
+/* The details of the area that was clicked: under the map, with the mark of
+   the selected area (its outline on the map) as their left edge. */
+.own-area {
+  margin-top: var(--space-2); padding: .7rem .9rem .75rem; border: 1px solid var(--border);
+  border-left: 4px solid var(--accent); border-radius: var(--radius-sm);
+}
+.own-area-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: .5rem; }
+.own-area-head .subhead { margin: 0; }
+.own-area .figures-4 { margin-bottom: 0; }
+.own-area .figure-value .level-chip { font-family: var(--font-mono); font-size: var(--font-sm); }
+.own-map-legend {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-3); font-size: var(--font-xs); color: var(--text-primary);
+}
+.own-legend-scale { flex: 1 1 16rem; max-width: 24rem; display: grid; gap: .3rem; }
+.own-map-legend .density-legend { margin: 0 0 1.05rem; padding: 0; border: 0; }
 .symptom-bars { width: 100%; list-style: none; display: grid; gap: .3rem; }
 .symptom-bar-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 2.4rem; align-items: center; gap: .6rem; font-size: var(--font-sm); }
 .symptom-track { position: relative; height: .6rem; background: var(--bg-elevated); border-radius: 0 4px 4px 0; }
@@ -1591,6 +1618,7 @@ form[aria-busy="true"] { cursor: progress; }
   .filter-row .segmented button { white-space: normal; }
   #symPeriod { grid-template-columns: repeat(4, minmax(0, 1fr)); border-radius: var(--radius-pill); }
   #symPeriod button { white-space: nowrap; padding-left: .2rem; padding-right: .2rem; }
+  .own-map { height: 340px; }
   .hero-groups { padding-left: 0; padding-top: var(--space-3); border-left: none; border-top: 1px solid var(--border); }
   .hero-word { font-size: 2.1rem; }
   .health-page .card { padding: var(--space-3); }

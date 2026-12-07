@@ -143,6 +143,19 @@ const API = (() => {
      */
     getMySummary: ({ days, from, to } = {}) => request(`/api/reports/me/summary${query({ days, from, to })}`),
 
+    /**
+     * Where the signed-in participant had their symptoms: their own reports
+     * of a period put into areas, each with its number of reports and their
+     * mean and highest score, the days it has reports on and how many of
+     * them were days with symptoms. The areas follow `zoom`, down to about
+     * 56 m. For the map of "My symptoms" in myHealth.
+     * @param {{days?: number, from?: string, to?: string, measure?: string, zoom?: number}} [options]
+     *   the period as for `getMySummary`; `measure`: "overall" (default),
+     *   "rhinitis", "asthma" or "conjunctivitis"; `zoom`: the map's zoom.
+     */
+    getMyMap: ({ days, from, to, measure, zoom } = {}) =>
+      request(`/api/reports/me/map${query({ days, from, to, measure, zoom })}`),
+
     // ── Public data ────────────────────────────────────────────────────────
     /** The allergen catalogue + severity scale, and the collected cities. */
     getAllergens: () => request("/api/profiles/allergens"),

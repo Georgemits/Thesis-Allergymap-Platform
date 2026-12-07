@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AllergyMap — myHealth</title>
   <meta name="description" content="myHealth: today's environmental health status of a Greek city, a participant's own symptom reports and risk, how symptoms move with the environment, the city's pollen, air and weather over time, and the allergy profile." />
+  <!-- The map engine's stylesheet, for the map of "My symptoms" (js/ownmap.js) -->
+  <link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -181,6 +183,55 @@
                 <tbody></tbody>
               </table>
             </div>
+          </details>
+        </section>
+
+        <!-- Where: the participant's own map, of the period and question of
+             the filter row (js/ownmap.js, loaded by js/symptoms.js). -->
+        <section class="card" id="ownMapCard" aria-labelledby="ownMapTitle">
+          <h2 id="ownMapTitle">Where you had your symptoms</h2>
+          <p class="forecast-note" id="ownMapSub"></p>
+          <p class="personal-text own-map-status" id="ownMapStatus" role="status" hidden></p>
+          <p class="personal-text" id="ownMapMissing" hidden>The map cannot be drawn in this browser. The areas your reports were made in are in the table below.</p>
+          <div class="own-map-stage" id="ownMapStage" hidden>
+            <div class="own-map" id="ownMap" role="region"
+              aria-label="Map of the areas your symptom reports of this period were made in, coloured by their mean score. The same areas are in the table under the map."></div>
+            <div class="hover-readout" id="ownMapReadout" hidden></div>
+          </div>
+          <!-- The area that was clicked on the map, in figures. -->
+          <div class="own-area" id="ownArea" aria-live="polite" hidden>
+            <div class="own-area-head">
+              <h3 class="subhead" id="ownAreaTitle"></h3>
+              <button type="button" class="btn-secondary btn-small" id="ownAreaClose">Close</button>
+            </div>
+            <dl class="figures figures-4" id="ownAreaFigures"></dl>
+            <p class="fine-print" id="ownAreaNote"></p>
+          </div>
+          <div class="own-map-legend" id="ownMapLegend" hidden>
+            <div class="own-legend-scale">
+              <span class="density-title" id="ownLegendTitle">Mean score</span>
+              <div class="crowd-ramp">
+                <span class="crowd-ramp-ends" aria-hidden="true"><span>Low</span><span>High</span></span>
+                <span class="crowd-ramp-bar" id="ownRampBar" role="img" aria-label="Colour of the mean score, from green at 0 through yellow and orange to red at 12"></span>
+                <span class="crowd-ramp-ticks" id="ownRampTicks" aria-hidden="true"></span>
+              </div>
+            </div>
+            <div class="density-legend">
+              <span class="density-title">Reports in an area</span>
+              <span class="density-steps" id="ownDensity"></span>
+            </div>
+          </div>
+          <p class="fine-print" id="ownMapNote" hidden></p>
+          <details class="table-view" id="ownAreasBox" hidden>
+            <summary>The areas as a table</summary>
+            <div class="table-scroll">
+              <table class="readings-table" id="ownAreasTable">
+                <caption class="visually-hidden">The areas your reports of this period were made in, with how many reports each has and how strong they were</caption>
+                <thead><tr></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <p class="fine-print" id="ownAreasNote"></p>
           </details>
         </section>
 

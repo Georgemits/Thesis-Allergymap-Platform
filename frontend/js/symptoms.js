@@ -66,13 +66,13 @@
   };
 
   const SYMPTOM_LABELS = {
-    sneezing: "Sneezing", runny_nose: "Runny nose", itchy_eyes: "Itchy eyes",
-    cough: "Cough", skin_rash: "Skin rash", wheezing: "Wheezing",
+    sneezing: I18n.t("Sneezing"), runny_nose: I18n.t("Runny nose"), itchy_eyes: I18n.t("Itchy eyes"),
+    cough: I18n.t("Cough"), skin_rash: I18n.t("Skin rash"), wheezing: I18n.t("Wheezing"),
   };
   //: The disease and work questions of the VAS tool (report.html).
   const VAS_LABELS = {
-    rhinitis: "Rhinitis", asthma: "Asthma", conjunctivitis: "Conjunctivitis (eyes)",
-    work_impact: "Effect on work",
+    rhinitis: I18n.t("Rhinitis"), asthma: I18n.t("Asthma"), conjunctivitis: I18n.t("Conjunctivitis (eyes)"),
+    work_impact: I18n.t("Effect on work"),
   };
 
   const state = {
@@ -100,10 +100,12 @@
     return node;
   }
 
-  const tenth = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
-  const whole = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
+  const tenth = new Intl.NumberFormat(I18n.locale, { maximumFractionDigits: 1 });
+  const whole = new Intl.NumberFormat(I18n.locale, { maximumFractionDigits: 0 });
   const formatScore = (value) => (value === null || value === undefined ? "—" : tenth.format(value));
-  const plural = (n, word) => `${whole.format(n)} ${word}${n === 1 ? "" : "s"}`;
+  /** "1 day", "12 days"; "1 episode", "3 episodes". */
+  const daysText = (n) => I18n.tn("{n} day", "{n} days", n);
+  const episodesText = (n) => I18n.tn("{n} episode", "{n} episodes", n);
 
   /** A "YYYY-MM-DD" calendar day as a Date at noon UTC (the same day everywhere). */
   const dayOf = (iso) => new Date(`${iso}T12:00:00Z`);
@@ -119,19 +121,19 @@
 
   const fixSept = (text) => text.replace("Sept", "Sep");
   const formats = {
-    dayMonth: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }),
-    dayMonthYear: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }),
-    weekdayDay: new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }),
-    full: new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }),
-    month: new Intl.DateTimeFormat("en-GB", { month: "short", timeZone: "UTC" }),
-    monthYear: new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" }),
+    dayMonth: new Intl.DateTimeFormat(I18n.locale, { day: "numeric", month: "short", timeZone: "UTC" }),
+    dayMonthYear: new Intl.DateTimeFormat(I18n.locale, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }),
+    weekdayDay: new Intl.DateTimeFormat(I18n.locale, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }),
+    full: new Intl.DateTimeFormat(I18n.locale, { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }),
+    month: new Intl.DateTimeFormat(I18n.locale, { month: "short", timeZone: "UTC" }),
+    monthYear: new Intl.DateTimeFormat(I18n.locale, { month: "short", year: "numeric", timeZone: "UTC" }),
   };
   const format = (kind, iso) => fixSept(formats[kind].format(dayOf(iso)));
   /** "2 Nov to 1 Dec 2026"; the first year only when the two differ. */
   function formatSpan(first, last) {
     if (first === last) return format("dayMonthYear", first);
     const sameYear = first.slice(0, 4) === last.slice(0, 4);
-    return `${format(sameYear ? "dayMonth" : "dayMonthYear", first)} to ${format("dayMonthYear", last)}`;
+    return I18n.t("{from} to {to}", { from: format(sameYear ? "dayMonth" : "dayMonthYear", first), to: format("dayMonthYear", last) });
   }
 
   // ── The period and the question ──────────────────────────────────────────
@@ -185,9 +187,9 @@
     gate.appendChild(el("p", "personal-text", message));
     if (withSignIn) {
       const buttons = el("div", "button-row");
-      const signIn = el("a", "btn-primary", "Sign in");
+      const signIn = el("a", "btn-primary", I18n.t("Sign in"));
       signIn.href = Session.signInUrl("myhealth.html#symptoms");
-      const register = el("a", "btn-secondary", "Create an account");
+      const register = el("a", "btn-secondary", I18n.t("Create an account"));
       register.href = Session.signInUrl("myhealth.html#symptoms", "register");
       buttons.append(signIn, register);
       gate.appendChild(buttons);
@@ -205,6 +207,8 @@
       const summary = await API.getMySummary(
         state.period === "range" ? { from: state.from, to: state.to } : { days: state.days });
       if (requestId !== state.requestId) return;
+      // The names of the questions arrive in English: once into the page's language.
+      summary.measures.forEach((measure) => { measure.label = I18n.t(measure.label); });
       state.summary = summary;
       if (!summary.measures.some((measure) => measure.key === state.measure)) state.measure = DEFAULT_MEASURE;
       $("symptomsGate").hidden = true;
@@ -213,12 +217,12 @@
     } catch (err) {
       if (requestId !== state.requestId) return;
       if (err.status === 401) {
-        showGate("Your session has ended. Sign in again to see your symptoms.", true);
+        showGate(I18n.t("Your session has ended. Sign in again to see your symptoms."), true);
         return;
       }
       console.error("My symptoms:", err);
-      if (state.summary) $("timelineSub").textContent = `This period could not be loaded: ${err.message}`;
-      else showGate("Your reports could not be loaded. Reload the page to try again.");
+      if (state.summary) $("timelineSub").textContent = I18n.t("This period could not be loaded: {message}", { message: err.message });
+      else showGate(I18n.t("Your reports could not be loaded. Reload the page to try again."));
     } finally {
       if (requestId === state.requestId) content.classList.remove("is-refreshing");
     }
@@ -281,24 +285,26 @@
     const episodes = summary.episodes[state.measure] || [];
     const box = $("symFigures");
     box.textContent = "";
-    box.appendChild(figure("Reports", whole.format(summary.reports), `on ${plural(summary.report_days, "day")}`));
-    box.appendChild(figure("Mean score", `${formatScore(stats.mean)} / ${top}`,
-      stats.max === null || stats.max === undefined ? "" : `highest ${formatScore(stats.max)}`));
-    box.appendChild(figure(`Days at ${summary.threshold} or more`, whole.format(summary.symptom_days[state.measure] || 0),
-      `of ${plural(points.length, "day")} with a score`));
+    box.appendChild(figure(I18n.t("Reports"), whole.format(summary.reports), I18n.tn("on {n} day", "on {n} days", summary.report_days)));
+    box.appendChild(figure(I18n.t("Mean score"), `${formatScore(stats.mean)} / ${top}`,
+      stats.max === null || stats.max === undefined ? "" : I18n.t("highest {score}", { score: formatScore(stats.max) })));
+    box.appendChild(figure(I18n.t("Days at {threshold} or more", { threshold: summary.threshold }),
+      whole.format(summary.symptom_days[state.measure] || 0),
+      I18n.tn("of {n} day with a score", "of {n} days with a score", points.length)));
     const longest = episodes.reduce((most, episode) => Math.max(most, episode.days), 0);
-    box.appendChild(figure("Episodes", whole.format(episodes.length), episodes.length ? `the longest ${plural(longest, "day")}` : ""));
+    box.appendChild(figure(I18n.t("Episodes"), whole.format(episodes.length), episodes.length ? I18n.tn("the longest {n} day", "the longest {n} days", longest) : ""));
   }
 
   function subtitle(summary) {
     const label = summary.measures.find((measure) => measure.key === state.measure).label;
-    let text = `${label}, ${formatSpan(summary.from, summary.to)} (${plural(summary.days, "day")}).`;
+    let text = `${label}, ${formatSpan(summary.from, summary.to)} (${daysText(summary.days)}).`;
     const overall = summary.overall;
     if (state.measure === "overall" && overall.last_7_days !== null && overall.last_7_days !== undefined) {
-      text += ` Last 7 days of the period: ${formatScore(overall.last_7_days)} / ${summary.scale_max}`;
+      text += I18n.t(" Last 7 days of the period: {score} / {max}", { score: formatScore(overall.last_7_days), max: summary.scale_max });
       if (overall.change !== null && overall.change !== undefined) {
-        text += overall.change === 0 ? ", the same as the 7 days before."
-          : `, ${overall.change > 0 ? "▲" : "▼"} ${formatScore(Math.abs(overall.change))} against the 7 days before.`;
+        text += overall.change === 0 ? I18n.t(", the same as the 7 days before.")
+          : I18n.t(", {arrow} {change} against the 7 days before.",
+            { arrow: overall.change > 0 ? "▲" : "▼", change: formatScore(Math.abs(overall.change)) });
       } else text += ".";
     }
     return text;
@@ -306,9 +312,9 @@
 
   /** How an episode ended, in words. */
   function endingOf(episode, summary) {
-    if (episode.dropped) return `Dropped ${format("weekdayDay", episode.dropped)}`;
-    if (episode.ongoing) return summary.to === today() ? "Not over yet" : "Not over by the end of the period";
-    return `No report after ${format("weekdayDay", episode.last)}`;
+    if (episode.dropped) return I18n.t("Dropped {day}", { day: format("weekdayDay", episode.dropped) });
+    if (episode.ongoing) return summary.to === today() ? I18n.t("Not over yet") : I18n.t("Not over by the end of the period");
+    return I18n.t("No report after {day}", { day: format("weekdayDay", episode.last) });
   }
 
   function renderEpisodes(summary) {
@@ -316,16 +322,17 @@
     const list = $("episodeList");
     list.textContent = "";
     $("episodesTitle").textContent = episodes.length
-      ? `When your symptoms started, peaked and dropped: ${plural(episodes.length, "episode")}`
-      : "When your symptoms started, peaked and dropped";
+      ? I18n.t("When your symptoms started, peaked and dropped: {episodes}", { episodes: episodesText(episodes.length) })
+      : I18n.t("When your symptoms started, peaked and dropped");
     $("episodesEmpty").hidden = episodes.length > 0;
-    $("episodesEmpty").textContent = `No day at ${summary.threshold} or more in this period, so no episode.`;
+    $("episodesEmpty").textContent = I18n.t("No day at {threshold} or more in this period, so no episode.", { threshold: summary.threshold });
     episodes.forEach((episode) => {
       const item = el("li", "episode");
       const steps = el("div", "episode-steps");
       // An episode on the first day of the period may be older than the period shows.
-      [[episode.start === summary.from ? "Started on or before" : "Started", format("weekdayDay", episode.start)],
-        ["Peaked", `${format("weekdayDay", episode.peak.date)}, at ${formatScore(episode.peak.score)} / ${summary.scale_max}`],
+      [[episode.start === summary.from ? I18n.t("Started on or before") : I18n.t("Started"), format("weekdayDay", episode.start)],
+        [I18n.t("Peaked"), I18n.t("{day}, at {score} / {max}",
+          { day: format("weekdayDay", episode.peak.date), score: formatScore(episode.peak.score), max: summary.scale_max })],
       ].forEach(([word, when]) => {
         const step = el("span", "episode-step");
         step.append(el("span", "episode-word", word), ` ${when}`);
@@ -333,19 +340,21 @@
       });
       steps.appendChild(el("span", episode.dropped ? "episode-step" : "episode-step is-open", endingOf(episode, summary)));
       item.append(steps, el("span", "episode-length",
-        `${plural(episode.days, "day")}${episode.report_days < episode.days ? `, ${whole.format(episode.report_days)} with a report` : ""}`));
+        daysText(episode.days) + (episode.report_days < episode.days
+          ? I18n.t(", {n} with a report", { n: whole.format(episode.report_days) }) : "")));
       list.appendChild(item);
     });
-    $("episodeNote").textContent =
-      `An episode is days in a row at ${summary.threshold} or more of ${summary.scale_max}. It starts on the first such day, ` +
+    $("episodeNote").textContent = I18n.t(
+      "An episode is days in a row at {threshold} or more of {max}. It starts on the first such day, " +
       "peaks on its highest day and has dropped on the first later day with a report below that score. Days without a report " +
-      `do not end it, unless more than ${summary.episode_gap_days} pass in a row: then it is closed with no drop on record.`;
+      "do not end it, unless more than {gap} pass in a row: then it is closed with no drop on record.",
+      { threshold: summary.threshold, max: summary.scale_max, gap: summary.episode_gap_days });
   }
 
   function renderTable(summary) {
     const head = $("timelineTable").tHead.rows[0];
     head.textContent = "";
-    ["Day", "Reports", ...summary.measures.map((measure) => measure.label)].forEach((title, index) => {
+    [I18n.t("Day"), I18n.t("Reports"), ...summary.measures.map((measure) => measure.label)].forEach((title, index) => {
       const cell = el("th", index ? "is-number" : null, title);
       cell.scope = "col";
       head.appendChild(cell);
@@ -384,13 +393,15 @@
         track.appendChild(peak);
       }
       const value = el("span", "symptom-value", formatScore(stats.mean));
-      value.title = stats.max === null || stats.max === undefined ? "" : `highest ${formatScore(stats.max)}`;
+      value.title = stats.max === null || stats.max === undefined ? "" : I18n.t("highest {score}", { score: formatScore(stats.max) });
       row.append(el("span", "symptom-name", VAS_LABELS[key] || SYMPTOM_LABELS[key] || key), track, value);
       bars.appendChild(row);
     });
     const strongest = summary.top_symptom;
-    $("barsNote").textContent = `Bars: mean score of each question and symptom in this period, 0 to ${top}; the tick is the highest score reported.` +
-      (strongest ? ` Strongest symptom: ${SYMPTOM_LABELS[strongest] || strongest}, mean ${formatScore(summary.symptoms[strongest].mean)} / ${top}.` : "");
+    $("barsNote").textContent =
+      I18n.t("Bars: mean score of each question and symptom in this period, 0 to {top}; the tick is the highest score reported.", { top }) +
+      (strongest ? I18n.t(" Strongest symptom: {name}, mean {score} / {top}.",
+        { name: SYMPTOM_LABELS[strongest] || strongest, score: formatScore(summary.symptoms[strongest].mean), top }) : "");
   }
 
   // ── Drawing: the chart ───────────────────────────────────────────────────
@@ -422,19 +433,22 @@
   /** What a day is to the episodes, in words (for the readout). */
   function roleOf(date, episodes) {
     for (const episode of episodes) {
-      if (date === episode.dropped) return "Symptoms dropped: the episode is over";
+      if (date === episode.dropped) return I18n.t("Symptoms dropped: the episode is over");
       if (date < episode.start || date > episode.last) continue;
-      const parts = [];
-      if (date === episode.start) parts.push("start");
-      if (date === episode.peak.date) parts.push("peak");
-      return parts.length ? `The ${parts.join(" and ")} of an episode` : "In an episode";
+      const start = date === episode.start;
+      const peak = date === episode.peak.date;
+      if (start && peak) return I18n.t("The start and peak of an episode");
+      if (start) return I18n.t("The start of an episode");
+      if (peak) return I18n.t("The peak of an episode");
+      return I18n.t("In an episode");
     }
     return "";
   }
 
   function readoutText(point, summary, role) {
-    const reports = point.reports === 1 ? "1 report" : `mean of ${whole.format(point.reports)} reports`;
-    return `${format("full", point.date)}: ${formatScore(point.value)} of ${summary.scale_max}, ${reports}.${role ? ` ${role}.` : ""}`;
+    const reports = point.reports === 1 ? I18n.t("1 report") : I18n.t("mean of {n} reports", { n: whole.format(point.reports) });
+    return I18n.t("{day}: {score} of {max}, {reports}.",
+      { day: format("full", point.date), score: formatScore(point.value), max: summary.scale_max, reports }) + (role ? ` ${role}.` : "");
   }
 
   function renderChart() {
@@ -447,8 +461,8 @@
     state.chartWidth = Math.floor(box.clientWidth);
     if (!points.length) {
       box.appendChild(el("p", "timeline-empty", summary.reports
-        ? "No report of this period answers this question. The form has asked it since December 2026."
-        : "No reports in this period."));
+        ? I18n.t("No report of this period answers this question. The form has asked it since December 2026.")
+        : I18n.t("No reports in this period.")));
       return;
     }
 
@@ -466,9 +480,10 @@
 
     const svg = make("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "timeline-chart", role: "group", tabindex: "0" });
     const label = summary.measures.find((measure) => measure.key === state.measure).label;
-    svg.setAttribute("aria-label",
-      `${label} on ${plural(points.length, "day")} between ${formatSpan(summary.from, summary.to)}; ` +
-      `${plural(episodes.length, "episode")}. Use the left and right arrow keys to read a day. The same days are in the table under the chart.`);
+    svg.setAttribute("aria-label", I18n.t(
+      "{label} on {days} between {span}; {episodes}. Use the left and right arrow keys to read a day. " +
+      "The same days are in the table under the chart.",
+      { label, days: daysText(points.length), span: formatSpan(summary.from, summary.to), episodes: episodesText(episodes.length) }));
 
     // The classes of the reports map, as a wash behind everything.
     const bounds = [0, ...scale.edges, top];
@@ -574,7 +589,7 @@
       note.append(
         el("span", "timeline-readout-value", `${formatScore(point.value)} / ${top}`),
         el("span", "timeline-readout-day", format("weekdayDay", point.date)),
-        el("span", "timeline-readout-note", point.reports === 1 ? "1 report" : `mean of ${whole.format(point.reports)} reports`));
+        el("span", "timeline-readout-note", point.reports === 1 ? I18n.t("1 report") : I18n.t("mean of {n} reports", { n: whole.format(point.reports) })));
       if (role) note.appendChild(el("span", "timeline-readout-note", role));
       note.hidden = false;
       // Beside the day, on the side that has room; never over its dot.
@@ -627,13 +642,14 @@
       row.append(key, el("span", null, text));
       list.appendChild(row);
     };
-    item("is-line", "Your score on a day with a report (the mean, when there are several)");
-    item("is-threshold", `${summary.threshold} or more: a day with symptoms`);
-    item("is-episode", "An episode");
-    item("is-peak", "Its highest day");
-    scale.colours.forEach((colour, index) => item("is-band", `${bounds[index]} to ${bounds[index + 1]}`, colour));
-    $("legendNote").textContent = "The four bands are the classes of the symptom reports map, with its colours. " +
-      `The line breaks where more than ${plural(summary.episode_gap_days, "day")} passed without a report.`;
+    item("is-line", I18n.t("Your score on a day with a report (the mean, when there are several)"));
+    item("is-threshold", I18n.t("{threshold} or more: a day with symptoms", { threshold: summary.threshold }));
+    item("is-episode", I18n.t("An episode"));
+    item("is-peak", I18n.t("Its highest day"));
+    scale.colours.forEach((colour, index) => item("is-band", I18n.t("{from} to {to}", { from: bounds[index], to: bounds[index + 1] }), colour));
+    $("legendNote").textContent = I18n.t("The four bands are the classes of the symptom reports map, with its colours.") + " " +
+      I18n.tn("The line breaks where more than {n} day passed without a report.",
+        "The line breaks where more than {n} days passed without a report.", summary.episode_gap_days);
   }
 
   // ── The map: where the reports of the period were made ───────────────────
@@ -655,7 +671,7 @@
     };
     state.ownMap.then((ownMap) => ownMap.show(what)).catch((err) => {
       console.error("My map:", err);
-      $("ownMapStatus").textContent = "The map could not be loaded. Reload the page to try again.";
+      $("ownMapStatus").textContent = I18n.t("The map could not be loaded. Reload the page to try again.");
       $("ownMapStatus").hidden = false;
     });
   }
@@ -723,7 +739,7 @@
   async function init() {
     const user = await Session.current();
     if (!user) {
-      showGate("Sign in to see your symptoms over time: when they started, peaked and dropped, how strong they were, and how each question and symptom scored.", true);
+      showGate(I18n.t("Sign in to see your symptoms over time: when they started, peaked and dropped, how strong they were, and how each question and symptom scored."), true);
       return;
     }
     readUrl();
@@ -733,6 +749,6 @@
 
   MyHealth.onFirstShow("symptoms", () => init().catch((err) => {
     console.error("My symptoms:", err);
-    showGate("Your reports could not be loaded. Reload the page to try again.");
+    showGate(I18n.t("Your reports could not be loaded. Reload the page to try again."));
   }));
 })();

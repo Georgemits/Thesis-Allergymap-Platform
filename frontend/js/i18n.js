@@ -239,6 +239,14 @@ const I18n = (() => {
     return entries;
   }
 
+  /** The decimal mark of the page's own text: "." in English, "," in Greek. */
+  const decimalMarks = {};
+  function decimalMark() {
+    const where = applied ? locale : LANGUAGES[0].locale;
+    if (!decimalMarks[where]) decimalMarks[where] = (1.5).toLocaleString(where).charAt(1);
+    return decimalMarks[where];
+  }
+
   return {
     lang, locale, languages: LANGUAGES,
     t, tc, tn, site, message, add, addMessages, apply, set, mapLocale,
@@ -249,5 +257,11 @@ const I18n = (() => {
     pageLang: () => (applied ? lang : DEFAULT),
     /** A number as the page's language writes it. */
     number: (value) => numberFormat.format(value),
+    /**
+     * A number with a set count of decimals, as the page's own text writes it:
+     * "0.42", in Greek "0,42". Rounded as `toFixed` rounds, so the English is
+     * what the scripts wrote before there were languages.
+     */
+    fixed: (value, digits) => value.toFixed(digits).replace(".", decimalMark()),
   };
 })();

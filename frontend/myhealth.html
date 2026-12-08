@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AllergyMap — myHealth</title>
+  <title data-i18n>AllergyMap — myHealth</title>
   <meta name="description" content="myHealth: today's environmental health status of a Greek city, a participant's own symptom reports and risk, how symptoms move with the environment, the city's pollen, air and weather over time, and the allergy profile." />
   <!-- The map engine's stylesheet, for the map of "My symptoms" (js/ownmap.js) -->
   <link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css" />
@@ -14,6 +14,7 @@
   <!-- The two languages (js/i18n.js) and the Greek texts, before anything is drawn. -->
   <script src="js/i18n.js"></script>
   <script src="js/lang/el.js"></script>
+  <script src="js/lang/el-myhealth.js"></script>
   <!-- Chart.js for the time series of the Environment tab -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 </head>
@@ -23,35 +24,35 @@
 
   <main class="container myhealth-page">
     <header class="myhealth-head">
-      <h1>myHealth</h1>
-      <p class="hint">Your allergy day in one place: today's levels where you are, the symptoms you
+      <h1 data-i18n>myHealth</h1>
+      <p class="hint" data-i18n>Your allergy day in one place: today's levels where you are, the symptoms you
         reported, what they move with, the environment over time, and your allergy profile.</p>
     </header>
 
     <!-- The sections of the page (js/myhealth.js). A section loads its data
          the first time it is opened. -->
-    <div class="tab-list" role="tablist" aria-label="Sections of myHealth" id="myhealthTabs">
-      <button type="button" role="tab" id="tabbtn-today" data-tab="today" aria-controls="tab-today" aria-selected="true">Today</button>
-      <button type="button" role="tab" id="tabbtn-symptoms" data-tab="symptoms" aria-controls="tab-symptoms" aria-selected="false" tabindex="-1">My symptoms</button>
-      <button type="button" role="tab" id="tabbtn-causes" data-tab="causes" aria-controls="tab-causes" aria-selected="false" tabindex="-1">Symptoms and environment</button>
-      <button type="button" role="tab" id="tabbtn-environment" data-tab="environment" aria-controls="tab-environment" aria-selected="false" tabindex="-1">Environment</button>
-      <button type="button" role="tab" id="tabbtn-profile" data-tab="profile" aria-controls="tab-profile" aria-selected="false" tabindex="-1">My allergy data</button>
+    <div class="tab-list" role="tablist" aria-label="Sections of myHealth" id="myhealthTabs" data-i18n-attr="aria-label">
+      <button type="button" role="tab" id="tabbtn-today" data-tab="today" aria-controls="tab-today" aria-selected="true" data-i18n>Today</button>
+      <button type="button" role="tab" id="tabbtn-symptoms" data-tab="symptoms" aria-controls="tab-symptoms" aria-selected="false" tabindex="-1" data-i18n>My symptoms</button>
+      <button type="button" role="tab" id="tabbtn-causes" data-tab="causes" aria-controls="tab-causes" aria-selected="false" tabindex="-1" data-i18n>Symptoms and environment</button>
+      <button type="button" role="tab" id="tabbtn-environment" data-tab="environment" aria-controls="tab-environment" aria-selected="false" tabindex="-1" data-i18n>Environment</button>
+      <button type="button" role="tab" id="tabbtn-profile" data-tab="profile" aria-controls="tab-profile" aria-selected="false" tabindex="-1" data-i18n>My allergy data</button>
     </div>
 
     <!-- ══ Today: the environmental health status of one city (js/health.js) ══ -->
     <section class="tab-panel health-page" role="tabpanel" id="tab-today" aria-labelledby="tabbtn-today" tabindex="0">
       <header class="report-head">
         <div class="report-title">
-          <p class="panel-kicker">Environmental health status</p>
-          <h2 id="statusTitle" class="panel-heading">Health status</h2>
-          <p class="hint" id="statusSub">Loading today's readings…</p>
+          <p class="panel-kicker" data-i18n>Environmental health status</p>
+          <h2 id="statusTitle" class="panel-heading" data-i18n>Health status</h2>
+          <p class="hint" id="statusSub" data-i18n>Loading today's readings…</p>
         </div>
         <div class="report-controls">
-          <label class="control-label" for="citySelect">City</label>
+          <label class="control-label" for="citySelect" data-i18n>City</label>
           <select id="citySelect" class="control-select" disabled>
-            <option>Loading…</option>
+            <option data-i18n>Loading…</option>
           </select>
-          <button type="button" id="printBtn" class="btn-secondary btn-small">Print this report</button>
+          <button type="button" id="printBtn" class="btn-secondary btn-small" data-i18n>Print this report</button>
         </div>
       </header>
 
@@ -61,36 +62,36 @@
       <!-- 1. The day in one word: the highest level any factor reaches. -->
       <section class="card status-hero" id="statusHero" aria-labelledby="heroLabel" aria-live="polite" aria-busy="true">
         <div class="hero-main">
-          <p class="hero-label" id="heroLabel">Today's environmental level</p>
+          <p class="hero-label" id="heroLabel" data-i18n>Today's environmental level</p>
           <p class="hero-level" id="heroLevel"><span class="skeleton-row hero-skeleton"></span></p>
           <p class="hero-cause" id="heroCause"></p>
-          <ol class="level-ladder" id="levelLadder" aria-label="The five levels, lowest first; today's is marked"></ol>
+          <ol class="level-ladder" id="levelLadder" aria-label="The five levels, lowest first; today's is marked" data-i18n-attr="aria-label"></ol>
         </div>
         <dl class="hero-groups" id="heroGroups"></dl>
       </section>
 
       <!-- 2. The coming days, on the same scale. -->
       <section class="card" aria-labelledby="outlookTitle">
-        <h2 id="outlookTitle">Next three days</h2>
+        <h2 id="outlookTitle" data-i18n>Next three days</h2>
         <ol class="outlook-days" id="outlookDays"></ol>
       </section>
 
       <!-- 3. Every factor as a line of a lab report: result, reference bands, flag. -->
       <section class="card" aria-labelledby="panelTitle">
-        <h2 id="panelTitle">Environmental panel</h2>
-        <p class="card-intro" id="panelIntro">Each factor's result for today, the bands it is read against and the level it falls in.</p>
+        <h2 id="panelTitle" data-i18n>Environmental panel</h2>
+        <p class="card-intro" id="panelIntro" data-i18n>Each factor's result for today, the bands it is read against and the level it falls in.</p>
         <div class="table-scroll">
           <table class="lab-table" id="labTable">
-            <caption class="visually-hidden">Today's result for every environmental factor, with its reference bands, its level, the current hour, the change since yesterday and the next three days</caption>
+            <caption class="visually-hidden" data-i18n>Today's result for every environmental factor, with its reference bands, its level, the current hour, the change since yesterday and the next three days</caption>
             <thead>
               <tr>
-                <th scope="col">Factor</th>
-                <th scope="col" class="num">Result today</th>
-                <th scope="col">Reference bands</th>
-                <th scope="col">Level</th>
-                <th scope="col" class="num">This hour</th>
-                <th scope="col" class="num">Since yesterday</th>
-                <th scope="col">Next 3 days</th>
+                <th scope="col" data-i18n>Factor</th>
+                <th scope="col" class="num" data-i18n>Result today</th>
+                <th scope="col" data-i18n>Reference bands</th>
+                <th scope="col" data-i18n>Level</th>
+                <th scope="col" class="num" data-i18n>This hour</th>
+                <th scope="col" class="num" data-i18n>Since yesterday</th>
+                <th scope="col" data-i18n>Next 3 days</th>
               </tr>
             </thead>
             <tbody id="labRows">
@@ -105,24 +106,24 @@
 
       <!-- 4. The participant's own risk (signed in), or an invitation. -->
       <section class="card" id="personalCard" aria-labelledby="personalTitle">
-        <h2 id="personalTitle">Your own day</h2>
-        <div id="personalBody"><p class="forecast-note">Checking your sign-in…</p></div>
+        <h2 id="personalTitle" data-i18n>Your own day</h2>
+        <div id="personalBody"><p class="forecast-note" data-i18n>Checking your sign-in…</p></div>
       </section>
 
       <!-- 5. What follows from today's levels. -->
       <section class="card" aria-labelledby="guidanceTitle">
-        <h2 id="guidanceTitle">What you can do today</h2>
+        <h2 id="guidanceTitle" data-i18n>What you can do today</h2>
         <div id="guidanceBody"></div>
-        <p class="fine-print">General precautions, not medical advice. Follow the instructions of your own doctor.</p>
+        <p class="fine-print" data-i18n>General precautions, not medical advice. Follow the instructions of your own doctor.</p>
       </section>
 
       <!-- 6. How the page is worked out. -->
       <section class="card" aria-labelledby="methodTitle">
-        <h2 id="methodTitle">How to read this page</h2>
+        <h2 id="methodTitle" data-i18n>How to read this page</h2>
         <ul class="method-list" id="methodList">
-          <li>A factor's <strong>result</strong> is the mean of today's hourly values in the city; its <strong>level</strong> is the band of its published scale that the result falls in.</li>
-          <li>The <strong>level of the day</strong> is the highest level any factor reaches, and the factor behind it is named. It describes the environment, not a person.</li>
-          <li>Temperature and humidity are reported without a level: no allergy scale is published for them.</li>
+          <li data-i18n-html="method-result">A factor's <strong>result</strong> is the mean of today's hourly values in the city; its <strong>level</strong> is the band of its published scale that the result falls in.</li>
+          <li data-i18n-html="method-level">The <strong>level of the day</strong> is the highest level any factor reaches, and the factor behind it is named. It describes the environment, not a person.</li>
+          <li data-i18n>Temperature and humidity are reported without a level: no allergy scale is published for them.</li>
         </ul>
         <p class="fine-print" id="methodNote"></p>
         <ul class="source-list" id="methodSources"></ul>
@@ -132,38 +133,38 @@
     <!-- ══ My symptoms: the participant's own reports over time (js/symptoms.js) ══ -->
     <section class="tab-panel" role="tabpanel" id="tab-symptoms" aria-labelledby="tabbtn-symptoms" tabindex="0" hidden>
       <!-- Shown while checking the sign-in, to a visitor, or when loading fails. -->
-      <div class="card" id="symptomsGate"><p class="forecast-note">Checking your sign-in…</p></div>
+      <div class="card" id="symptomsGate"><p class="forecast-note" data-i18n>Checking your sign-in…</p></div>
 
       <div id="symptomsContent" hidden>
         <!-- One row of filters, above everything it scopes. -->
         <div class="card filter-row" id="symptomFilters">
           <div class="control">
-            <span class="control-label" id="symPeriodLabel">Period</span>
+            <span class="control-label" id="symPeriodLabel" data-i18n>Period</span>
             <div class="segmented segmented-4" role="group" aria-labelledby="symPeriodLabel" id="symPeriod">
-              <button type="button" data-days="30" aria-pressed="true">30 days</button>
-              <button type="button" data-days="90" aria-pressed="false">90 days</button>
-              <button type="button" data-days="365" aria-pressed="false">1 year</button>
-              <button type="button" data-period="range" aria-pressed="false" aria-controls="symDates">Dates</button>
+              <button type="button" data-days="30" aria-pressed="true" data-i18n>30 days</button>
+              <button type="button" data-days="90" aria-pressed="false" data-i18n>90 days</button>
+              <button type="button" data-days="365" aria-pressed="false" data-i18n>1 year</button>
+              <button type="button" data-period="range" aria-pressed="false" aria-controls="symDates" data-i18n>Dates</button>
             </div>
             <div class="date-range" id="symDates" hidden>
-              <label class="date-field" for="symFrom"><span class="control-label">From</span>
+              <label class="date-field" for="symFrom"><span class="control-label" data-i18n>From</span>
                 <input type="date" id="symFrom" class="control-select" /></label>
-              <label class="date-field" for="symTo"><span class="control-label">To</span>
+              <label class="date-field" for="symTo"><span class="control-label" data-i18n>To</span>
                 <input type="date" id="symTo" class="control-select" /></label>
             </div>
           </div>
           <div class="control">
-            <span class="control-label" id="symMeasureLabel">Question</span>
+            <span class="control-label" id="symMeasureLabel" data-i18n>Question</span>
             <div class="segmented segmented-4" role="group" aria-labelledby="symMeasureLabel" id="symMeasure"></div>
           </div>
         </div>
 
         <section class="card" aria-labelledby="timelineTitle">
-          <h2 id="timelineTitle">Your symptoms over time</h2>
+          <h2 id="timelineTitle" data-i18n>Your symptoms over time</h2>
           <p class="forecast-note" id="timelineSub"></p>
           <div id="symptomsEmpty" hidden>
-            <p class="personal-text">No symptom reports in this period. A report takes a minute, and ten report days are what the forecast needs to learn what affects you.</p>
-            <a class="btn-secondary btn-small" href="report.html">Report today's symptoms</a>
+            <p class="personal-text" data-i18n>No symptom reports in this period. A report takes a minute, and ten report days are what the forecast needs to learn what affects you.</p>
+            <a class="btn-secondary btn-small" href="report.html" data-i18n>Report today's symptoms</a>
           </div>
           <dl class="figures figures-4" id="symFigures"></dl>
           <div class="timeline" id="timeline"></div>
@@ -172,16 +173,16 @@
             <p class="fine-print" id="legendNote"></p>
           </div>
           <div id="episodesBox">
-            <h3 class="subhead" id="episodesTitle">When your symptoms started, peaked and dropped</h3>
+            <h3 class="subhead" id="episodesTitle" data-i18n>When your symptoms started, peaked and dropped</h3>
             <p class="personal-text" id="episodesEmpty" hidden></p>
             <ol class="episode-list" id="episodeList"></ol>
             <p class="fine-print" id="episodeNote"></p>
           </div>
           <details class="table-view" id="timelineTableBox">
-            <summary>The days as a table</summary>
+            <summary data-i18n>The days as a table</summary>
             <div class="table-scroll">
               <table class="readings-table" id="timelineTable">
-                <caption class="visually-hidden">Your score on each day with a report, per question</caption>
+                <caption class="visually-hidden" data-i18n>Your score on each day with a report, per question</caption>
                 <thead><tr></tr></thead>
                 <tbody></tbody>
               </table>
@@ -192,44 +193,44 @@
         <!-- Where: the participant's own map, of the period and question of
              the filter row (js/ownmap.js, loaded by js/symptoms.js). -->
         <section class="card" id="ownMapCard" aria-labelledby="ownMapTitle">
-          <h2 id="ownMapTitle">Where you had your symptoms</h2>
+          <h2 id="ownMapTitle" data-i18n>Where you had your symptoms</h2>
           <p class="forecast-note" id="ownMapSub"></p>
           <p class="personal-text own-map-status" id="ownMapStatus" role="status" hidden></p>
-          <p class="personal-text" id="ownMapMissing" hidden>The map cannot be drawn in this browser. The areas your reports were made in are in the table below.</p>
+          <p class="personal-text" id="ownMapMissing" hidden data-i18n>The map cannot be drawn in this browser. The areas your reports were made in are in the table below.</p>
           <div class="own-map-stage" id="ownMapStage" hidden>
             <div class="own-map" id="ownMap" role="region"
-              aria-label="Map of the areas your symptom reports of this period were made in, coloured by their mean score. The same areas are in the table under the map."></div>
+              aria-label="Map of the areas your symptom reports of this period were made in, coloured by their mean score. The same areas are in the table under the map." data-i18n-attr="aria-label"></div>
             <div class="hover-readout" id="ownMapReadout" hidden></div>
           </div>
           <!-- The area that was clicked on the map, in figures. -->
           <div class="own-area" id="ownArea" aria-live="polite" hidden>
             <div class="own-area-head">
               <h3 class="subhead" id="ownAreaTitle"></h3>
-              <button type="button" class="btn-secondary btn-small" id="ownAreaClose">Close</button>
+              <button type="button" class="btn-secondary btn-small" id="ownAreaClose" data-i18n>Close</button>
             </div>
             <dl class="figures figures-4" id="ownAreaFigures"></dl>
             <p class="fine-print" id="ownAreaNote"></p>
           </div>
           <div class="own-map-legend" id="ownMapLegend" hidden>
             <div class="own-legend-scale">
-              <span class="density-title" id="ownLegendTitle">Mean score</span>
+              <span class="density-title" id="ownLegendTitle" data-i18n>Mean score</span>
               <div class="crowd-ramp">
-                <span class="crowd-ramp-ends" aria-hidden="true"><span>Low</span><span>High</span></span>
-                <span class="crowd-ramp-bar" id="ownRampBar" role="img" aria-label="Colour of the mean score, from green at 0 through yellow and orange to red at 12"></span>
+                <span class="crowd-ramp-ends" aria-hidden="true"><span data-i18n>Low</span><span data-i18n>High</span></span>
+                <span class="crowd-ramp-bar" id="ownRampBar" role="img" aria-label="Colour of the mean score, from green at 0 through yellow and orange to red at 12" data-i18n-attr="aria-label"></span>
                 <span class="crowd-ramp-ticks" id="ownRampTicks" aria-hidden="true"></span>
               </div>
             </div>
             <div class="density-legend">
-              <span class="density-title">Reports in an area</span>
+              <span class="density-title" data-i18n>Reports in an area</span>
               <span class="density-steps" id="ownDensity"></span>
             </div>
           </div>
           <p class="fine-print" id="ownMapNote" hidden></p>
           <details class="table-view" id="ownAreasBox" hidden>
-            <summary>The areas as a table</summary>
+            <summary data-i18n>The areas as a table</summary>
             <div class="table-scroll">
               <table class="readings-table" id="ownAreasTable">
-                <caption class="visually-hidden">The areas your reports of this period were made in, with how many reports each has and how strong they were</caption>
+                <caption class="visually-hidden" data-i18n>The areas your reports of this period were made in, with how many reports each has and how strong they were</caption>
                 <thead><tr></tr></thead>
                 <tbody></tbody>
               </table>
@@ -239,12 +240,12 @@
         </section>
 
         <section class="card" id="barsCard" aria-labelledby="barsTitle">
-          <h2 id="barsTitle">Each question and symptom</h2>
+          <h2 id="barsTitle" data-i18n>Each question and symptom</h2>
           <ul class="symptom-bars" id="symptomBars"></ul>
           <p class="fine-print" id="barsNote"></p>
-          <a class="btn-secondary btn-small" href="report.html">Report today's symptoms</a>
+          <a class="btn-secondary btn-small" href="report.html" data-i18n>Report today's symptoms</a>
         </section>
-        <p class="fine-print">Only you can see this section.</p>
+        <p class="fine-print" data-i18n>Only you can see this section.</p>
       </div>
     </section>
 
@@ -253,102 +254,102 @@
       <!-- Personal risk forecast (js/forecast.js): profile-based, then learned
            from the participant's own reports. -->
       <section id="forecast" class="card personal-forecast" aria-live="polite">
-        <h2>Your forecast</h2>
-        <p class="forecast-note">Loading your forecast…</p>
+        <h2 data-i18n>Your forecast</h2>
+        <p class="forecast-note" data-i18n>Loading your forecast…</p>
       </section>
 
       <!-- Correlation engine results (js/correlations.js): how closely each
            environmental factor moves with one reported symptom, at several
            delays, and together with temperature or humidity. -->
       <section id="correlations" class="card correlation-card">
-        <h2>Symptoms and environment</h2>
-        <p class="correlation-intro">How closely each environmental factor moves with the symptoms
+        <h2 data-i18n>Symptoms and environment</h2>
+        <p class="correlation-intro" data-i18n>How closely each environmental factor moves with the symptoms
           participants report. Every report is matched with the conditions in its city, at the time
           it was made or a few hours earlier.</p>
         <div class="controls correlation-controls">
-          <label>Symptom:
+          <label><span data-i18n>Symptom:</span>
             <select id="corrSymptom">
-              <option value="overall_severity" selected>Overall severity</option>
-              <option value="rhinitis">Rhinitis symptoms</option>
-              <option value="asthma">Asthma symptoms</option>
-              <option value="conjunctivitis">Conjunctivitis (eyes) symptoms</option>
-              <option value="sneezing">Sneezing</option>
-              <option value="runny_nose">Runny nose</option>
-              <option value="itchy_eyes">Itchy eyes</option>
-              <option value="cough">Cough</option>
-              <option value="skin_rash">Skin rash</option>
-              <option value="wheezing">Wheezing</option>
+              <option value="overall_severity" selected data-i18n>Overall severity</option>
+              <option value="rhinitis" data-i18n>Rhinitis symptoms</option>
+              <option value="asthma" data-i18n>Asthma symptoms</option>
+              <option value="conjunctivitis" data-i18n>Conjunctivitis (eyes) symptoms</option>
+              <option value="sneezing" data-i18n>Sneezing</option>
+              <option value="runny_nose" data-i18n>Runny nose</option>
+              <option value="itchy_eyes" data-i18n>Itchy eyes</option>
+              <option value="cough" data-i18n>Cough</option>
+              <option value="skin_rash" data-i18n>Skin rash</option>
+              <option value="wheezing" data-i18n>Wheezing</option>
             </select>
           </label>
-          <label>Reports:
+          <label><span data-i18n>Reports:</span>
             <select id="corrScope">
-              <option value="all" selected>All participants</option>
-              <optgroup label="Made in one city">
-                <option value="Athens">Athens</option>
-                <option value="Thessaloniki">Thessaloniki</option>
-                <option value="Patras">Patras</option>
-                <option value="Heraklion">Heraklion</option>
-                <option value="Ioannina">Ioannina</option>
-                <option value="Larissa">Larissa</option>
-                <option value="Volos">Volos</option>
-                <option value="Rhodes">Rhodes</option>
-                <option value="Chania">Chania</option>
-                <option value="Alexandroupoli">Alexandroupoli</option>
+              <option value="all" selected data-i18n>All participants</option>
+              <optgroup label="Made in one city" data-i18n-attr="label">
+                <option value="Athens" data-i18n>Athens</option>
+                <option value="Thessaloniki" data-i18n>Thessaloniki</option>
+                <option value="Patras" data-i18n>Patras</option>
+                <option value="Heraklion" data-i18n>Heraklion</option>
+                <option value="Ioannina" data-i18n>Ioannina</option>
+                <option value="Larissa" data-i18n>Larissa</option>
+                <option value="Volos" data-i18n>Volos</option>
+                <option value="Rhodes" data-i18n>Rhodes</option>
+                <option value="Chania" data-i18n>Chania</option>
+                <option value="Alexandroupoli" data-i18n>Alexandroupoli</option>
               </optgroup>
             </select>
           </label>
-          <label>Conditions:
+          <label><span data-i18n>Conditions:</span>
             <select id="corrLag">
-              <option value="0" selected>at report time</option>
-              <option value="3">3 hours earlier</option>
-              <option value="6">6 hours earlier</option>
-              <option value="12">12 hours earlier</option>
-              <option value="24">24 hours earlier</option>
+              <option value="0" selected data-i18n>at report time</option>
+              <option value="3" data-i18n>3 hours earlier</option>
+              <option value="6" data-i18n>6 hours earlier</option>
+              <option value="12" data-i18n>12 hours earlier</option>
+              <option value="24" data-i18n>24 hours earlier</option>
             </select>
           </label>
-          <label>Period:
+          <label><span data-i18n>Period:</span>
             <select id="corrDays">
-              <option value="30">last 30 days</option>
-              <option value="90" selected>last 90 days</option>
-              <option value="180">last 180 days</option>
-              <option value="365">last 365 days</option>
+              <option value="30" data-i18n>last 30 days</option>
+              <option value="90" selected data-i18n>last 90 days</option>
+              <option value="180" data-i18n>last 180 days</option>
+              <option value="365" data-i18n>last 365 days</option>
             </select>
           </label>
         </div>
         <div id="corrResults" aria-live="polite">
-          <p class="forecast-note">Loading…</p>
+          <p class="forecast-note" data-i18n>Loading…</p>
         </div>
 
         <!-- Shown only when the table above has something in it: the same
              reports and period, looked at in two more ways. -->
         <div id="corrExtras" hidden>
           <section class="corr-section" aria-labelledby="corrLagsTitle">
-            <h3 id="corrLagsTitle" class="subhead">Does the delay matter?</h3>
-            <p class="correlation-intro">Symptoms can follow exposure by some hours. The analysis
+            <h3 id="corrLagsTitle" class="subhead" data-i18n>Does the delay matter?</h3>
+            <p class="correlation-intro" data-i18n>Symptoms can follow exposure by some hours. The analysis
               above is repeated with the conditions at the time of each report and 3, 6, 12 and 24
               hours earlier.</p>
             <div id="corrLags" aria-live="polite">
-              <p class="forecast-note">Loading…</p>
+              <p class="forecast-note" data-i18n>Loading…</p>
             </div>
           </section>
 
           <section class="corr-section" aria-labelledby="corrComboTitle">
-            <h3 id="corrComboTitle" class="subhead">Together with temperature or humidity</h3>
-            <p class="correlation-intro">The average symptom score when a factor was low, medium or
+            <h3 id="corrComboTitle" class="subhead" data-i18n>Together with temperature or humidity</h3>
+            <p class="correlation-intro" data-i18n>The average symptom score when a factor was low, medium or
               high, split by how warm or how humid it was at the same time.</p>
             <div class="controls correlation-controls">
-              <label>Factor:
+              <label><span data-i18n>Factor:</span>
                 <select id="comboFactor"></select>
               </label>
-              <label>Combined with:
+              <label><span data-i18n>Combined with:</span>
                 <select id="comboModifier">
-                  <option value="temperature" selected>Temperature</option>
-                  <option value="humidity">Relative humidity</option>
+                  <option value="temperature" selected data-i18n>Temperature</option>
+                  <option value="humidity" data-i18n>Relative humidity</option>
                 </select>
               </label>
             </div>
             <div id="corrCombo" aria-live="polite">
-              <p class="forecast-note">Loading…</p>
+              <p class="forecast-note" data-i18n>Loading…</p>
             </div>
           </section>
         </div>
@@ -359,61 +360,61 @@
     <section class="tab-panel" role="tabpanel" id="tab-environment" aria-labelledby="tabbtn-environment" tabindex="0" hidden>
       <div id="envUnavailable" class="info-box error" role="alert" hidden></div>
       <div class="controls card">
-        <label>City:
+        <label><span data-i18n>City:</span>
           <select id="envCitySelect">
-            <option value="Athens">Athens</option>
-            <option value="Thessaloniki">Thessaloniki</option>
-            <option value="Patras">Patras</option>
-            <option value="Heraklion">Heraklion</option>
-            <option value="Ioannina">Ioannina</option>
-            <option value="Larissa">Larissa</option>
-            <option value="Volos">Volos</option>
-            <option value="Rhodes">Rhodes</option>
-            <option value="Chania">Chania</option>
-            <option value="Alexandroupoli">Alexandroupoli</option>
+            <option value="Athens" data-i18n>Athens</option>
+            <option value="Thessaloniki" data-i18n>Thessaloniki</option>
+            <option value="Patras" data-i18n>Patras</option>
+            <option value="Heraklion" data-i18n>Heraklion</option>
+            <option value="Ioannina" data-i18n>Ioannina</option>
+            <option value="Larissa" data-i18n>Larissa</option>
+            <option value="Volos" data-i18n>Volos</option>
+            <option value="Rhodes" data-i18n>Rhodes</option>
+            <option value="Chania" data-i18n>Chania</option>
+            <option value="Alexandroupoli" data-i18n>Alexandroupoli</option>
           </select>
         </label>
-        <label>Days:
+        <label><span data-i18n>Days:</span>
           <select id="daysSelect">
-            <option value="3">3 days</option>
-            <option value="7" selected>7 days</option>
-            <option value="14">14 days</option>
-            <option value="30">30 days</option>
+            <option value="3" data-i18n>3 days</option>
+            <option value="7" selected data-i18n>7 days</option>
+            <option value="14" data-i18n>14 days</option>
+            <option value="30" data-i18n>30 days</option>
           </select>
         </label>
-        <span class="range-divider">or custom range:</span>
-        <label>From:
+        <span class="range-divider" data-i18n>or custom range:</span>
+        <label><span data-i18n>From:</span>
           <input type="date" id="startDateInput" />
         </label>
-        <label>To:
+        <label><span data-i18n>To:</span>
           <input type="date" id="endDateInput" />
         </label>
-        <button id="clearRangeBtn" class="btn-secondary" type="button">Clear range</button>
-        <button id="loadBtn" class="btn-primary">Load</button>
+        <button id="clearRangeBtn" class="btn-secondary" type="button" data-i18n>Clear range</button>
+        <button id="loadBtn" class="btn-primary" data-i18n>Load</button>
       </div>
       <p id="rangeHint" class="hint range-hint"></p>
 
       <div class="charts-grid">
         <div class="card chart-card">
-          <h2>Pollen Levels (grains/m³)</h2>
+          <h2 data-i18n>Pollen Levels (grains/m³)</h2>
           <canvas id="pollenChart"></canvas>
         </div>
         <div class="card chart-card">
-          <h2>Air Quality Index</h2>
+          <h2 data-i18n>Air Quality Index</h2>
           <canvas id="aqiChart"></canvas>
         </div>
         <!-- Two charts, not one with two y-axes: on a shared plot the place
              where the two lines cross depends on the axis ranges, not the data. -->
         <div class="card chart-card">
-          <h2>Temperature (°C)</h2>
+          <h2 data-i18n>Temperature (°C)</h2>
           <canvas id="temperatureChart"></canvas>
         </div>
         <div class="card chart-card">
-          <h2>Relative Humidity (%)</h2>
+          <h2 data-i18n>Relative Humidity (%)</h2>
           <canvas id="humidityChart"></canvas>
         </div>
         <div class="card chart-card">
-          <h2>Reports severity, all participants (last 30 days)</h2>
+          <h2 data-i18n>Reports severity, all participants (last 30 days)</h2>
           <canvas id="severityChart"></canvas>
         </div>
       </div>
@@ -421,44 +422,44 @@
 
     <!-- ══ My allergy data: the allergy profile and the account (js/profile.js) ══ -->
     <section class="tab-panel" role="tabpanel" id="tab-profile" aria-labelledby="tabbtn-profile" tabindex="0" hidden>
-      <h2 class="panel-heading">My allergy profile</h2>
-      <p class="hint">
+      <h2 class="panel-heading" data-i18n>My allergy profile</h2>
+      <p class="hint" data-i18n>
         Tell AllergyMap what you react to and how badly. Your answers are matched
         against the pollen, dust and weather estimated where you are, so alerts and
         risk scores describe your day rather than an average person's.
       </p>
 
-      <div id="pageLoading" class="info-box">Checking your sign-in…</div>
+      <div id="pageLoading" class="info-box" data-i18n>Checking your sign-in…</div>
 
       <!-- ── Signed out ─────────────────────────────────────────────────── -->
       <section id="signedOutCard" class="card notice-card" hidden>
-        <h2>Sign in to keep an allergy profile</h2>
-        <p>Your profile belongs to your account, so it is there on any device you sign in on.</p>
+        <h2 data-i18n>Sign in to keep an allergy profile</h2>
+        <p data-i18n>Your profile belongs to your account, so it is there on any device you sign in on.</p>
         <div class="button-row">
-          <a class="btn-primary" id="signInLink" href="login.html?next=myhealth.html%23profile">Sign in</a>
-          <a class="btn-secondary" id="registerLink" href="login.html?next=myhealth.html%23profile#register">Create an account</a>
+          <a class="btn-primary" id="signInLink" href="login.html?next=myhealth.html%23profile" data-i18n>Sign in</a>
+          <a class="btn-secondary" id="registerLink" href="login.html?next=myhealth.html%23profile#register" data-i18n>Create an account</a>
         </div>
       </section>
 
       <div id="signedInContent" hidden>
         <!-- ── Allergens ──────────────────────────────────────────────────── -->
         <section class="card">
-          <h2>What affects you</h2>
+          <h2 data-i18n>What affects you</h2>
 
-          <div id="profileLoading" class="info-box">Loading allergens…</div>
+          <div id="profileLoading" class="info-box" data-i18n>Loading allergens…</div>
           <div id="profileError" class="info-box error hidden"></div>
 
           <form id="profileForm" class="hidden">
             <div class="form-group city-field">
-              <label for="profileCity">Your city</label>
+              <label for="profileCity" data-i18n>Your city</label>
               <select id="profileCity">
-                <option value="">Choose your city…</option>
+                <option value="" data-i18n>Choose your city…</option>
               </select>
-              <small class="hint">Your forecast and alerts are worked out for this city.</small>
+              <small class="hint" data-i18n>Your forecast and alerts are worked out for this city.</small>
             </div>
             <div id="allergenGroups"></div>
             <div class="button-row">
-              <button type="submit" class="btn-primary">Save profile</button>
+              <button type="submit" class="btn-primary" data-i18n>Save profile</button>
               <span id="profileUpdated" class="allergen-season"></span>
             </div>
             <div id="profileMsg" class="form-msg hidden" role="status" aria-live="polite"></div>
@@ -467,31 +468,31 @@
 
         <!-- ── Account ────────────────────────────────────────────────────── -->
         <section class="card" id="account">
-          <h2>Account</h2>
-          <p class="account-line">Signed in as <strong id="accountEmail" class="mono"></strong></p>
+          <h2 data-i18n>Account</h2>
+          <p class="account-line" data-i18n-html="account-signed-in-as">Signed in as <strong id="accountEmail" class="mono"></strong></p>
           <p class="hint account-hint" id="accountSince"></p>
 
-          <h3 class="subhead">Change password</h3>
+          <h3 class="subhead" data-i18n>Change password</h3>
           <form id="passwordForm" class="stack-form" novalidate>
             <input type="text" name="username" autocomplete="username" id="passwordFormUser" hidden />
             <div class="form-group">
-              <label for="currentPassword">Current password</label>
+              <label for="currentPassword" data-i18n>Current password</label>
               <input id="currentPassword" type="password" autocomplete="current-password" required />
             </div>
             <div class="form-group">
-              <label for="newPassword">New password</label>
+              <label for="newPassword" data-i18n>New password</label>
               <input id="newPassword" type="password" autocomplete="new-password"
                      minlength="8" maxlength="128" required aria-describedby="newPasswordHint" />
-              <small id="newPasswordHint" class="field-hint">At least 8 characters. Other devices will be signed out.</small>
+              <small id="newPasswordHint" class="field-hint" data-i18n>At least 8 characters. Other devices will be signed out.</small>
             </div>
             <div class="form-group">
-              <label for="newPassword2">Repeat new password</label>
+              <label for="newPassword2" data-i18n>Repeat new password</label>
               <input id="newPassword2" type="password" autocomplete="new-password"
                      minlength="8" maxlength="128" required />
             </div>
             <div class="button-row">
-              <button type="submit" class="btn-primary">Change password</button>
-              <button type="button" id="signOutBtn" class="btn-secondary">Sign out</button>
+              <button type="submit" class="btn-primary" data-i18n>Change password</button>
+              <button type="button" id="signOutBtn" class="btn-secondary" data-i18n>Sign out</button>
             </div>
             <div id="passwordMsg" class="form-msg hidden" role="status" aria-live="polite"></div>
           </form>
@@ -499,28 +500,28 @@
 
         <!-- ── Erasure ────────────────────────────────────────────────────── -->
         <section class="card danger-zone">
-          <h2>Delete my data</h2>
-          <p class="hint">
+          <h2 data-i18n>Delete my data</h2>
+          <p class="hint" data-i18n>
             Deleting the profile keeps your account and your symptom reports.
             Deleting the account removes the account and the profile, and unlinks
             every report you have submitted: the readings stay in the research
             dataset, but nothing connects them to you any more. Neither can be undone.
           </p>
           <div class="button-row">
-            <button type="button" id="deleteProfileBtn" class="btn-danger">Delete my allergy profile</button>
+            <button type="button" id="deleteProfileBtn" class="btn-danger" data-i18n>Delete my allergy profile</button>
           </div>
 
           <form id="eraseForm" class="stack-form erase-form" novalidate>
             <div class="form-group">
-              <label for="erasePassword">Password, to delete your account</label>
+              <label for="erasePassword" data-i18n>Password, to delete your account</label>
               <input id="erasePassword" type="password" autocomplete="current-password" required />
             </div>
             <label class="check-row">
               <input type="checkbox" id="eraseReports" />
-              <span>Also delete my symptom reports instead of keeping them anonymously</span>
+              <span data-i18n>Also delete my symptom reports instead of keeping them anonymously</span>
             </label>
             <div class="button-row">
-              <button type="submit" id="eraseAllBtn" class="btn-danger">Delete my account</button>
+              <button type="submit" id="eraseAllBtn" class="btn-danger" data-i18n>Delete my account</button>
             </div>
           </form>
           <div id="eraseMsg" class="form-msg hidden" role="status" aria-live="polite"></div>
@@ -529,6 +530,8 @@
     </section>
   </main>
 
+  <!-- The page in the participant's language, before its scripts read it. -->
+  <script>I18n.apply();</script>
   <script src="js/api.js"></script>
   <script src="js/session.js"></script>
   <script src="js/scales.js"></script>

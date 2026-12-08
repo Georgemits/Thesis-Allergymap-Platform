@@ -8,7 +8,6 @@
 I18n.add("el", {
   "AllergyMap — Sign in": "AllergyMap — Σύνδεση",
   "Welcome back. Sign in to report symptoms and keep your allergy profile.": "Καλώς ήρθατε ξανά. Συνδεθείτε για να αναφέρετε συμπτώματα και να κρατάτε το προφίλ αλλεργίας σας.",
-  "Account": "Λογαριασμός",
   "Create account": "Δημιουργία λογαριασμού",
   "Create account|tab": "Εγγραφή",
   "Email": "Email",
@@ -32,9 +31,7 @@ I18n.add("el", {
   "Back to sign in": "Πίσω στη σύνδεση",
   "@code-sent-reset": "Αν το <strong id=\"resetEmailShown\"></strong> έχει λογαριασμό στο AllergyMap, του στείλαμε έναν 6ψήφιο κωδικό. Ο κωδικός λήγει σε 10 λεπτά.",
   "Reset code": "Κωδικός επαναφοράς",
-  "New password": "Νέος κωδικός πρόσβασης",
   "At least 8 characters. You will be signed out everywhere else.": "Τουλάχιστον 8 χαρακτήρες. Θα αποσυνδεθείτε από κάθε άλλη συσκευή.",
-  "Repeat new password": "Επανάληψη του νέου κωδικού πρόσβασης",
   "Set new password": "Ορισμός νέου κωδικού πρόσβασης",
   "@signed-in-as": "Έχετε συνδεθεί ως <strong id=\"signedInEmail\" class=\"mono\"></strong>.",
   "Continue": "Συνέχεια",

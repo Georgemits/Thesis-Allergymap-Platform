@@ -1040,7 +1040,10 @@ a tag of the English, when a translated page has text left unmarked, or when
 an account message written here (`app/routes/auth.py`, `app/models/user.py`,
 `app/utils/auth.py`) has no Greek, or when a text sent with the grid and the
 reports map has none (the names of the variables and of the categories, the
-notes, the sources, the scales' sources, the names of the questions). So
+notes, the sources, the scales' sources, the names of the questions), or one
+sent to myHealth (the health status's note and sources, the names the
+correlations give the factors, each allergen's name and season, the four
+words of the severity scale). So
 changing the wording of such a text means changing its entry in
 `frontend/js/lang/` too; the test names it.
 It is skipped where the frontend is not beside the backend.

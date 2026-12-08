@@ -83,6 +83,12 @@
     return color + "33";
   }
 
+  //: The name of each pollen series in the chart's legend.
+  const POLLEN_NAMES = {
+    grass_pollen: I18n.t("grass"), olive_pollen: I18n.t("olive"), ragweed_pollen: I18n.t("ragweed"),
+    birch_pollen: I18n.t("birch"), alder_pollen: I18n.t("alder"), mugwort_pollen: I18n.t("mugwort"),
+  };
+
   function labels(docs) {
     return docs.map((d) => new Date(d.timestamp).toLocaleDateString("el-GR"));
   }
@@ -95,7 +101,7 @@
       data: {
         labels: labels(docs),
         datasets: pollenTypes.map((key) => ({
-          label: key.replace("_pollen", "").replace("_", " "),
+          label: POLLEN_NAMES[key],
           data: docs.map((d) => d.pollen?.[key] ?? null),
           borderColor: CHART_COLORS[key],
           backgroundColor: fillOf(CHART_COLORS[key]),
@@ -114,7 +120,7 @@
       data: {
         labels: labels(docs),
         datasets: [
-          { label: "European AQI", data: docs.map((d) => d.air_quality?.european_aqi ?? null), backgroundColor: CHART_COLORS.european_aqi },
+          { label: I18n.t("European AQI"), data: docs.map((d) => d.air_quality?.european_aqi ?? null), backgroundColor: CHART_COLORS.european_aqi },
           { label: "PM10", data: docs.map((d) => d.air_quality?.pm10 ?? null), backgroundColor: CHART_COLORS.pm10 },
           { label: "PM2.5", data: docs.map((d) => d.air_quality?.pm2_5 ?? null), backgroundColor: CHART_COLORS.pm2_5 },
         ],
@@ -158,7 +164,7 @@
 
   function buildTemperatureChart(docs) {
     buildSingleSeriesChart("temperatureChart", docs, {
-      label: "Temperature (°C)",
+      label: I18n.t("Temperature (°C)"),
       values: docs.map((d) => d.weather?.temperature_2m ?? null),
       color: CHART_COLORS.temperature,
       unit: "°C",
@@ -167,7 +173,7 @@
 
   function buildHumidityChart(docs) {
     buildSingleSeriesChart("humidityChart", docs, {
-      label: "Relative humidity (%)",
+      label: I18n.t("Relative humidity (%)"),
       values: docs.map((d) => d.weather?.relative_humidity_2m ?? null),
       color: CHART_COLORS.humidity,
       unit: "%",
@@ -197,7 +203,7 @@
         type: "bar",
         data: {
           labels: days,
-          datasets: [{ label: "Avg Severity", data: avgs, backgroundColor: CHART_COLORS.severity }],
+          datasets: [{ label: I18n.t("Avg Severity"), data: avgs, backgroundColor: CHART_COLORS.severity }],
         },
         options: {
           responsive: true,
@@ -208,7 +214,7 @@
     } catch {
       draw("severityChart", {
         type: "bar",
-        data: { labels: [], datasets: [{ label: "No data", data: [] }] },
+        data: { labels: [], datasets: [{ label: I18n.t("No data"), data: [] }] },
         options: { responsive: true },
       });
     }
@@ -245,7 +251,7 @@
 
   /** "25 May 2026", read as a UTC day like the date-range filter reads its dates. */
   function formatDay(isoInstant) {
-    return new Date(isoInstant).toLocaleDateString("en-GB", {
+    return new Date(isoInstant).toLocaleDateString(I18n.locale, {
       day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
     });
   }
@@ -268,7 +274,7 @@
       // the pickers open and the line empty instead of guessing.
       if (!collected) return;
       if (!collected.from || !collected.to) {
-        sourceHint = "No environmental data has been collected yet.";
+        sourceHint = I18n.t("No environmental data has been collected yet.");
         showHint();
         return;
       }
@@ -278,10 +284,11 @@
         el.max = collected.to.slice(0, 10);
       });
 
-      sourceHint =
+      sourceHint = I18n.t(
         "The charts show hourly model estimates from Open-Meteo: pollen and air quality from CAMS, " +
-        `and the weather. Data is stored from ${formatDay(collected.from)} to ${formatDay(collected.to)}; ` +
-        "the days after today are forecasts. Google's daily pollen index is not drawn here: the map shows it.";
+        "and the weather. Data is stored from {from} to {to}; " +
+        "the days after today are forecasts. Google's daily pollen index is not drawn here: the map shows it.",
+        { from: formatDay(collected.from), to: formatDay(collected.to) });
       // Leave a correction on screen ("End date must not be before...") if one is showing.
       if (!rangeHintEl.textContent) showHint();
     } catch (err) {
@@ -296,7 +303,7 @@
     destroyAll();
 
     if (range && range.end < range.start) {
-      showHint("End date must not be before start date.");
+      showHint(I18n.t("End date must not be before start date."));
       return;
     }
     showHint();
@@ -315,7 +322,7 @@
       ENV_CHART_IDS.forEach((canvasId) => {
         draw(canvasId, {
           type: "line",
-          data: { labels: [], datasets: [{ label: "No data available", data: [] }] },
+          data: { labels: [], datasets: [{ label: I18n.t("No data available"), data: [] }] },
           options: { responsive: true },
         });
       });
@@ -331,7 +338,7 @@
     if (typeof Chart === "undefined") {
       // The chart library comes from a CDN; without it there is nothing to draw with.
       const box = document.getElementById("envUnavailable");
-      box.textContent = "The charts could not be drawn: the chart library did not load. Check the connection and reload the page.";
+      box.textContent = I18n.t("The charts could not be drawn: the chart library did not load. Check the connection and reload the page.");
       box.hidden = false;
       return;
     }

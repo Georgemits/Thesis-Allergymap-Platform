@@ -28,9 +28,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.models.allergy_profile import ALLERGENS  # noqa: E402
+from app.models.allergy_profile import ALLERGENS, SEVERITY_LEVELS  # noqa: E402
 from app.routes.site import frontend_dir  # noqa: E402
-from app.services import crowd_map, grid_frames, regions  # noqa: E402
+from app.services import correlation, crowd_map, grid_frames, health_status, regions  # noqa: E402
 from app.utils.geo import GREEK_CITIES  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -56,10 +56,10 @@ API_MESSAGES = (
 )
 
 #: Texts that read the same in Greek (a name, or a unit as their only word).
-SAME_IN_GREEK = {"myHealth", "Email", "{name}, {km} km"}
+SAME_IN_GREEK = {"myHealth", "AllergyMap — myHealth", "Email", "{name}, {km} km", "PM10", "PM2.5"}
 
 #: Attributes whose value is read by a person.
-SPOKEN_ATTRIBUTES = ("aria-label", "placeholder", "title", "alt")
+SPOKEN_ATTRIBUTES = ("aria-label", "placeholder", "title", "alt", "label")
 
 VOID_ELEMENTS = {"area", "base", "br", "col", "embed", "hr", "img", "input",
                  "link", "meta", "source", "track", "wbr"}
@@ -374,6 +374,27 @@ def backend_texts_of_the_map():
     return texts
 
 
+def backend_texts_of_myhealth():
+    """The texts the backend sends to the myHealth page, which shows them.
+
+    The page puts them into Greek as they arrive (`translateStatus` in
+    js/health.js, `named` in js/correlations.js, the catalogue in
+    js/profile.js, the measures in js/symptoms.js and js/ownmap.js), so no
+    script names them: they are read here from where the backend keeps them.
+    A name that is written the same in Greek (PM10) needs no entry.
+    """
+    texts = {health_status.NOTE, *health_status.SOURCES, *crowd_map.MEASURE_LABELS.values()}
+    for variable in correlation.ENV_VARIABLES.values():
+        texts.add(variable["label"])
+    for allergen in ALLERGENS.values():
+        texts.update((allergen["label"], allergen["season"]))
+    for meta in list(correlation.ENV_VARIABLES.values()) + list(ALLERGENS.values()):
+        if LETTER.search(re.sub(r"[μµ]g|m³|°C", "", meta["unit"])):
+            texts.add(meta["unit"])
+    texts.update(f"{word}|severity" for word in SEVERITY_LEVELS.values())
+    return texts - SAME_IN_GREEK
+
+
 # ── The tests ──────────────────────────────────────────────────────────────
 
 @unittest.skipIf(FRONTEND is None, "the frontend is not beside the backend here")
@@ -417,7 +438,7 @@ class TablesTest(FrontendLanguagesTest):
 
     def test_there_are_tables_and_translated_pages(self):
         self.assertIn("js/lang/el.js", self.tables)
-        for name in ("login.html", "report.html", "index.html"):
+        for name in ("login.html", "report.html", "index.html", "myhealth.html"):
             self.assertIn(name, self.translated)
 
     def test_an_entry_is_written_once(self):
@@ -527,6 +548,11 @@ class SharedNamesTest(FrontendLanguagesTest):
         for text in sorted(backend_texts_of_the_map()):
             self.assertIn(text, greek)
 
+    def test_what_the_backend_sends_to_myhealth_has_greek(self):
+        greek = self.greek_of(self.pages["myhealth.html"])
+        for text in sorted(backend_texts_of_myhealth()):
+            self.assertIn(text, greek)
+
     def test_the_map_engine_texts_are_texts_of_the_engine(self):
         engine = (FRONTEND / "vendor" / "maplibre-gl" / "maplibre-gl.esm.js").read_text(encoding="utf-8")
         entries = [entry for entry in self.tables["js/lang/el.js"][0] if entry.startswith("MapLibre:")]
@@ -583,6 +609,7 @@ class LeftOversTest(FrontendLanguagesTest):
             used.update((city, f"in {city}"))
         used.update(allergen["label"] for allergen in ALLERGENS.values())
         used.update(backend_texts_of_the_map())
+        used.update(backend_texts_of_myhealth())
         for sample in list(backend_messages()) + list(API_MESSAGES) + [
                 "Too many attempts. Please try again in 1 minute."]:
             used.add(translate_message(sample, {}, self.messages)[1])

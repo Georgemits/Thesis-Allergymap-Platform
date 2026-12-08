@@ -104,9 +104,67 @@ I18n.add("el", {
   "Particulates PM10": "Σωματίδια PM10",
   "Fine particulates PM2.5": "Λεπτά σωματίδια PM2.5",
   "grains/m³": "κόκκοι/m³",
+  "All symptoms": "Όλα τα συμπτώματα",
   "Rhinitis": "Ρινίτιδα",
   "Asthma": "Άσθμα",
   "Conjunctivitis (eyes)": "Επιπεφυκίτιδα (μάτια)"
+});
+
+// ── The bands of the personal risk score (js/navbar.js riskBandName): "κίνδυνος" is masculine ──
+I18n.add("el", {
+  "Low|risk": "Χαμηλός",
+  "Moderate|risk": "Μέτριος",
+  "High|risk": "Υψηλός",
+  "Very high|risk": "Πολύ υψηλός"
+});
+
+// ── Words and phrases that more than one page says ──────────────────────────
+I18n.add("el", {
+  " of {max}, mean score ": " από {max}, μέσο σκορ ",
+  "30 days": "30 ημέρες",
+  "7 days": "7 ημέρες",
+  "Account": "Λογαριασμός",
+  "Choose your city…": "Επιλέξτε την πόλη σας…",
+  "City": "Πόλη",
+  "Colour of the mean score, from green at 0 through yellow and orange to red at 12": "Χρώμα του μέσου σκορ, από πράσινο στο 0, μέσω κίτρινου και πορτοκαλί, έως κόκκινο στο 12",
+  "Cough": "Βήχας",
+  "Create an account": "Δημιουργία λογαριασμού",
+  "Dates": "Ημερομηνίες",
+  "Dust and particles": "Σκόνη και σωματίδια",
+  "Effect on work": "Επίδραση στη δουλειά",
+  "Environment": "Περιβάλλον",
+  "E|compass": "Α",
+  "Factor": "Παράγοντας",
+  "From": "Από",
+  "High": "Υψηλό",
+  "Highest": "Υψηλότερο",
+  "Humidity": "Υγρασία",
+  "Level": "Επίπεδο",
+  "Loading…": "Φορτώνει…",
+  "Low": "Χαμηλό",
+  "Mean": "Μέσος",
+  "Mean score": "Μέσο σκορ",
+  "New password": "Νέος κωδικός πρόσβασης",
+  "No data": "Χωρίς δεδομένα",
+  "N|compass": "Β",
+  "Period": "Περίοδος",
+  "Repeat new password": "Επανάληψη του νέου κωδικού πρόσβασης",
+  "Reports": "Αναφορές",
+  "Reports in an area": "Αναφορές σε μια περιοχή",
+  "Sneezing": "Φτάρνισμα",
+  "S|compass": "Ν",
+  "Temperature": "Θερμοκρασία",
+  "To": "Έως",
+  "Wheezing": "Συριγμός",
+  "W|compass": "Δ",
+  "no data": "χωρίς δεδομένα",
+  "on {day}": "στις {day}",
+  "{from} to {to}": "{from} έως {to}",
+  "{low} to under {high}": "{low} έως κάτω από {high}",
+  "{low} to {high}": "{low} έως {high}",
+  "{measure} · area of about {size}": "{measure} · περιοχή περίπου {size}",
+  "{n} report": "{n} αναφορά",
+  "{n} reports": "{n} αναφορές"
 });
 
 // ── The map engine's own texts (MapLibre's `locale` option; see I18n.mapLocale) ──

@@ -41,28 +41,28 @@
  * and inline SVG, so the page prints well and works if a CDN is unreachable.
  *
  * Uses api.js, session.js, scales.js, myhealth.js and navbar.js
- * (RISK_BAND_NAMES, formatForecastDay, driverLabel, midSentence).
+ * (riskBandName, formatForecastDay, driverLabel, midSentence).
  */
 (() => {
   const $ = (id) => document.getElementById(id);
 
   const TIME_ZONE = "Europe/Athens";
   const DEFAULT_CITY = "Athens";
-  const GROUP_LABELS = { pollen: "Pollen", particles: "Dust and particles", weather: "Weather" };
+  const GROUP_LABELS = { pollen: I18n.t("Pollen"), particles: I18n.t("Dust and particles"), weather: I18n.t("Weather") };
   //: Allergy-profile keys -> the factors of this page they stand for.
   const PROFILE_TO_FACTORS = { saharan_dust: ["dust"], particulates: ["pm10", "pm2_5"] };
   //: General precautions, the same texts as the forecast card on the dashboard.
   const TIPS = {
     pollen: [
-      "Keep windows closed in the morning and early evening, when pollen peaks.",
-      "Plan time outdoors for after rain, and avoid dry, windy afternoons.",
-      "Shower and change clothes after being outdoors; dry laundry indoors.",
-      "If your doctor has given you treatment for the season, keep it with you.",
+      I18n.t("Keep windows closed in the morning and early evening, when pollen peaks."),
+      I18n.t("Plan time outdoors for after rain, and avoid dry, windy afternoons."),
+      I18n.t("Shower and change clothes after being outdoors; dry laundry indoors."),
+      I18n.t("If your doctor has given you treatment for the season, keep it with you."),
     ],
     particles: [
-      "Limit strenuous activity outdoors while the dust lasts.",
-      "Keep windows closed; an air purifier helps indoors.",
-      "If you have asthma, keep your reliever inhaler with you.",
+      I18n.t("Limit strenuous activity outdoors while the dust lasts."),
+      I18n.t("Keep windows closed; an air purifier helps indoors."),
+      I18n.t("If you have asthma, keep your reliever inhaler with you."),
     ],
   };
   //: From this level on, a group's precautions are listed ("moderate").
@@ -78,24 +78,43 @@
     return node;
   }
 
-  const tenth = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
-  const whole = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
+  const tenth = new Intl.NumberFormat(I18n.locale, { maximumFractionDigits: 1 });
+  const whole = new Intl.NumberFormat(I18n.locale, { maximumFractionDigits: 0 });
   /** A figure as text: one decimal below 100, none from there on. */
   function formatValue(value) {
     if (value === null || value === undefined) return "—";
     return (Math.abs(value) < 100 ? tenth : whole).format(value);
   }
 
-  const longDay = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-  const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "UTC" });
-  const shortWeekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
-  const dayMonth = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-  const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: TIME_ZONE });
+  const longDay = new Intl.DateTimeFormat(I18n.locale, { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const weekday = new Intl.DateTimeFormat(I18n.locale, { weekday: "long", timeZone: "UTC" });
+  const shortWeekday = new Intl.DateTimeFormat(I18n.locale, { weekday: "short", timeZone: "UTC" });
+  const dayMonth = new Intl.DateTimeFormat(I18n.locale, { day: "numeric", month: "short", timeZone: "UTC" });
+  const clock = new Intl.DateTimeFormat(I18n.locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: TIME_ZONE });
   /** A "YYYY-MM-DD" calendar day as a Date at noon UTC (the same day everywhere). */
   const dayOf = (iso) => new Date(`${iso}T12:00:00Z`);
   const fixSept = (text) => text.replace("Sept", "Sep");
 
   const levelTitle = (level) => (level ? Scales.levelTitle(level.name) : "");
+  /** A level's name as it reads inside a sentence ("very high"). */
+  const levelWord = (name) => midSentence(Scales.levelTitle(name));
+  /** A collected city's name in the page's language (the backend names the cities in English). */
+  const cityName = (name) => I18n.t(name);
+
+  /**
+   * The status's texts in the page's language. The backend names the factors
+   * and writes its notes in English; keys, groups and level names stay as sent.
+   */
+  function translateStatus(body) {
+    const name = (entry) => { if (entry?.label) entry.label = I18n.t(entry.label); };
+    (body.readings || []).forEach((reading) => { name(reading); reading.unit = I18n.t(reading.unit); });
+    name(body.overall);
+    Object.values(body.overall?.groups || {}).forEach(name);
+    (body.outlook || []).forEach(name);
+    if (body.note) body.note = I18n.t(body.note);
+    body.sources = (body.sources || []).map((source) => I18n.t(source));
+    return body;
+  }
   const levelColour = (level) => (level ? Scales.LEVEL_COLOURS[level.index] : null);
 
   /** A level as a chip: the map's colour as a dot, and the published word. */
@@ -109,7 +128,7 @@
   }
 
   function dayName(entry) {
-    if (entry.days_ahead === 1) return "Tomorrow";
+    if (entry.days_ahead === 1) return I18n.t("Tomorrow");
     return weekday.format(dayOf(entry.date));
   }
 
@@ -132,22 +151,23 @@
     const cause = $("heroCause");
 
     if (!overall.level) {
-      levelNode.appendChild(el("span", "hero-word is-missing", "No readings yet"));
-      cause.textContent = `Nothing has been collected for ${body.city} for today yet; the collector's next pass fills it in.`;
+      levelNode.appendChild(el("span", "hero-word is-missing", I18n.t("No readings yet")));
+      cause.textContent = I18n.t("Nothing has been collected for {city} for today yet; the collector's next pass fills it in.",
+        { city: cityName(body.city) });
       hero.style.removeProperty("--hero-colour");
     } else {
       hero.style.setProperty("--hero-colour", levelColour(overall.level));
       levelNode.append(el("span", "hero-swatch"), el("span", "hero-word", levelTitle(overall.level)));
       const driver = readingOf(overall.driver);
       if (overall.level.index === 0) {
-        cause.textContent = "No allergen or pollutant reaches the low band today.";
+        cause.textContent = I18n.t("No allergen or pollutant reaches the low band today.");
       } else {
         cause.textContent = "";
-        cause.append("Set by ", el("strong", null, midSentence(overall.label)),
-          `: today's mean is ${formatValue(overall.value)} ${driver?.unit || ""}.`);
+        cause.append(I18n.t("Set by "), el("strong", null, midSentence(overall.label)),
+          I18n.t(": today's mean is {value} {unit}.", { value: formatValue(overall.value), unit: driver?.unit || "" }));
       }
       if (overall.coverage === "partial") {
-        cause.append(" Some factors have no value for today yet, so the level may still rise.");
+        cause.append(I18n.t(" Some factors have no value for today yet, so the level may still rise."));
       }
     }
 
@@ -172,7 +192,7 @@
       const term = el("dt", null, GROUP_LABELS[group]);
       const detail = el("dd");
       if (!top) {
-        detail.appendChild(el("span", "muted", "no readings yet"));
+        detail.appendChild(el("span", "muted", I18n.t("no readings yet")));
       } else {
         const driver = readingOf(top.driver);
         detail.append(levelChip(top.level),
@@ -194,13 +214,13 @@
       tile.appendChild(head);
       if (!entry.level) {
         tile.classList.add("is-missing");
-        tile.appendChild(el("p", "outlook-cause", "No forecast stored yet"));
+        tile.appendChild(el("p", "outlook-cause", I18n.t("No forecast stored yet")));
       } else {
         tile.style.setProperty("--day-colour", levelColour(entry.level));
         tile.appendChild(el("p", "outlook-level", levelTitle(entry.level)));
         const driver = readingOf(entry.driver);
         tile.appendChild(el("p", "outlook-cause", entry.level.index === 0
-          ? "Nothing reaches the low band"
+          ? I18n.t("Nothing reaches the low band")
           : `${entry.label} · ${formatValue(entry.value)} ${driver?.unit || ""}`));
       }
       list.appendChild(tile);
@@ -226,7 +246,7 @@
   function bandsCell(reading) {
     const cell = el("td", "bands-cell");
     if (!reading.scale) {
-      cell.appendChild(el("span", "muted bands-none", "no published scale"));
+      cell.appendChild(el("span", "muted bands-none", I18n.t("no published scale")));
       return cell;
     }
     const scale = Scales.build(reading.scale);
@@ -236,15 +256,15 @@
       band.style.background = colour;
       bar.appendChild(band);
     });
-    const described = scale.names.map((name, index) => `${name} ${scale.ranges[index]}`).join(", ");
+    const described = scale.names.map((name, index) => `${levelWord(name)} ${scale.ranges[index]}`).join(", ");
     bar.setAttribute("role", "img");
     if (reading.value === null || reading.value === undefined) {
-      bar.setAttribute("aria-label", `Bands in ${reading.unit}: ${described}. No result today.`);
+      bar.setAttribute("aria-label", I18n.t("Bands in {unit}: {bands}. No result today.", { unit: reading.unit, bands: described }));
     } else {
       const marker = el("span", "band-marker");
       marker.style.left = `${(positionOnBands(scale.edges, reading.value) * 100).toFixed(1)}%`;
       bar.appendChild(marker);
-      bar.setAttribute("aria-label", `${formatValue(reading.value)} ${reading.unit} on bands of ${described}.`);
+      bar.setAttribute("aria-label", I18n.t("{value} {unit} on bands of {bands}.", { value: formatValue(reading.value), unit: reading.unit, bands: described }));
     }
     const ticks = el("div", "band-ticks");
     ticks.setAttribute("aria-hidden", "true");
@@ -259,31 +279,33 @@
 
   function changeCell(reading) {
     const cell = el("td", "num change-cell");
-    cell.dataset.label = "Since yesterday";
+    cell.dataset.label = I18n.t("Since yesterday");
     const change = reading.change;
     if (change === null || change === undefined) {
       cell.appendChild(el("span", "muted", "—"));
     } else if (change === 0) {
-      cell.appendChild(el("span", "muted", "no change"));
+      cell.appendChild(el("span", "muted", I18n.t("no change")));
     } else {
       const up = change > 0;
       const arrow = el("span", `change-arrow ${up ? "is-up" : "is-down"}`, up ? "▲" : "▼");
       arrow.setAttribute("aria-hidden", "true");
       cell.append(arrow, " ", formatValue(Math.abs(change)));
-      cell.setAttribute("aria-label", `${up ? "up" : "down"} ${formatValue(Math.abs(change))} ${reading.unit} since yesterday`);
+      const figures = { value: formatValue(Math.abs(change)), unit: reading.unit };
+      cell.setAttribute("aria-label", up ? I18n.t("up {value} {unit} since yesterday", figures)
+        : I18n.t("down {value} {unit} since yesterday", figures));
     }
     return cell;
   }
 
   function outlookCell(reading) {
     const cell = el("td", "next-cell");
-    cell.dataset.label = "Next 3 days";
+    cell.dataset.label = I18n.t("Next 3 days");
     const row = el("div", "next-days");
     reading.outlook.forEach((entry) => {
       const day = shortWeekday.format(dayOf(entry.date));
       const item = el("span", "next-day");
       const text = entry.value === null || entry.value === undefined
-        ? "no forecast" : `${formatValue(entry.value)} ${reading.unit}${entry.level ? `, ${entry.level.name}` : ""}`;
+        ? I18n.t("no forecast") : `${formatValue(entry.value)} ${reading.unit}${entry.level ? `, ${levelWord(entry.level.name)}` : ""}`;
       item.title = `${weekday.format(dayOf(entry.date))}: ${text}`;
       item.setAttribute("aria-label", item.title);
       if (reading.scale) {
@@ -322,12 +344,12 @@
       // The factor behind the level of the day is said to be, in words.
       if (body.overall.driver === reading.key && body.overall.level?.index > 0) {
         row.classList.add("is-driver");
-        name.appendChild(el("span", "driver-tag", "sets today's level"));
+        name.appendChild(el("span", "driver-tag", I18n.t("sets today's level")));
       }
 
       const result = el("td", "num result-cell");
       if (reading.value === null || reading.value === undefined) {
-        result.appendChild(el("span", "muted", "no data"));
+        result.appendChild(el("span", "muted", I18n.t("no data")));
       } else {
         result.append(el("span", "result-number", formatValue(reading.value)), " ", el("small", null, reading.unit));
       }
@@ -338,7 +360,7 @@
       // The labels are for the phone layout, where a row is a card and the
       // column headings are not above the figures any more (css).
       const current = el("td", "num hour-cell");
-      current.dataset.label = "This hour";
+      current.dataset.label = I18n.t("This hour");
       if (reading.current === null || reading.current === undefined) current.appendChild(el("span", "muted", "—"));
       else current.append(formatValue(reading.current));
 
@@ -347,11 +369,13 @@
     });
 
     const at = body.current_at ? clock.format(new Date(body.current_at)) : null;
-    $("panelNote").textContent =
-      "Result today: the mean of the day's hourly values, forecast hours included, in the factor's own unit. " +
-      (at ? `This hour: the value at ${at} (Athens time). ` : "This hour: no value in the last three hours. ") +
-      "Since yesterday: today's mean minus yesterday's. The marker on the bands shows where today's result falls; " +
-      "the bands are drawn equally wide, so the bar shows the band and not the distance.";
+    $("panelNote").textContent = [
+      I18n.t("Result today: the mean of the day's hourly values, forecast hours included, in the factor's own unit."),
+      at ? I18n.t("This hour: the value at {time} (Athens time).", { time: at })
+        : I18n.t("This hour: no value in the last three hours."),
+      I18n.t("Since yesterday: today's mean minus yesterday's. The marker on the bands shows where today's result falls; " +
+        "the bands are drawn equally wide, so the bar shows the band and not the distance."),
+    ].join(" ");
   }
 
   // ── 5. Precautions ───────────────────────────────────────────────────────
@@ -367,16 +391,26 @@
       });
       return best;
     };
-    const subjects = { pollen: "Pollen is", particles: "Dust and particles are" };
+    // One whole sentence per group and day: Greek says the level in another place.
+    const headings = {
+      pollen: {
+        today: I18n.key("Pollen is {level} today"),
+        tomorrow: I18n.key("Pollen is expected to be {level} tomorrow"),
+      },
+      particles: {
+        today: I18n.key("Dust and particles are {level} today"),
+        tomorrow: I18n.key("Dust and particles are expected to be {level} tomorrow"),
+      },
+    };
     let listed = 0;
     ["pollen", "particles"].forEach((group) => {
       const today = peak(group, (reading) => reading.level);
       const tomorrow = peak(group, (reading) => reading.outlook[0]?.level);
       let heading = null;
       if (today && today.index >= TIPS_FROM_LEVEL) {
-        heading = `${subjects[group]} ${today.name} today`;
+        heading = I18n.t(headings[group].today, { level: levelWord(today.name) });
       } else if (tomorrow && tomorrow.index >= TIPS_FROM_LEVEL) {
-        heading = `${subjects[group]} expected to be ${tomorrow.name} tomorrow`;
+        heading = I18n.t(headings[group].tomorrow, { level: levelWord(tomorrow.name) });
       }
       if (!heading) return;
       listed += 1;
@@ -389,8 +423,8 @@
     });
     if (!listed) {
       box.appendChild(el("p", "guidance-none", body.overall.level
-        ? "No allergen or pollutant is at a moderate level or above today or tomorrow, so no general precautions are listed. If you have symptoms anyway, report them: your own reports are what personalises your forecast."
-        : "There are no readings for today yet, so nothing can be said about precautions."));
+        ? I18n.t("No allergen or pollutant is at a moderate level or above today or tomorrow, so no general precautions are listed. If you have symptoms anyway, report them: your own reports are what personalises your forecast.")
+        : I18n.t("There are no readings for today yet, so nothing can be said about precautions.")));
     }
   }
 
@@ -403,11 +437,12 @@
   }
 
   function renderStatus(body) {
+    translateStatus(body);
     state.status = body;
     document.querySelector(".health-page").classList.remove("is-unavailable");
     const day = fixSept(longDay.format(dayOf(body.date)));
-    $("statusTitle").textContent = `Health status: ${body.city}`;
-    $("statusSub").textContent = `${day}. Model estimates for the city, read against published scales.`;
+    $("statusTitle").textContent = I18n.t("Health status: {city}", { city: cityName(body.city) });
+    $("statusSub").textContent = I18n.t("{day}. Model estimates for the city, read against published scales.", { day });
     renderHero(body);
     renderOutlook(body);
     renderPanel(body);
@@ -433,7 +468,7 @@
       if (requestId !== state.requestId) return;
       $("statusHero").removeAttribute("aria-busy");
       if (err.status === 404) {
-        showError("The health status needs the updated backend, which this server does not run yet: rebuild the backend container.");
+        showError(I18n.t("The health status needs the updated backend, which this server does not run yet: rebuild the backend container."));
       } else if (err.status === 400 && Array.isArray(err.body?.cities) && !state.cities.length) {
         // The catalogue could not be loaded, but this answer lists the cities.
         setCities(err.body.cities);
@@ -442,13 +477,13 @@
         loadStatus();
         return;
       } else {
-        showError(`Could not load the status: ${err.message}`);
+        showError(I18n.t("Could not load the status: {message}", { message: err.message }));
       }
       // Nothing to report: only the headline card stays, saying so.
       document.querySelector(".health-page").classList.add("is-unavailable");
-      $("statusSub").textContent = "No readings to show.";
+      $("statusSub").textContent = I18n.t("No readings to show.");
       $("heroLevel").textContent = "";
-      $("heroLevel").appendChild(el("span", "hero-word is-missing", "Unavailable"));
+      $("heroLevel").appendChild(el("span", "hero-word is-missing", I18n.t("Unavailable")));
       $("heroCause").textContent = "";
       $("levelLadder").textContent = "";
       $("heroGroups").textContent = "";
@@ -465,7 +500,7 @@
 
   function riskBlock(risk) {
     const block = el("div", "personal-block");
-    block.appendChild(el("h3", "subhead", "Your risk"));
+    block.appendChild(el("h3", "subhead", I18n.t("Your risk")));
     const text = (message, href, label) => {
       block.appendChild(el("p", "personal-text", message));
       if (href) {
@@ -475,49 +510,53 @@
       }
       return block;
     };
-    if (!risk) return text("Your forecast could not be loaded right now. Try again in a moment.");
+    if (!risk) return text(I18n.t("Your forecast could not be loaded right now. Try again in a moment."));
     if (risk.status === "no_profile") {
-      return text("Fill in your allergy profile to get a risk score for your own allergens.", "#profile", "Set up your profile");
+      return text(I18n.t("Fill in your allergy profile to get a risk score for your own allergens."), "#profile", I18n.t("Set up your profile"));
     }
     if (risk.status === "no_city") {
-      return text("Choose your city in your profile, so the forecast knows where you are.", "#profile", "Choose your city");
+      return text(I18n.t("Choose your city in your profile, so the forecast knows where you are."), "#profile", I18n.t("Choose your city"));
     }
     if (risk.status === "no_data" || !risk.days?.length) {
-      return text(`No environmental data has been collected for ${risk.city} for these days yet.`);
+      return text(I18n.t("No environmental data has been collected for {city} for these days yet.", { city: cityName(risk.city) }));
     }
 
     const today = risk.days[0];
     if (today.score === null || today.score === undefined) {
-      block.appendChild(el("p", "personal-text", `No score for today yet in ${risk.city}.`));
+      block.appendChild(el("p", "personal-text", I18n.t("No score for today yet in {city}.", { city: cityName(risk.city) })));
     } else {
       const line = el("p", "risk-line");
       const score = el("span", "risk-score mono", String(today.score));
-      score.setAttribute("aria-label", `Risk ${today.score} of 100`);
+      score.setAttribute("aria-label", I18n.t("Risk {score} of 100", { score: today.score }));
       line.append(score, el("span", "risk-of", "/100"), " ",
-        el("span", `risk-chip ${bandClass(today.band)}`, RISK_BAND_NAMES[today.band] || today.band));
+        el("span", `risk-chip ${bandClass(today.band)}`, riskBandName(today.band)));
       block.appendChild(line);
       const cause = today.driver ? driverLabel(today) : "";
+      // "in Athens" is one text: Greek puts the city's own article with it.
+      const where = I18n.t(`in ${risk.city}`);
       block.appendChild(el("p", "personal-text",
-        `Today in ${risk.city}${cause ? `, mainly from ${midSentence(cause)}` : ""}. ` +
-        (risk.method === "personal" ? "Personalised from your own reports." : "Based on the allergy profile you declared.")));
+        (cause ? I18n.t("Today {where}, mainly from {cause}.", { where, cause: midSentence(cause) })
+          : I18n.t("Today {where}.", { where })) + " " +
+        (risk.method === "personal" ? I18n.t("Personalised from your own reports.")
+          : I18n.t("Based on the allergy profile you declared."))));
     }
 
     const days = el("ol", "forecast-days forecast-days-compact");
     risk.days.slice(1).forEach((day) => {
       const tile = el("li", `day-tile ${day.score === null || day.score === undefined ? "band-none" : bandClass(day.band)}`);
-      tile.appendChild(el("span", "day-name", day.days_ahead === 1 ? "Tomorrow"
+      tile.appendChild(el("span", "day-name", day.days_ahead === 1 ? I18n.t("Tomorrow")
         : formatForecastDay(day.date, { weekday: "short", day: "numeric", month: "short" })));
       if (day.score === null || day.score === undefined) {
-        tile.appendChild(el("span", "day-empty", "No data yet"));
+        tile.appendChild(el("span", "day-empty", I18n.t("No data yet")));
       } else {
         const score = el("span", "risk-score mono", String(day.score));
-        score.setAttribute("aria-label", `Risk ${day.score} of 100`);
-        tile.append(score, el("span", "risk-chip", RISK_BAND_NAMES[day.band] || day.band));
+        score.setAttribute("aria-label", I18n.t("Risk {score} of 100", { score: day.score }));
+        tile.append(score, el("span", "risk-chip", riskBandName(day.band)));
       }
       days.appendChild(tile);
     });
     block.appendChild(days);
-    const link = el("a", "text-link", "The full forecast, and how it is worked out");
+    const link = el("a", "text-link", I18n.t("The full forecast, and how it is worked out"));
     link.href = "#forecast";
     block.appendChild(link);
     return block;
@@ -528,9 +567,9 @@
     box.textContent = "";
     box.appendChild(el("p", "personal-text", message));
     const buttons = el("div", "button-row");
-    const signIn = el("a", "btn-primary", "Sign in");
+    const signIn = el("a", "btn-primary", I18n.t("Sign in"));
     signIn.href = Session.signInUrl(`myhealth.html#${section}`);
-    const register = el("a", "btn-secondary", "Create an account");
+    const register = el("a", "btn-secondary", I18n.t("Create an account"));
     register.href = Session.signInUrl(`myhealth.html#${section}`, "register");
     buttons.append(signIn, register);
     box.appendChild(buttons);
@@ -540,14 +579,14 @@
   async function loadPersonal(user) {
     const box = $("personalBody");
     if (!user) {
-      invitation(box, "Sign in to add your own day to this page: your personal risk for today and the next days, worked out from the allergens you declared.", "today");
+      invitation(box, I18n.t("Sign in to add your own day to this page: your personal risk for today and the next days, worked out from the allergens you declared."), "today");
       return;
     }
     const risk = await Session.risk();
     box.textContent = "";
     box.appendChild(riskBlock(risk));
     box.appendChild(el("p", "fine-print",
-      "Your risk is a score from 0 to 100 for your own allergens (50 or more is a high-risk day); it is not the level of the day above, which is the same for everyone. Only you can see this section."));
+      I18n.t("Your risk is a score from 0 to 100 for your own allergens (50 or more is a high-risk day); it is not the level of the day above, which is the same for everyone. Only you can see this section.")));
   }
 
 
@@ -557,7 +596,7 @@
     const select = $("citySelect");
     select.textContent = "";
     state.cities.forEach((city) => {
-      const option = el("option", null, city);
+      const option = el("option", null, cityName(city));
       option.value = city;
       select.appendChild(option);
     });
@@ -600,13 +639,13 @@
     // The status is public and the personal part is not: neither waits for the other.
     loadPersonal(user).catch((err) => {
       console.error("Health page, personal section:", err);
-      $("personalBody").textContent = "Your own day could not be loaded. Reload the page to try again.";
+      $("personalBody").textContent = I18n.t("Your own day could not be loaded. Reload the page to try again.");
     });
     await loadStatus();
   }
 
   MyHealth.onFirstShow("today", () => init().catch((err) => {
     console.error("Health page:", err);
-    showError("The page could not be loaded. Reload it; if it persists, the app may have been updated while this page was open.");
+    showError(I18n.t("The page could not be loaded. Reload it; if it persists, the app may have been updated while this page was open."));
   }));
 })();

@@ -522,8 +522,10 @@ legend {
    reserved for risk levels. Contrast: --text-primary on --bg-elevated 6.5:1. */
 .correlation-intro { font-size: var(--font-sm); margin-bottom: var(--space-2); }
 .correlation-controls { margin-bottom: var(--space-2); }
-/* On a phone a label wraps above its select instead of pushing the page sideways. */
-.correlation-controls label { flex-wrap: wrap; }
+/* On a phone a label wraps above its select instead of pushing the page sideways,
+   and is never wider than the card: a select as wide as its longest option
+   (the Greek ones are longer) is cut to the card's width. */
+.correlation-controls label { flex-wrap: wrap; max-width: 100%; }
 .correlation-controls select { max-width: 100%; }
 .corr-summary { font-size: var(--font-sm); color: var(--text-secondary); }
 .corr-table td.corr-value { min-width: 8.5rem; }
@@ -1649,7 +1651,10 @@ form[aria-busy="true"] { cursor: progress; }
   .hero-word { font-size: 2.1rem; }
   .health-page .card { padding: var(--space-3); }
 }
+
 @media (max-width: 560px) {
+  /* The Greek names of the periods ("Ημερομηνίες") do not fit four in a row on a phone: two rows of two, like the questions. */
+  :lang(el) #symPeriod { grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: var(--radius); }
   .outlook-days { grid-template-columns: minmax(0, 1fr); }
   .report-controls { width: 100%; }
   .report-controls .control-select { flex: 1; }

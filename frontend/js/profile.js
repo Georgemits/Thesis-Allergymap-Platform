@@ -12,7 +12,8 @@
  * here would be a copy that eventually disagrees.
  */
 (() => {
-  const GROUP_LABELS = { pollen: "Pollen", particles: "Dust and particles" };
+  const t = I18n.t;      // the section's texts in the page's language (js/i18n.js)
+  const GROUP_LABELS = { pollen: t("Pollen"), particles: t("Dust and particles") };
   const PASSWORD_MIN = 8;
 
   const $ = (id) => document.getElementById(id);
@@ -26,7 +27,27 @@
   const passwordMsg = $("passwordMsg");
   const eraseMsg = $("eraseMsg");
 
-  let severityLevels = { 0: "Not affected", 1: "Mild", 2: "Moderate", 3: "Severe" };
+  /** The catalogue's words for the levels (SEVERITY_LEVELS in the backend), in the page's language. */
+  const SEVERITY_NAMES = {
+    "not affected": I18n.tc("severity", "not affected"),
+    mild: I18n.tc("severity", "mild"),
+    moderate: I18n.tc("severity", "moderate"),
+    severe: I18n.tc("severity", "severe"),
+  };
+
+  /** Level -> its name; replaced by the catalogue's own list when it arrives. */
+  let severityLevels = {
+    0: SEVERITY_NAMES["not affected"], 1: SEVERITY_NAMES.mild,
+    2: SEVERITY_NAMES.moderate, 3: SEVERITY_NAMES.severe,
+  };
+
+  function translateLevels(levels) {
+    const translated = {};
+    Object.keys(levels).forEach((level) => {
+      translated[level] = SEVERITY_NAMES[levels[level]] || levels[level];
+    });
+    return translated;
+  }
 
   /** Show a message in one of the message boxes. */
   function say(el, text, kind) {
@@ -80,10 +101,10 @@
     return (
       `<div class="allergen-row">` +
       `<span class="allergen-meta">` +
-      `<span class="allergen-label">${escapeHtml(allergen.label)}</span>` +
-      `<span class="allergen-season">${escapeHtml(allergen.season)} · ${escapeHtml(allergen.unit)}</span>` +
+      `<span class="allergen-label">${escapeHtml(t(allergen.label))}</span>` +
+      `<span class="allergen-season">${escapeHtml(t(allergen.season))} · ${escapeHtml(t(allergen.unit))}</span>` +
       `</span>` +
-      `<span class="severity-group" role="radiogroup" aria-label="${escapeHtml(allergen.label)} severity">${options}</span>` +
+      `<span class="severity-group" role="radiogroup" aria-label="${escapeHtml(t("{allergen} severity", { allergen: t(allergen.label) }))}">${options}</span>` +
       `</div>`
     );
   }
@@ -93,7 +114,7 @@
     (cities || []).forEach((city) => {
       const option = document.createElement("option");
       option.value = city;
-      option.textContent = city;
+      option.textContent = t(city);
       cityEl.append(option);
     });
     cityEl.value = saved || "";
@@ -135,13 +156,13 @@
     const when = new Date(iso);
     if (isNaN(when)) return "";
     return withTime
-      ? when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
-      : when.toLocaleDateString(undefined, { dateStyle: "long" });
+      ? when.toLocaleString(I18n.locale, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" })
+      : when.toLocaleDateString(I18n.locale, { dateStyle: "long" });
   }
 
   /** Human-readable "last saved" line. */
   function showUpdated(iso) {
-    updatedEl.textContent = iso ? `Last saved ${formatDate(iso)}` : "";
+    updatedEl.textContent = iso ? t("Last saved {when}", { when: formatDate(iso) }) : "";
   }
 
   async function loadProfile() {
@@ -150,14 +171,13 @@
       catalogue = await API.getAllergens();
     } catch (err) {
       loadingEl.classList.add("hidden");
-      errorEl.textContent =
-        `Could not load the allergen list: ${err.message} ` +
-        "Check that the backend is running, then reload the page.";
+      errorEl.textContent = t("Could not load the allergen list: {error} " +
+        "Check that the backend is running, then reload the page.", { error: err.message });
       errorEl.classList.remove("hidden");
       return;
     }
 
-    if (catalogue.severity_levels) severityLevels = catalogue.severity_levels;
+    if (catalogue.severity_levels) severityLevels = translateLevels(catalogue.severity_levels);
 
     // No saved profile (`profile: null`) is the normal first-visit state.
     let saved = {};
@@ -171,7 +191,7 @@
       }
     } catch (err) {
       if (handleSignedOut(err)) return;
-      say(profileMsg, `Could not load your saved profile: ${err.message}`, "error");
+      say(profileMsg, t("Could not load your saved profile: {error}", { error: err.message }), "error");
     }
 
     renderCities(catalogue.cities, savedCity);
@@ -184,10 +204,10 @@
     try {
       const result = await API.saveProfile(collect(), cityEl.value || null);
       showUpdated(result.profile.updated_at);
-      say(profileMsg, "Profile saved.", "success");
+      say(profileMsg, t("Profile saved."), "success");
     } catch (err) {
       if (handleSignedOut(err)) return;
-      say(profileMsg, `Could not save: ${err.message}`, "error");
+      say(profileMsg, t("Could not save: {error}", { error: err.message }), "error");
     }
   });
 
@@ -201,9 +221,9 @@
     const repeat = $("newPassword2").value;
 
     let problem = "";
-    if (!current) problem = "Enter your current password.";
-    else if (fresh.length < PASSWORD_MIN) problem = `The new password needs at least ${PASSWORD_MIN} characters.`;
-    else if (fresh !== repeat) problem = "The two new passwords do not match.";
+    if (!current) problem = t("Enter your current password.");
+    else if (fresh.length < PASSWORD_MIN) problem = t("The new password needs at least {min} characters.", { min: PASSWORD_MIN });
+    else if (fresh !== repeat) problem = t("The two new passwords do not match.");
     if (problem) {
       say(passwordMsg, problem, "error");
       return;
@@ -217,7 +237,7 @@
       $("passwordFormUser").value = $("accountEmail").textContent;
       const others = result.signed_out_elsewhere;
       say(passwordMsg,
-        others ? `Password changed. ${others} other device(s) were signed out.` : "Password changed.",
+        others ? t("Password changed. {n} other device(s) were signed out.", { n: others }) : t("Password changed."),
         "success");
     } catch (err) {
       if (handleSignedOut(err)) return;
@@ -271,7 +291,7 @@
 
   armButton(
     $("deleteProfileBtn"),
-    "Click again to delete the profile",
+    t("Click again to delete the profile"),
     async () => {
       clear(eraseMsg);
       try {
@@ -280,10 +300,10 @@
           input.checked = true;
         });
         showUpdated(null);
-        say(eraseMsg, "Allergy profile deleted. Your account and reports are untouched.", "success");
+        say(eraseMsg, t("Allergy profile deleted. Your account and reports are untouched."), "success");
       } catch (err) {
         if (handleSignedOut(err)) return;
-        say(eraseMsg, `Could not delete: ${err.message}`, "error");
+        say(eraseMsg, t("Could not delete: {error}", { error: err.message }), "error");
       }
     }
   );
@@ -292,7 +312,7 @@
 
   armButton(
     $("eraseAllBtn"),
-    "Click again to delete your account",
+    t("Click again to delete your account"),
     async () => {
       clear(eraseMsg);
       const password = $("erasePassword").value;
@@ -300,20 +320,20 @@
       try {
         const result = await API.eraseMe(password, deleteReports);
         const counts = result.deleted;
-        const reports = deleteReports
-          ? `${counts.reports_deleted} report(s) were deleted.`
-          : `${counts.reports_anonymized} report(s) were kept without any link to you.`;
-        say(eraseMsg, `Your account was deleted. ${reports}`, "success");
+        say(eraseMsg, deleteReports
+          ? t("Your account was deleted. {n} report(s) were deleted.", { n: counts.reports_deleted })
+          : t("Your account was deleted. {n} report(s) were kept without any link to you.",
+            { n: counts.reports_anonymized }), "success");
         $("eraseAllBtn").disabled = true;
         setTimeout(() => { window.location.href = "index.html"; }, 3000);
       } catch (err) {
         if (handleSignedOut(err)) return;
-        say(eraseMsg, `Could not delete the account: ${err.message}`, "error");
+        say(eraseMsg, t("Could not delete the account: {error}", { error: err.message }), "error");
       }
     },
     () => {
       if ($("erasePassword").value) return true;
-      say(eraseMsg, "Enter your password to delete your account.", "error");
+      say(eraseMsg, t("Enter your password to delete your account."), "error");
       $("erasePassword").focus();
       return false;
     }
@@ -336,7 +356,7 @@
     $("accountEmail").textContent = user.email;
     $("passwordFormUser").value = user.email;
     if (user.created_at) {
-      $("accountSince").textContent = `Member since ${formatDate(user.created_at, false)}.`;
+      $("accountSince").textContent = t("Member since {date}.", { date: formatDate(user.created_at, false) });
     }
     loadProfile();
   }

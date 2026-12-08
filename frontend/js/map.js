@@ -267,7 +267,7 @@ const COMPASS = {
   N: I18n.tc("compass", "N"), S: I18n.tc("compass", "S"), E: I18n.tc("compass", "E"), W: I18n.tc("compass", "W"),
 };
 function formatCoord(lat, lng) {
-  return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? COMPASS.N : COMPASS.S} ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? COMPASS.E : COMPASS.W}`;
+  return `${I18n.fixed(Math.abs(lat), 2)}°${lat >= 0 ? COMPASS.N : COMPASS.S} ${I18n.fixed(Math.abs(lng), 2)}°${lng >= 0 ? COMPASS.E : COMPASS.W}`;
 }
 function el(tag, className, text) {
   const node = document.createElement(tag);

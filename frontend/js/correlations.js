@@ -33,6 +33,10 @@
   const card = document.getElementById("correlations");
   if (!card) return;
 
+  const t = I18n.t;      // the card's texts in the page's language (js/i18n.js)
+  /** A name the backend sends in English (a factor, a unit), in the page's language. */
+  const named = (text) => (text ? t(text) : "");
+
   const els = {
     symptom: document.getElementById("corrSymptom"),
     scope: document.getElementById("corrScope"),
@@ -48,30 +52,30 @@
 
   /** Same names as the report form (report.html). */
   const SYMPTOM_LABELS = {
-    overall_severity: "Overall severity",
-    rhinitis: "Rhinitis symptoms",
-    asthma: "Asthma symptoms",
-    conjunctivitis: "Conjunctivitis (eyes) symptoms",
-    sneezing: "Sneezing",
-    runny_nose: "Runny nose",
-    itchy_eyes: "Itchy eyes",
-    cough: "Cough",
-    skin_rash: "Skin rash",
-    wheezing: "Wheezing",
+    overall_severity: t("Overall severity"),
+    rhinitis: t("Rhinitis symptoms"),
+    asthma: t("Asthma symptoms"),
+    conjunctivitis: t("Conjunctivitis (eyes) symptoms"),
+    sneezing: t("Sneezing"),
+    runny_nose: t("Runny nose"),
+    itchy_eyes: t("Itchy eyes"),
+    cough: t("Cough"),
+    skin_rash: t("Skin rash"),
+    wheezing: t("Wheezing"),
   };
 
   /** The backend's words for |coefficient| (app/services/statistics.describe_strength). */
   const STRENGTH_LABELS = {
-    negligible: "Negligible", weak: "Weak", moderate: "Moderate", strong: "Strong",
+    negligible: t("Negligible"), weak: t("Weak"), moderate: I18n.tc("strength", "Moderate"), strong: t("Strong"),
   };
 
   /** Column headings of the delay comparison (the engine's LAG_CANDIDATES). */
   const LAG_HEADINGS = {
-    0: "At report time", 3: "3 h earlier", 6: "6 h earlier", 12: "12 h earlier", 24: "24 h earlier",
+    0: t("At report time"), 3: t("3 h earlier"), 6: t("6 h earlier"), 12: t("12 h earlier"), 24: t("24 h earlier"),
   };
 
   const BANDS = ["low", "medium", "high"];
-  const BAND_LABELS = { low: "Low", medium: "Medium", high: "High" };
+  const BAND_LABELS = { low: I18n.tc("band", "Low"), medium: I18n.tc("band", "Medium"), high: I18n.tc("band", "High") };
 
   /** The engine's minimum (MIN_SAMPLES); each result also carries it as `min_samples`. */
   const DEFAULT_MIN_PAIRS = 20;
@@ -127,13 +131,20 @@
     };
   }
 
+  const fixed = I18n.fixed;      // "0.42", in Greek "0,42"
+
   /** "+0.42", "-0.13". */
   function signed(value) {
-    return (value > 0 ? "+" : "") + value.toFixed(2);
+    return (value > 0 ? "+" : "") + fixed(value, 2);
+  }
+
+  /** A p value as text ("0.012", "< 0.001"); the caller escapes it where it goes into markup. */
+  function pText(p) {
+    return p < 0.001 ? `< ${fixed(0.001, 3)}` : fixed(p, 3);
   }
 
   function formatP(p) {
-    return p < 0.001 ? "&lt; 0.001" : p.toFixed(3);
+    return escapeHtml(pText(p));
   }
 
   function minPairs(analysis) {
@@ -142,13 +153,14 @@
   }
 
   function scopeName(scope) {
-    if (scope === "all") return "all participants";
-    if (scope === "me") return "your reports";
-    return `reports made in ${scope}`;
+    if (scope === "all") return t("all participants");
+    if (scope === "me") return t("your reports");
+    // "in Athens" is one text: Greek puts the city's own article with it.
+    return t("reports made {where}", { where: t(`in ${scope}`) });
   }
 
   function lagName(hours) {
-    return hours === 0 ? "conditions at the time of each report" : `conditions ${hours} hours earlier`;
+    return hours === 0 ? t("conditions at the time of each report") : t("conditions {hours} hours earlier", { hours });
   }
 
   function symptomName(symptom) {
@@ -176,8 +188,8 @@
   }
 
   function factorName(result) {
-    const unit = result.unit ? ` <small>${escapeHtml(result.unit)}</small>` : "";
-    return `${escapeHtml(result.label)}${unit}`;
+    const unit = result.unit ? ` <small>${escapeHtml(named(result.unit))}</small>` : "";
+    return `${escapeHtml(named(result.label))}${unit}`;
   }
 
   // ── Part 1: every factor against the symptom ─────────────────────────────
@@ -202,13 +214,14 @@
     const thin = results.filter((x) => x.insufficient_data);
     const lines = [];
     if (thin.length) {
-      lines.push(
-        `Not enough matched reports: ` +
-        thin.map((x) => `${escapeHtml(x.label)} (${x.n} of ${x.min_samples || DEFAULT_MIN_PAIRS})`).join(", ") + "."
-      );
+      lines.push(t("Not enough matched reports: {list}.", {
+        list: thin.map((x) => `${escapeHtml(named(x.label))} (${t("{n} of {needed}",
+          { n: x.n, needed: x.min_samples || DEFAULT_MIN_PAIRS })})`).join(", "),
+      }));
     }
     if (flat.length) {
-      lines.push(`Did not vary in this period, so no correlation: ${flat.map((x) => escapeHtml(x.label)).join(", ")}.`);
+      lines.push(t("Did not vary in this period, so no correlation: {list}.",
+        { list: flat.map((x) => escapeHtml(named(x.label))).join(", ") }));
     }
     return lines.map((line) => `<p class="corr-thin">${line}</p>`).join("");
   }
@@ -216,14 +229,14 @@
   function table(analysis, current) {
     const results = analysis.results || [];
     const computed = results.filter(hasCoefficient);
-    const summary =
-      `${escapeHtml(symptomName(current.symptom))} · ` +
-      `${escapeHtml(scopeName(current.scope))} · ${analysis.pairs} reports matched · ` +
-      `${escapeHtml(lagName(current.lagHours))} · last ${current.days} days`;
+    const summary = t("{symptom} · {scope} · {pairs} reports matched · {lag} · last {days} days", {
+      symptom: escapeHtml(symptomName(current.symptom)), scope: escapeHtml(scopeName(current.scope)),
+      pairs: analysis.pairs, lag: escapeHtml(lagName(current.lagHours)), days: current.days,
+    });
     if (!computed.length) {
       return (
         `<p id="corrSummary" class="corr-summary">${summary}</p>` +
-        `<p class="forecast-note">No factor could be analysed with these settings.</p>` +
+        noteHtml(t("No factor could be analysed with these settings.")) +
         leftOut(results)
       );
     }
@@ -231,21 +244,30 @@
     return (
       `<p id="corrSummary" class="corr-summary">${summary}</p>` +
       `<div class="table-scroll"><table class="readings-table corr-table" aria-describedby="corrSummary">` +
-      `<thead><tr><th scope="col">Factor</th>` +
-      `<th scope="col" class="num" title="Spearman's rank correlation">Spearman ρ</th>` +
-      `<th scope="col" class="num" title="Pearson's correlation">Pearson r</th>` +
+      `<thead><tr><th scope="col">${escapeHtml(t("Factor"))}</th>` +
+      `<th scope="col" class="num" title="${escapeHtml(t("Spearman's rank correlation"))}">Spearman ρ</th>` +
+      `<th scope="col" class="num" title="${escapeHtml(t("Pearson's correlation"))}">Pearson r</th>` +
       `<th scope="col" class="num">p</th>` +
-      `<th scope="col">Strength</th>` +
-      `<th scope="col" class="num" title="Reports matched with a value of this factor">Reports</th>` +
+      `<th scope="col">${escapeHtml(t("Strength"))}</th>` +
+      `<th scope="col" class="num" title="${escapeHtml(t("Reports matched with a value of this factor"))}">${escapeHtml(t("Reports"))}</th>` +
       `</tr></thead><tbody>${computed.map(row).join("")}</tbody></table></div>` +
       leftOut(results) +
-      `<p class="fine-print">Both coefficients run from -1 to +1: a positive value means the ` +
-      `symptom was stronger when the factor was higher. p is the chance of a correlation at least ` +
-      `this strong if there were none. ${tests === 1 ? "One correlation was" : `${tests} correlations were`} ` +
-      `computed at once, and about 1 in 20 can reach p &lt; 0.05 by chance alone. A correlation does ` +
-      `not show that a factor causes symptoms. Environmental values are model estimates ` +
-      `(CAMS via Open-Meteo) for the nearest of the ten cities; a factor needs at least ` +
-      `${minPairs(analysis)} matched reports.</p>`
+      `<p class="fine-print">${I18n.tn(
+        "Both coefficients run from -1 to +1: a positive value means the " +
+        "symptom was stronger when the factor was higher. p is the chance of a correlation at least " +
+        "this strong if there were none. One correlation was " +
+        "computed at once, and about 1 in 20 can reach p &lt; 0.05 by chance alone. A correlation does " +
+        "not show that a factor causes symptoms. Environmental values are model estimates " +
+        "(CAMS via Open-Meteo) for the nearest of the ten cities; a factor needs at least " +
+        "{needed} matched reports.",
+        "Both coefficients run from -1 to +1: a positive value means the " +
+        "symptom was stronger when the factor was higher. p is the chance of a correlation at least " +
+        "this strong if there were none. {n} correlations were " +
+        "computed at once, and about 1 in 20 can reach p &lt; 0.05 by chance alone. A correlation does " +
+        "not show that a factor causes symptoms. Environmental values are model estimates " +
+        "(CAMS via Open-Meteo) for the nearest of the ten cities; a factor needs at least " +
+        "{needed} matched reports.",
+        tests, { needed: minPairs(analysis) })}</p>`
     );
   }
 
@@ -255,16 +277,19 @@
    */
   function renderPublic(body, current) {
     const needed = minPairs(body);
-    const where = current.scope === "all" ? "" : ` made in ${current.scope}`;
+    const where = current.scope === "all" ? null : t(`in ${current.scope}`);
     if (!body.reports_considered) {
-      note(`No symptom reports${where} in the last ${current.days} days yet.`);
+      note(where ? t("No symptom reports made {where} in the last {days} days yet.", { where, days: current.days })
+        : t("No symptom reports in the last {days} days yet.", { days: current.days }));
       return [];
     }
     if (body.pairs < needed) {
-      note(
-        `${body.pairs} of the ${body.reports_considered} reports${where} in the last ${current.days} ` +
-        `days could be matched with environmental data. A correlation needs at least ${needed}.`
-      );
+      const figures = { pairs: body.pairs, considered: body.reports_considered, days: current.days, needed };
+      note(where
+        ? t("{pairs} of the {considered} reports made {where} in the last {days} " +
+          "days could be matched with environmental data. A correlation needs at least {needed}.", { ...figures, where })
+        : t("{pairs} of the {considered} reports in the last {days} " +
+          "days could be matched with environmental data. A correlation needs at least {needed}.", figures));
       return [];
     }
     show(table(body, current));
@@ -280,24 +305,26 @@
     const needed = minPairs(analysis);
     const noAllergens = !(body.allergens || []).length;
     const profileNote = noAllergens
-      ? `<p class="fine-print">You have not declared any allergens, so only temperature and ` +
-        `humidity are analysed. <a class="text-link" href="#profile">Add them in your profile</a>.</p>`
+      ? `<p class="fine-print">${t("You have not declared any allergens, so only temperature and " +
+        'humidity are analysed. <a class="text-link" href="#profile">Add them in your profile</a>.')}</p>`
       : "";
 
     if (!body.my_reports) {
       show(
-        `<p class="forecast-note">You have no symptom reports in the last ${current.days} days. ` +
-        `Your own correlations appear once ${needed} of your reports can be matched with ` +
-        `environmental data.</p><a class="text-link" href="report.html">Report today's symptoms</a>` +
+        noteHtml(t("You have no symptom reports in the last {days} days. " +
+          "Your own correlations appear once {needed} of your reports can be matched with " +
+          "environmental data.", { days: current.days, needed })) +
+        `<a class="text-link" href="report.html">${escapeHtml(t("Report today's symptoms"))}</a>` +
         profileNote
       );
       return [];
     }
     if (analysis.pairs < needed) {
       show(
-        `<p class="forecast-note">${analysis.pairs} of your ${body.my_reports} reports in the last ` +
-        `${current.days} days could be matched with environmental data. Your own correlations ` +
-        `need at least ${needed}.</p><a class="text-link" href="report.html">Report today's symptoms</a>` +
+        noteHtml(t("{pairs} of your {reports} reports in the last " +
+          "{days} days could be matched with environmental data. Your own correlations " +
+          "need at least {needed}.", { pairs: analysis.pairs, reports: body.my_reports, days: current.days, needed })) +
+        `<a class="text-link" href="report.html">${escapeHtml(t("Report today's symptoms"))}</a>` +
         profileNote
       );
       return [];
@@ -309,24 +336,25 @@
   // ── Part 2: the same coefficients at every delay ─────────────────────────
 
   function lagHeading(hours) {
-    return LAG_HEADINGS[hours] || `${hours} h earlier`;
+    return LAG_HEADINGS[hours] || t("{hours} h earlier", { hours });
   }
 
   /** What one cell of the delay table says on hover: the figures behind it. */
   function lagCellHint(result, scan) {
     const where = lagHeading(scan.lag_hours).toLowerCase();
-    if (!result) return `No value ${where}.`;
+    if (!result) return t("No value {where}.", { where });
+    const label = named(result.label);
     if (result.insufficient_data) {
-      return `${result.label}, ${where}: ${result.n} of the ${result.min_samples || DEFAULT_MIN_PAIRS} ` +
-        "matched reports a coefficient needs.";
+      return t("{label}, {where}: {n} of the {needed} matched reports a coefficient needs.",
+        { label, where, n: result.n, needed: result.min_samples || DEFAULT_MIN_PAIRS });
     }
-    if (!hasCoefficient(result)) return `${result.label}, ${where}: the factor did not vary.`;
+    if (!hasCoefficient(result)) return t("{label}, {where}: the factor did not vary.", { label, where });
     const parts = [];
     if (result.spearman !== null) parts.push(`Spearman ρ ${signed(result.spearman)}`);
     if (result.pearson !== null) parts.push(`Pearson r ${signed(result.pearson)}`);
-    if (result.p_value !== null) parts.push(`p ${result.p_value < 0.001 ? "< 0.001" : result.p_value.toFixed(3)}`);
+    if (result.p_value !== null) parts.push(`p ${pText(result.p_value)}`);
     parts.push(reportCount(result.n));
-    return `${result.label}, ${where}: ${parts.join(", ")}.`;
+    return `${label}, ${where}: ${parts.join(", ")}.`;
   }
 
   function lagTable(body, current) {
@@ -352,7 +380,7 @@
       .sort((a, b) => b.peak - a.peak);
 
     if (!rows.length) {
-      return noteHtml("No factor has enough matched reports at any of these delays.");
+      return noteHtml(t("No factor has enough matched reports at any of these delays."));
     }
 
     const isCurrent = (scan) => scan.lag_hours === current.lagHours;
@@ -380,17 +408,19 @@
     const total = rows.reduce((sum, entry) => sum + entry.count, 0);
 
     return (
-      `<p id="corrLagsSummary" class="corr-summary">Spearman ρ · ${escapeHtml(symptomName(current.symptom))} · ` +
-      `${escapeHtml(scopeName(current.scope))} · last ${current.days} days</p>` +
+      `<p id="corrLagsSummary" class="corr-summary">${t("Spearman ρ · {symptom} · {scope} · last {days} days", {
+        symptom: escapeHtml(symptomName(current.symptom)), scope: escapeHtml(scopeName(current.scope)), days: current.days,
+      })}</p>` +
       `<div class="table-scroll"><table class="readings-table corr-lags" aria-describedby="corrLagsSummary">` +
-      `<thead><tr><th scope="col">Factor</th>${head}</tr></thead>` +
+      `<thead><tr><th scope="col">${escapeHtml(t("Factor"))}</th>${head}</tr></thead>` +
       `<tbody>${bodyRows}</tbody>` +
-      `<tfoot><tr><th scope="row">Reports matched</th>${matched}</tr></tfoot></table></div>` +
-      `<p class="fine-print">The shaded column is the delay chosen under Conditions; choose another ` +
-      `there to see its p values. The strongest value of each row (the one furthest from zero) is ` +
-      `underlined. The table holds ${total} coefficients, and with ${scans.length} delays for every ` +
-      `factor one of them is always the strongest: a delay means something only when it stands out ` +
-      `clearly from the others. A dash means too few matched reports, or a factor that did not vary.</p>`
+      `<tfoot><tr><th scope="row">${escapeHtml(t("Reports matched"))}</th>${matched}</tr></tfoot></table></div>` +
+      `<p class="fine-print">${escapeHtml(t("The shaded column is the delay chosen under Conditions; choose another " +
+        "there to see its p values. The strongest value of each row (the one furthest from zero) is " +
+        "underlined. The table holds {total} coefficients, and with {delays} delays for every " +
+        "factor one of them is always the strongest: a delay means something only when it stands out " +
+        "clearly from the others. A dash means too few matched reports, or a factor that did not vary.",
+        { total, delays: scans.length }))}</p>`
     );
   }
 
@@ -415,7 +445,7 @@
     } catch (err) {
       if (ticket !== latest) return;
       console.error("Correlations card, delays:", err);
-      els.lags.innerHTML = noteHtml("The comparison of delays could not be loaded right now.");
+      els.lags.innerHTML = noteHtml(t("The comparison of delays could not be loaded right now."));
     } finally {
       if (ticket === latest) setBusy(els.lags, false);
     }
@@ -426,34 +456,35 @@
   /** "21.3", "0.08", "140": enough digits to tell the cut points apart. */
   function formatCut(value) {
     const size = Math.abs(value);
-    if (size >= 100) return value.toFixed(0);
-    if (size >= 10) return value.toFixed(1);
-    return String(Number(value.toFixed(2)));
+    if (size >= 100) return fixed(value, 0);
+    if (size >= 10) return fixed(value, 1);
+    const digits = (String(Number(value.toFixed(2))).split(".")[1] || "").length;    // no trailing zeros: "0.08", "5"
+    return fixed(value, digits);
   }
 
   function bandRange(band, cuts, unit) {
     const low = formatCut(cuts[0]);
     const high = formatCut(cuts[1]);
-    if (band === "low") return `up to ${low} ${unit}`;
-    if (band === "medium") return `${low} to ${high} ${unit}`;
-    return `above ${high} ${unit}`;
+    if (band === "low") return t("up to {value} {unit}", { value: low, unit: named(unit) });
+    if (band === "medium") return t("{low} to {high} {unit}", { low, high, unit: named(unit) });
+    return t("above {value} {unit}", { value: high, unit: named(unit) });
   }
 
   function reportCount(n) {
-    return `${n} ${n === 1 ? "report" : "reports"}`;
+    return n === 1 ? t("{n} report", { n }) : t("{n} reports", { n });
   }
 
   function comboCell(cell, minimum, where) {
     const hint = escapeHtml(where);
     if (cell.mean_severity === null || cell.mean_severity === undefined) {
-      const why = cell.n ? `${reportCount(cell.n)}, needs ${minimum}` : "no reports";
+      const why = cell.n ? t("{reports}, needs {minimum}", { reports: reportCount(cell.n), minimum }) : t("no reports");
       return `<td title="${hint}"><span class="combo-cell"><span class="combo-mean muted">—</span>` +
         `<span class="combo-n">${why}</span></span></td>`;
     }
     const width = Math.max(0, Math.min(100, (cell.mean_severity / SCORE_MAX) * 100));
     return (
       `<td title="${hint}"><span class="combo-cell">` +
-      `<span class="combo-mean">${cell.mean_severity.toFixed(1)}</span>` +
+      `<span class="combo-mean">${fixed(cell.mean_severity, 1)}</span>` +
       `<span class="combo-bar" aria-hidden="true"><span style="width:${width.toFixed(1)}%"></span></span>` +
       `<span class="combo-n">${reportCount(cell.n)}</span></span></td>`
     );
@@ -461,14 +492,15 @@
 
   function comboTable(body, current) {
     if (!body.available) {
-      const pair = `${body.variable_label} and ${body.modifier_label.toLowerCase()}`;
+      const pair = t("{factor} and {modifier}",
+        { factor: named(body.variable_label), modifier: midSentence(named(body.modifier_label)) });
       return noteHtml(body.n < 3
-        ? `${pair}: too few reports have both values to split them into low, medium and high.`
-        : `${pair} cannot be split into low, medium and high here: in the ${reportCount(body.n)} ` +
-          `with both values, one of the two barely varied.`);
+        ? t("{pair}: too few reports have both values to split them into low, medium and high.", { pair })
+        : t("{pair} cannot be split into low, medium and high here: in the {reports} " +
+          "with both values, one of the two barely varied.", { pair, reports: reportCount(body.n) }));
     }
-    const variable = escapeHtml(body.variable_label);
-    const modifier = escapeHtml(body.modifier_label);
+    const variable = escapeHtml(named(body.variable_label));
+    const modifier = escapeHtml(named(body.modifier_label));
 
     const cellAt = (variableBand, modifierBand) => (body.cells || []).find(
       (cell) => cell.variable_band === variableBand && cell.modifier_band === modifierBand
@@ -483,22 +515,25 @@
       `<small>${escapeHtml(bandRange(variableBand, body.variable_cuts, body.variable_unit))}</small></th>` +
       BANDS.map((modifierBand) => comboCell(
         cellAt(variableBand, modifierBand), body.min_cell_samples,
-        `${body.variable_label} ${bandRange(variableBand, body.variable_cuts, body.variable_unit)}, ` +
-        `${body.modifier_label.toLowerCase()} ${bandRange(modifierBand, body.modifier_cuts, body.modifier_unit)}`
+        `${named(body.variable_label)} ${bandRange(variableBand, body.variable_cuts, body.variable_unit)}, ` +
+        `${midSentence(named(body.modifier_label))} ${bandRange(modifierBand, body.modifier_cuts, body.modifier_unit)}`
       )).join("") +
       `</tr>`
     ).join("");
 
     return (
-      `<p id="corrComboSummary" class="corr-summary">Average ${escapeHtml(symptomName(current.symptom).toLowerCase())} ` +
-      `(0 to ${SCORE_MAX}) · ${escapeHtml(scopeName(current.scope))} · ${reportCount(body.n)} · ` +
-      `${escapeHtml(lagName(current.lagHours))} · last ${current.days} days</p>` +
+      `<p id="corrComboSummary" class="corr-summary">${t("Average {symptom} (0 to {max}) · {scope} · {reports} · {lag} · last {days} days", {
+        symptom: escapeHtml(symptomName(current.symptom).toLowerCase()), max: SCORE_MAX,
+        scope: escapeHtml(scopeName(current.scope)), reports: reportCount(body.n),
+        lag: escapeHtml(lagName(current.lagHours)), days: current.days,
+      })}</p>` +
       `<div class="table-scroll"><table class="readings-table combo-table" aria-describedby="corrComboSummary">` +
       `<thead><tr><td></td>${head}</tr></thead><tbody>${rows}</tbody></table></div>` +
-      `<p class="fine-print">Low, medium and high are the lower, middle and upper third of the values ` +
-      `in these reports, not clinical limits. Each bar repeats the average beside it on the 0 to ` +
-      `${SCORE_MAX} scale. A cell needs at least ${body.min_cell_samples} reports to show an average, ` +
-      `and with few reports in a cell a difference between cells can be chance.</p>`
+      `<p class="fine-print">${escapeHtml(t("Low, medium and high are the lower, middle and upper third of the values " +
+        "in these reports, not clinical limits. Each bar repeats the average beside it on the 0 to " +
+        "{max} scale. A cell needs at least {minimum} reports to show an average, " +
+        "and with few reports in a cell a difference between cells can be chance.",
+        { max: SCORE_MAX, minimum: body.min_cell_samples }))}</p>`
     );
   }
 
@@ -507,7 +542,7 @@
     const choices = factors.filter((factor) => factor.group !== "weather");
     const previous = els.comboFactor.value;
     els.comboFactor.replaceChildren(
-      ...choices.map((factor) => new Option(factor.label, factor.variable))
+      ...choices.map((factor) => new Option(named(factor.label), factor.variable))
     );
     if (choices.some((factor) => factor.variable === previous)) els.comboFactor.value = previous;
     els.comboFactor.disabled = !choices.length;
@@ -519,7 +554,7 @@
     const ticket = ++comboLatest;
     if (!els.comboFactor.value) {
       els.combo.innerHTML = noteHtml(
-        "No allergen or particle has enough matched reports here, so there is nothing to combine yet."
+        t("No allergen or particle has enough matched reports here, so there is nothing to combine yet.")
       );
       setBusy(els.combo, false);
       return;
@@ -540,7 +575,7 @@
     } catch (err) {
       if (ticket !== comboLatest) return;
       console.error("Correlations card, combinations:", err);
-      els.combo.innerHTML = noteHtml("The combination table could not be loaded right now.");
+      els.combo.innerHTML = noteHtml(t("The combination table could not be loaded right now."));
     } finally {
       if (ticket === comboLatest) setBusy(els.combo, false);
     }
@@ -557,8 +592,8 @@
     if (els.extras.hidden) {
       // Coming back from "nothing to show": what is still in there belongs
       // to other settings.
-      els.lags.innerHTML = noteHtml("Loading…");
-      els.combo.innerHTML = noteHtml("Loading…");
+      els.lags.innerHTML = noteHtml(t("Loading…"));
+      els.combo.innerHTML = noteHtml(t("Loading…"));
       els.extras.hidden = false;
     }
     fillFactors(factors);
@@ -585,10 +620,10 @@
       console.error("Correlations card:", err);
       showExtras([], current, ticket);
       if (err.status === 401) {
-        note("Your session has ended. Sign in again to see your own correlations.",
-          Session.signInUrl("myhealth.html#causes"), "Sign in");
+        note(t("Your session has ended. Sign in again to see your own correlations."),
+          Session.signInUrl("myhealth.html#causes"), t("Sign in"));
       } else {
-        note("The correlations could not be loaded right now. Try again in a moment.");
+        note(t("The correlations could not be loaded right now. Try again in a moment."));
       }
     } finally {
       if (ticket === latest) setBusy(els.results, false);
@@ -600,7 +635,7 @@
     const user = await Session.current();
     if (user) {
       // Right after "All participants" (the city options sit in an optgroup).
-      els.scope.options[0].after(new Option("Only my reports", "me"));
+      els.scope.options[0].after(new Option(t("Only my reports"), "me"));
       els.scope.value = "me";
     }
     [els.symptom, els.scope, els.lag, els.days].forEach((el) => el.addEventListener("change", load));
@@ -613,6 +648,6 @@
 
   MyHealth.onFirstShow("causes", () => init().catch((err) => {
     console.error("Correlations card:", err);
-    note("The correlations could not be loaded. Reload the page and try again.");
+    note(t("The correlations could not be loaded. Reload the page and try again."));
   }));
 })();

@@ -31,8 +31,8 @@
  *
  * Uses session.js when the page loads it (the account area and the banners
  * wait for DOMContentLoaded, by which time it is there). Also defines the
- * small helpers the pages share: RISK_BAND_NAMES, formatForecastDay,
- * driverLabel, midSentence.
+ * small helpers the pages share: riskBandName,
+ * formatForecastDay, driverLabel, midSentence.
  */
 
 /** The pages of the main menu, in order: [data-page value, file, label]. */
@@ -152,9 +152,6 @@ document.addEventListener("DOMContentLoaded", async () => {
 // that a demo account's symptom data is simulated (always, not dismissible),
 // and that a high-risk day is coming (item #10, the in-app alert).
 
-/** Names of the risk bands, as the backend sends them (app/services/risk.py). */
-const RISK_BAND_NAMES = { low: "Low", moderate: "Moderate", high: "High", "very high": "Very high" };
-
 /** The headline of the alert for each band; `{day}` is the day it is about. */
 const ALERT_HEADLINES = {
   low: I18n.key("Low allergy risk on {day}"),
@@ -170,10 +167,25 @@ function formatForecastDay(iso, options = { weekday: "long", day: "numeric", mon
   return new Date(year, month - 1, day).toLocaleDateString(locale, options);
 }
 
-/** The allergen label behind a day's score, from the day's own factors. */
+/**
+ * The name of a risk band as a page shows it ("Very high"), in the language
+ * of the page's text. Asked for when it is shown, not kept in a table: this
+ * script runs before the page is translated.
+ */
+function riskBandName(band) {
+  switch (band) {
+    case "low": return I18n.tc("risk", "Low");
+    case "moderate": return I18n.tc("risk", "Moderate");
+    case "high": return I18n.tc("risk", "High");
+    case "very high": return I18n.tc("risk", "Very high");
+    default: return band;
+  }
+}
+
+/** The allergen label behind a day's score, from the day's own factors, in the language of the page's text. */
 function driverLabel(day) {
   const factor = (day.factors || []).find((f) => f.allergen === day.driver);
-  return factor ? factor.label : "";
+  return factor ? I18n.t(factor.label) : "";
 }
 
 /** First words that keep their capital inside a sentence. */

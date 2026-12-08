@@ -115,7 +115,7 @@ function translateMeasures(payload) {
 
 /** A length in metres as text: "445 m", "3.6 km". */
 function formatLength(metres) {
-  return metres < 1000 ? `${wholeFormat.format(metres)} m` : `${(metres / 1000).toFixed(metres < 10000 ? 1 : 0)} km`;
+  return metres < 1000 ? `${wholeFormat.format(metres)} m` : `${I18n.fixed(metres / 1000, metres < 10000 ? 1 : 0)} km`;
 }
 
 /** The style's sources of this view. */

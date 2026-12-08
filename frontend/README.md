@@ -21,10 +21,10 @@ session cookie, which the browser only sends to the address that set it.
 | File            | Purpose                                                    |
 |------------------|--------------------------------------------------------------|
 | `i18n.js`         | The two languages, English and Greek (global `I18n`): which language the participant gets, and how a text of a page or of a script gets its Greek. See *Languages* below |
-| `lang/el.js`, `lang/el-login.js`, `lang/el-report.js`, `lang/el-map.js` | The Greek texts, English on the left and Greek on the right: what every page shares (header, banners, cities, factors, levels, the map engine's buttons, the backend's messages), and one file per translated page |
+| `lang/el.js`, `lang/el-login.js`, `lang/el-report.js`, `lang/el-map.js`, `lang/el-myhealth.js` | The Greek texts, English on the left and Greek on the right: what every page shares (header, banners, cities, factors, levels, the words more than one page says, the map engine's buttons, the backend's messages), and one file per page |
 | `api.js`          | Thin `fetch` wrapper around the backend API (single source of truth for all endpoint URLs). Puts the backend's error messages into the page's language (`I18n.message`) |
 | `session.js`       | Who is signed in: one `GET /api/auth/me` per page, shared; safe `next` redirects |
-| `navbar.js`         | The site header, written into the placeholder every page carries: the strip, the brand, the menu, "Report symptoms", the account area ("Sign in", or "Sign out"); and the banners under it: "Demo account -- simulated reports", and the high-risk alert. Also the small helpers the pages share (`formatForecastDay`, `driverLabel`, and `midSentence`, which writes a factor's name inside a sentence: "olive pollen", but "PM2.5" and "Saharan dust") |
+| `navbar.js`         | The site header, written into the placeholder every page carries: the strip, the brand, the menu, "Report symptoms", the account area ("Sign in", or "Sign out"); and the banners under it: "Demo account -- simulated reports", and the high-risk alert. Also the small helpers the pages share (`formatForecastDay`, `driverLabel`, `riskBandName` for the name of a risk band in the page's language, and `midSentence`, which writes a factor's name inside a sentence: "olive pollen", but "PM2.5" and "Saharan dust") |
 | `scales.js`         | The colour classes: one flat colour per published level (allergens, particles) or per value class (temperature, humidity), from the scale the backend sends with each variable. Shared by the map and the health status page |
 | `mapstyle.js`       | The basemap (ES module): the MapLibre style around the data layers, for vector tiles and for the fallback without them; the fonts of the labels; the check that the tile server answers |
 | `maplayers.js`      | The data layers (ES module): one frame drawn by prefecture, by grid cell or as filled contours, the grid lines, hover and selection outlines, and reading the value at a point |
@@ -814,7 +814,11 @@ where it is shown (the titles of the sign-in page's views, the menu). A
 sentence is always one whole text with `{values}` in it, never pieces joined
 in the script: Greek puts the pieces in another order. Dates and numbers are
 written with `I18n.locale` (`en-GB` or `el-GR`), the clock on 24 hours in
-both.
+both. A number with a set count of decimals goes through
+`I18n.fixed(value, digits)`, which rounds as `toFixed` does and writes the
+Greek decimal comma ("0,42", "3,6 km"). A count that English writes as
+"report(s)" stands after a colon in Greek ("Αναφορές που διαγράφηκαν: 3"),
+so that no word has to agree with the number.
 
 **The site's frame and a page's own text.** `I18n.t` and the rest translate
 once the page has called `I18n.apply()`. On a page whose own text has no
@@ -826,8 +830,10 @@ use `I18n.site.t`, which translates always.
 **What the backend names.** The names of the variables, the notes, the
 sources and the names of the questions arrive in English with the data. The
 page puts them into Greek once, as they arrive (`translateDefinition` in
-`js/map.js`, `translateMeasures` in `js/crowdmap.js`), and every place that
-shows them finds them translated. Keys, groups and the names of the levels
+`js/map.js`, `translateMeasures` in `js/crowdmap.js`; on myHealth
+`translateStatus` in `js/health.js`, `named` in `js/correlations.js`, the
+allergen catalogue in `js/profile.js` and the questions in `js/symptoms.js`
+and `js/ownmap.js`), and every place that shows them finds them translated. Keys, groups and the names of the levels
 ("very high") stay as sent, because the scripts decide by them; a level is
 translated where it is shown (`Scales.levelTitle`). A prefecture has its
 Greek name in the data (`name_el`): an English page shows the English name
@@ -847,7 +853,9 @@ the validation errors of the API that no form of the site can cause stay
 English.
 
 **The Greek texts** are plain tables in `js/lang/`, English on the left:
-`el.js` for what every page shares, and one file per page. How the Greek is
+`el.js` for what every page shares, and one file per page. An entry is
+written once: a word that a second page starts to say ("Reports", "Mean
+score", "{n} days") moves from the first page's file to `el.js`. How the Greek is
 written is noted at the top of `el.js`: the polite plural, "κωδικός
 πρόσβασης" for a password (so that it is not taken for the emailed code),
 two sentences where English has a ";". The names of the cities are there
@@ -856,17 +864,27 @@ the name and its article.
 
 **What is translated so far**: the header with the switch and the banners on
 every page, the Sign in page and the Report symptoms page with the messages
-of the backend those two can show (step 1, 7 December 2026), and the map
-page, both of its maps, with what the backend sends for them (step 2,
-8 December 2026). myHealth follows. Until then its own text stays English as
-a whole, also for a participant who chose Greek.
+of the backend those two can show (step 1, 7 December 2026), the map page,
+both of its maps, with what the backend sends for them (step 2, 8 December
+2026), and myHealth, its five sections, with the status's note and sources,
+the allergen catalogue and the names in the correlations (step 3, 8 December
+2026). So every page a participant opens is in both languages. Still English
+only: the three emails (verification code, reminder, password reset) and the
+error messages of the backend that are not about accounts; those follow.
+
+**Greek is longer than English.** Where a Greek text did not fit, the Greek
+was shortened (the panel of *Today* says "Αποτέλεσμα" for "Result today") or
+the layout was given room: on a phone the four periods of *My symptoms*
+stand two by two in Greek (`:lang(el)` in `css/style.css`), and a select of
+the correlations is never wider than its card.
 
 **Nothing fails in the browser when a text has no Greek**, so a test does the
 noticing: `backend/tests/test_frontend_i18n.py` reads the pages, the scripts
 and the tables and fails when a marked text or a text a script writes has no
 Greek, when the Greek lost a `{value}` or a tag, when a translated page has
 text left unmarked, when an account message of the backend, a city or a
-factor has no Greek, when a text the backend sends with the grid has none,
+factor has no Greek, when a text the backend sends with the grid or to
+myHealth has none,
 when a Greek entry is left over from a text that changed, or when a page
 runs `navbar.js` or `api.js` before `i18n.js`. What it cannot see is a text
 a script writes without `I18n.t`: that is caught by looking at the page in

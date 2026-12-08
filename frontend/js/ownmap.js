@@ -71,17 +71,24 @@ const PICK_RADIUS_AREAS = 2;
 const CACHE_MAX_ENTRIES = 60;
 const TABLE_MAX_ROWS = 40;
 
-const wholeFormat = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
-const scoreFormat = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const degreeFormat = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const wholeFormat = new Intl.NumberFormat(I18n.locale, { maximumFractionDigits: 0 });
+const scoreFormat = new Intl.NumberFormat(I18n.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const degreeFormat = new Intl.NumberFormat(I18n.locale, { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const formatScore = (value) => (value === null || value === undefined ? "—" : scoreFormat.format(value));
-const plural = (n, word) => `${wholeFormat.format(n)} ${word}${n === 1 ? "" : "s"}`;
+/** "1 report", "12 reports"; the same for days and areas. */
+const reportsText = (n) => I18n.tn("{n} report", "{n} reports", n);
+const daysText = (n) => I18n.tn("{n} day", "{n} days", n);
+const areasText = (n) => I18n.tn("{n} area", "{n} areas", n);
 /** A length in metres as text: "445 m", "3.6 km". */
 const formatLength = (metres) => (metres < 1000 ? `${wholeFormat.format(metres)} m`
-  : `${(metres / 1000).toFixed(metres < 10000 ? 1 : 0)} km`);
+  : `${I18n.fixed(metres / 1000, metres < 10000 ? 1 : 0)} km`);
+//: The four points of the compass, as a coordinate names them.
+const COMPASS = {
+  N: I18n.tc("compass", "N"), S: I18n.tc("compass", "S"), E: I18n.tc("compass", "E"), W: I18n.tc("compass", "W"),
+};
 /** A position as text: "38.053° N, 23.830° E". */
 const formatPosition = (lat, lon) =>
-  `${degreeFormat.format(Math.abs(lat))}° ${lat < 0 ? "S" : "N"}, ${degreeFormat.format(Math.abs(lon))}° ${lon < 0 ? "W" : "E"}`;
+  `${degreeFormat.format(Math.abs(lat))}° ${lat < 0 ? COMPASS.S : COMPASS.N}, ${degreeFormat.format(Math.abs(lon))}° ${lon < 0 ? COMPASS.W : COMPASS.E}`;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -178,6 +185,8 @@ export class OwnMap {
         this._frame(payload.bounds);
         if (this._level() !== payload.cell.zoom) { await this._load(); return; }
       }
+      // The name of the question arrives in English: once into the page's language.
+      if (payload.measure_label) payload.measure_label = I18n.t(payload.measure_label);
       this.payload = payload;
       this._draw();
     } catch (err) {
@@ -187,8 +196,8 @@ export class OwnMap {
       this.areas = new Map();
       this._renderSurface();
       this.error = err.status === 404
-        ? "This backend does not serve your own map yet. It is an image that has to be rebuilt after an update: docker compose up -d --build backend."
-        : `Your map could not be loaded: ${err.message}`;
+        ? I18n.t("This backend does not serve your own map yet. It is an image that has to be rebuilt after an update: docker compose up -d --build backend.")
+        : I18n.t("Your map could not be loaded: {message}", { message: err.message });
     } finally {
       if (requestId === this.requestId) {
         this.loading = false;
@@ -251,6 +260,7 @@ export class OwnMap {
         minZoom: 4, maxZoom: 16, renderWorldCopies: false,
         dragRotate: false, pitchWithRotate: false, touchPitch: false,
         cooperativeGestures: true,   // the page scrolls past the map; two fingers (or Ctrl) move it
+        locale: I18n.mapLocale(),    // the engine's own texts ("use two fingers…") in the page's language
       });
       this.map = map;
       map.touchZoomRotate.disableRotation();
@@ -379,7 +389,8 @@ export class OwnMap {
   _className(value) {
     const index = this.scale.classOf(value);
     const low = index === 0 ? 0 : this.scale.edges[index - 1];
-    return index === this.scale.count - 1 ? `${low} to ${this.payload.scale_max}` : `${low} to under ${this.scale.edges[index]}`;
+    return index === this.scale.count - 1 ? I18n.t("{low} to {high}", { low, high: this.payload.scale_max })
+      : I18n.t("{low} to under {high}", { low, high: this.scale.edges[index] });
   }
 
   _hover(point, lngLat) {
@@ -388,15 +399,16 @@ export class OwnMap {
     // What the details under the map already say does not get a second box.
     if (!area || this.selected === area.key) { this._hideReadout(); return; }
     const value = el("span", "hover-value");
-    value.append(el("strong", null, formatScore(area.mean)), ` of ${this.payload.scale_max}, mean score `,
+    value.append(el("strong", null, formatScore(area.mean)), I18n.t(" of {max}, mean score ", { max: this.payload.scale_max }),
       this._chip(area.mean, this._className(area.mean)));
     const box = this.$("ownMapReadout");
     box.textContent = "";
     box.append(
-      el("span", "hover-label", `${this.payload.measure_label} · area of about ${formatLength(this.payload.cell.approx_m)}`),
-      el("span", "hover-title", `${plural(area.n, "report")} on ${plural(area.days, "day")}`),
+      el("span", "hover-label", I18n.t("{measure} · area of about {size}",
+        { measure: this.payload.measure_label, size: formatLength(this.payload.cell.approx_m) })),
+      el("span", "hover-title", I18n.t("{reports} on {days}", { reports: reportsText(area.n), days: daysText(area.days) })),
       value,
-      el("span", "hover-note", `highest ${formatScore(area.max)} · click for more`));
+      el("span", "hover-note", I18n.t("highest {score} · click for more", { score: formatScore(area.max) })));
     box.hidden = false;
     // Beside the pointer, on the side that has room.
     const stage = this.$("ownMapStage");
@@ -431,7 +443,8 @@ export class OwnMap {
       ]] },
     });
 
-    $("ownAreaTitle").textContent = `${plural(area.n, "report")} on ${plural(area.days, "day")} in the marked area`;
+    $("ownAreaTitle").textContent = I18n.t("{reports} on {days} in the marked area",
+      { reports: reportsText(area.n), days: daysText(area.days) });
     const figures = $("ownAreaFigures");
     figures.textContent = "";
     const figure = (label, value, note) => {
@@ -442,20 +455,29 @@ export class OwnMap {
       if (note) item.appendChild(el("dd", "figure-note", note));
       figures.appendChild(item);
     };
-    figure("Mean score", this._chip(area.mean, `${formatScore(area.mean)} / ${payload.scale_max}`), this._className(area.mean));
-    figure("Highest", `${formatScore(area.max)} / ${payload.scale_max}`, `on ${this.formatDay(area.max_day)}`);
-    figure("Days with a report", wholeFormat.format(area.days),
-      area.days > 1 ? `${this.formatDay(area.first_day)} to ${this.formatDay(area.last_day)}` : this.formatDay(area.first_day));
-    figure(`Days at ${payload.threshold} or more`, wholeFormat.format(area.symptom_days), `of ${plural(area.days, "day")}`);
+    figure(I18n.t("Mean score"), this._chip(area.mean, `${formatScore(area.mean)} / ${payload.scale_max}`), this._className(area.mean));
+    figure(I18n.t("Highest"), `${formatScore(area.max)} / ${payload.scale_max}`, I18n.t("on {day}", { day: this.formatDay(area.max_day) }));
+    figure(I18n.t("Days with a report"), wholeFormat.format(area.days),
+      area.days > 1 ? I18n.t("{from} to {to}", { from: this.formatDay(area.first_day), to: this.formatDay(area.last_day) })
+        : this.formatDay(area.first_day));
+    figure(I18n.t("Days at {threshold} or more", { threshold: payload.threshold }), wholeFormat.format(area.symptom_days),
+      I18n.tn("of {n} day", "of {n} days", area.days));
 
     const size = formatLength(payload.cell.approx_m);
-    let note = `${payload.measure_label}, ${this.formatSpan(payload.from, payload.to)}. An area of about ${size} × ${size} ` +
-      `around ${formatPosition(area.lat, area.lon)}${area.city ? `; the nearest collected city is ${area.city}` : ""}.`;
+    const about = {
+      measure: payload.measure_label, span: this.formatSpan(payload.from, payload.to), size,
+      position: formatPosition(area.lat, area.lon),
+    };
+    let note = area.city
+      ? I18n.t("{measure}, {span}. An area of about {size} × {size} around {position}; the nearest collected city is {city}.",
+        { ...about, city: I18n.t(area.city) })
+      : I18n.t("{measure}, {span}. An area of about {size} × {size} around {position}.", about);
     if (area.by_city) {
       note += area.by_city === area.n
-        ? (area.n === 1 ? " This report was placed by picking a city: it sits at the city's reference point, not where you were."
-          : " These reports were placed by picking a city: they sit at the city's reference point, not where you were.")
-        : ` ${wholeFormat.format(area.by_city)} of these reports ${area.by_city === 1 ? "was" : "were"} placed by picking a city, at the city's reference point.`;
+        ? (area.n === 1 ? I18n.t(" This report was placed by picking a city: it sits at the city's reference point, not where you were.")
+          : I18n.t(" These reports were placed by picking a city: they sit at the city's reference point, not where you were."))
+        : I18n.tn(" {n} of these reports was placed by picking a city, at the city's reference point.",
+          " {n} of these reports were placed by picking a city, at the city's reference point.", area.by_city);
     }
     $("ownAreaNote").textContent = note;
     $("ownArea").hidden = false;
@@ -480,11 +502,11 @@ export class OwnMap {
     const payload = this.payload;
     let text = "";
     if (this.error) text = this.error;
-    else if (this.loading && !payload) text = "Loading your map…";
+    else if (this.loading && !payload) text = I18n.t("Loading your map…");
     else if (payload && !payload.reports.total) {
       text = payload.reports.placed
-        ? "No report of this period answers this question, so there is nothing to place on the map. The form has asked it since December 2026."
-        : "No report of this period has a position to place it at.";
+        ? I18n.t("No report of this period answers this question, so there is nothing to place on the map. The form has asked it since December 2026.")
+        : I18n.t("No report of this period has a position to place it at.");
     }
     const status = $("ownMapStatus");
     status.textContent = text;
@@ -500,15 +522,17 @@ export class OwnMap {
     if (!payload) { sub.textContent = ""; return; }
     const reports = payload.reports;
     if (!reports.total) { sub.textContent = `${payload.measure_label}, ${this.formatSpan(payload.from, payload.to)}.`; return; }
-    let text = `${payload.measure_label}, ${this.formatSpan(payload.from, payload.to)}: ` +
-      `${plural(reports.total, "report")} in ${plural(payload.areas.length, "area")} of about ${formatLength(payload.cell.approx_m)}.`;
+    let text = I18n.t("{measure}, {span}: {reports} in {areas} of about {size}.", {
+      measure: payload.measure_label, span: this.formatSpan(payload.from, payload.to),
+      reports: reportsText(reports.total), areas: areasText(payload.areas.length), size: formatLength(payload.cell.approx_m),
+    });
     // The reports of the period that are not on the map, and why.
     const unanswered = reports.placed - reports.total;
     const unplaced = reports.period - reports.placed;
     const left = [];
-    if (unanswered > 0) left.push(`${wholeFormat.format(unanswered)} ${unanswered === 1 ? "does" : "do"} not answer this question`);
-    if (unplaced > 0) left.push(`${wholeFormat.format(unplaced)} ${unplaced === 1 ? "has" : "have"} no position`);
-    if (left.length) text += ` Not on the map: ${left.join(", ")}.`;
+    if (unanswered > 0) left.push(I18n.tn("{n} does not answer this question", "{n} do not answer this question", unanswered));
+    if (unplaced > 0) left.push(I18n.tn("{n} has no position", "{n} have no position", unplaced));
+    if (left.length) text += I18n.t(" Not on the map: {list}.", { list: left.join(", ") });
     sub.textContent = text;
   }
 
@@ -520,7 +544,7 @@ export class OwnMap {
     $("ownMapLegend").hidden = !shown;
     $("ownMapNote").hidden = !shown;
     if (!shown) return;
-    $("ownLegendTitle").textContent = `${payload.measure_label}: mean score, 0 to ${payload.scale_max}`;
+    $("ownLegendTitle").textContent = I18n.t("{measure}: mean score, 0 to {max}", { measure: payload.measure_label, max: payload.scale_max });
     $("ownRampBar").style.background = this.ramp.css;
     const ticks = $("ownRampTicks");
     ticks.textContent = "";
@@ -544,11 +568,13 @@ export class OwnMap {
       density.appendChild(item);
     });
     const smallest = formatLength(payload.smallest_cell_m);
-    $("ownMapNote").textContent =
-      "Colour: the mean score of your reports around a place. Opacity: how many of them are around it " +
-      `(solid from about ${wholeFormat.format(reference)} in an area). Neighbouring areas are blended into one surface. ` +
-      (payload.cell.zoom < MAX_LEVEL ? `Zoom in for smaller areas, down to about ${smallest}.` : `These are the smallest areas, about ${smallest}.`) +
-      " Only you see this map: the public map never shows an area smaller than 445 m, or a single report.";
+    $("ownMapNote").textContent = [
+      I18n.t("Colour: the mean score of your reports around a place. Opacity: how many of them are around it " +
+        "(solid from about {n} in an area). Neighbouring areas are blended into one surface.", { n: wholeFormat.format(reference) }),
+      payload.cell.zoom < MAX_LEVEL ? I18n.t("Zoom in for smaller areas, down to about {size}.", { size: smallest })
+        : I18n.t("These are the smallest areas, about {size}.", { size: smallest }),
+      I18n.t("Only you see this map: the public map never shows an area smaller than 445 m, or a single report."),
+    ].join(" ");
   }
 
   _renderTable() {
@@ -561,7 +587,8 @@ export class OwnMap {
     const table = $("ownAreasTable");
     const head = table.tHead.rows[0];
     head.textContent = "";
-    ["Nearest city", "Centre of the area", "Reports", "Days", "Mean", "Highest", `Days at ${payload.threshold} or more`, "First", "Last"]
+    [I18n.t("Nearest city"), I18n.t("Centre of the area"), I18n.t("Reports"), I18n.t("Days"), I18n.t("Mean"), I18n.t("Highest"),
+      I18n.t("Days at {threshold} or more", { threshold: payload.threshold }), I18n.t("First"), I18n.t("Last")]
       .forEach((title, index) => {
         const cell = el("th", index > 1 && index < 7 ? "is-number" : null, title);
         cell.scope = "col";
@@ -571,7 +598,7 @@ export class OwnMap {
     body.textContent = "";
     payload.areas.slice(0, TABLE_MAX_ROWS).forEach((area) => {
       const row = el("tr");
-      const city = el("th", null, area.city || "—");
+      const city = el("th", null, area.city ? I18n.t(area.city) : "—");
       city.scope = "row";
       const mean = el("td", "is-number");
       mean.appendChild(this._chip(area.mean));
@@ -582,8 +609,9 @@ export class OwnMap {
       body.appendChild(row);
     });
     const size = formatLength(payload.cell.approx_m);
-    $("ownAreasNote").textContent = `Areas of about ${size} × ${size}, the one with the most reports first` +
-      (payload.areas.length > TABLE_MAX_ROWS ? `; the first ${TABLE_MAX_ROWS} of ${wholeFormat.format(payload.areas.length)}.` : ".") +
-      (this.engine === "ready" ? " The table follows the zoom of the map." : "");
+    $("ownAreasNote").textContent = I18n.t("Areas of about {size} × {size}, the one with the most reports first", { size }) +
+      (payload.areas.length > TABLE_MAX_ROWS
+        ? I18n.t("; the first {shown} of {total}.", { shown: TABLE_MAX_ROWS, total: wholeFormat.format(payload.areas.length) }) : ".") +
+      (this.engine === "ready" ? I18n.t(" The table follows the zoom of the map.") : "");
   }
 }

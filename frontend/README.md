@@ -21,7 +21,7 @@ session cookie, which the browser only sends to the address that set it.
 | File            | Purpose                                                    |
 |------------------|--------------------------------------------------------------|
 | `i18n.js`         | The two languages, English and Greek (global `I18n`): which language the participant gets, and how a text of a page or of a script gets its Greek. See *Languages* below |
-| `lang/el.js`, `lang/el-login.js`, `lang/el-report.js` | The Greek texts, English on the left and Greek on the right: what every page shares (header, banners, cities, factors, the map engine's buttons, the backend's messages), and one file per translated page |
+| `lang/el.js`, `lang/el-login.js`, `lang/el-report.js`, `lang/el-map.js` | The Greek texts, English on the left and Greek on the right: what every page shares (header, banners, cities, factors, levels, the map engine's buttons, the backend's messages), and one file per translated page |
 | `api.js`          | Thin `fetch` wrapper around the backend API (single source of truth for all endpoint URLs). Puts the backend's error messages into the page's language (`I18n.message`) |
 | `session.js`       | Who is signed in: one `GET /api/auth/me` per page, shared; safe `next` redirects |
 | `navbar.js`         | The site header, written into the placeholder every page carries: the strip, the brand, the menu, "Report symptoms", the account area ("Sign in", or "Sign out"); and the banners under it: "Demo account -- simulated reports", and the high-risk alert. Also the small helpers the pages share (`formatForecastDay`, `driverLabel`, and `midSentence`, which writes a factor's name inside a sentence: "olive pollen", but "PM2.5" and "Saharan dust") |
@@ -807,10 +807,36 @@ browser write Greek capitals without accents where the design uses capitals
 (the legends, the header's strip).
 
 **In a script**: `I18n.t(text, values)`; `I18n.tn(one, many, n)` for a
-singular and a plural; `I18n.tc(context, text)` for a word with a context;
+singular and a plural; `I18n.tc(context, text)` for a word with a context
+("Low" as a level is "Χαμηλό", as an end of a symptom slider "Ήπια");
 `I18n.key(text)` marks a text that is kept in a table and translated later,
-where it is shown (the titles of the sign-in page's views, the menu). Dates
-are written with `I18n.locale` (`en-GB` or `el-GR`).
+where it is shown (the titles of the sign-in page's views, the menu). A
+sentence is always one whole text with `{values}` in it, never pieces joined
+in the script: Greek puts the pieces in another order. Dates and numbers are
+written with `I18n.locale` (`en-GB` or `el-GR`), the clock on 24 hours in
+both.
+
+**The site's frame and a page's own text.** `I18n.t` and the rest translate
+once the page has called `I18n.apply()`. On a page whose own text has no
+Greek yet they answer in English, so that a script two pages share (the
+colour scales, the API wrapper) never puts a Greek word into an English
+page. The header and the banners under it are the same on every page and
+use `I18n.site.t`, which translates always.
+
+**What the backend names.** The names of the variables, the notes, the
+sources and the names of the questions arrive in English with the data. The
+page puts them into Greek once, as they arrive (`translateDefinition` in
+`js/map.js`, `translateMeasures` in `js/crowdmap.js`), and every place that
+shows them finds them translated. Keys, groups and the names of the levels
+("very high") stay as sent, because the scripts decide by them; a level is
+translated where it is shown (`Scales.levelTitle`). A prefecture has its
+Greek name in the data (`name_el`): an English page shows the English name
+with the Greek one beside it, a Greek page the Greek one alone
+(`regionNames` in `js/map.js`); the labels on the map are in capitals
+without the accent, as Greek writes capitals (`labelOf` in
+`js/maplayers.js`). The names of the places on the background map come from
+the tiles: `name:en` on an English page, `name:el` (or the local name) on a
+Greek one (`js/mapstyle.js`).
 
 **What the backend says.** Its error messages are English sentences
 (`{"error": "Wrong email or password."}`). `js/api.js` puts each through
@@ -828,21 +854,23 @@ two sentences where English has a ";". The names of the cities are there
 twice, alone ("Βόλος") and with "in" ("στον Βόλο"), because Greek changes
 the name and its article.
 
-**What is translated so far** (step 1, 7 December 2026): the header with the
-switch and the banners on every page, the Sign in page and the Report
-symptoms page, with the messages of the backend those two can show. The map
-and myHealth follow. Until then their own text stays English as a whole,
-also for a participant who chose Greek: a page that does not call
-`I18n.apply()` gets English from `I18n.message()` and `I18n.pageLocale()`,
-so that no Greek date or error lands in an English sentence.
+**What is translated so far**: the header with the switch and the banners on
+every page, the Sign in page and the Report symptoms page with the messages
+of the backend those two can show (step 1, 7 December 2026), and the map
+page, both of its maps, with what the backend sends for them (step 2,
+8 December 2026). myHealth follows. Until then its own text stays English as
+a whole, also for a participant who chose Greek.
 
 **Nothing fails in the browser when a text has no Greek**, so a test does the
 noticing: `backend/tests/test_frontend_i18n.py` reads the pages, the scripts
 and the tables and fails when a marked text or a text a script writes has no
 Greek, when the Greek lost a `{value}` or a tag, when a translated page has
 text left unmarked, when an account message of the backend, a city or a
-factor has no Greek, when a Greek entry is left over from a text that
-changed, or when a page runs `navbar.js` or `api.js` before `i18n.js`.
+factor has no Greek, when a text the backend sends with the grid has none,
+when a Greek entry is left over from a text that changed, or when a page
+runs `navbar.js` or `api.js` before `i18n.js`. What it cannot see is a text
+a script writes without `I18n.t`: that is caught by looking at the page in
+Greek.
 
 To translate another page: load its `lang/el-<page>.js` in the `<head>`, mark
 its texts, add `<script>I18n.apply();</script>` before its scripts, put the

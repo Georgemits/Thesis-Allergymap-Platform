@@ -59,9 +59,9 @@ const EMPTY = { type: "FeatureCollection", features: [] };
 const FETCH_PADDING = 0.3;
 const MOVE_DEBOUNCE_MS = 220;
 export const CROWD_WINDOWS = [
-  { hours: 24, label: "24 hours", text: "the last 24 hours" },
-  { hours: 168, label: "7 days", text: "the last 7 days" },
-  { hours: 720, label: "30 days", text: "the last 30 days" },
+  { hours: 24, label: I18n.t("24 hours"), text: I18n.t("the last 24 hours"), sentence: I18n.t("in the last 24 hours") },
+  { hours: 168, label: I18n.t("7 days"), text: I18n.t("the last 7 days"), sentence: I18n.t("in the last 7 days") },
+  { hours: 720, label: I18n.t("30 days"), text: I18n.t("the last 30 days"), sentence: I18n.t("in the last 30 days") },
 ];
 //: A range of days ("Dates") opens on this many days, ending today, and may
 //: not be longer than the backend serves.
@@ -72,11 +72,11 @@ export const CROWD_VIEWS = ["heat", "cells"];
 //: The layers of this view, for the page to show and hide.
 export const CROWD_LAYER_IDS = ["crowd-cells", "crowd-heat", "crowd-cells-line", "crowd-focus-halo", "crowd-focus"];
 
-const wholeFormat = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
-const scoreFormat = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const wholeFormat = new Intl.NumberFormat(I18n.locale, { maximumFractionDigits: 0 });
+const scoreFormat = new Intl.NumberFormat(I18n.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const formatScore = (value) => (value === null || value === undefined ? "—" : scoreFormat.format(value));
-const dateFormat = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Europe/Athens", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+const dateFormat = new Intl.DateTimeFormat(I18n.locale, {
+  timeZone: "Europe/Athens", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
 const formatWhen = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : dateFormat.format(d).replace("Sept", "Sep"); };
 
@@ -98,13 +98,20 @@ function shiftDay(dayText, days) {
   return d.toISOString().slice(0, 10);
 }
 const daysBetween = (first, last) => Math.round((new Date(`${last}T12:00:00Z`) - new Date(`${first}T12:00:00Z`)) / 86400000);
-const longDayFormat = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
-const shortDayFormat = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+const longDayFormat = new Intl.DateTimeFormat(I18n.locale, { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+const shortDayFormat = new Intl.DateTimeFormat(I18n.locale, { timeZone: "UTC", day: "numeric", month: "short" });
 /** "23 Nov 2026"; without the year when `short`. */
 function formatDay(dayText, short = false) {
   return (short ? shortDayFormat : longDayFormat).format(new Date(`${dayText}T12:00:00Z`)).replace("Sept", "Sep");
 }
-const reportCount = (n) => `${wholeFormat.format(n)} report${n === 1 ? "" : "s"}`;
+const reportCount = (n) => I18n.tn("{n} report", "{n} reports", n);
+
+/** The names of the questions in the page's language (the backend sends them in English). */
+function translateMeasures(payload) {
+  if (payload.measure_label) payload.measure_label = I18n.t(payload.measure_label);
+  (payload.measures || []).forEach((measure) => { measure.label = I18n.t(measure.label); });
+  return payload;
+}
 
 /** A length in metres as text: "445 m", "3.6 km". */
 function formatLength(metres) {
@@ -286,12 +293,17 @@ export class CrowdMap {
    */
   periodText(sentence = false) {
     if (this.period === "range" && isDay(this.from) && isDay(this.to)) {
-      if (this.from === this.to) return `${sentence ? "on " : ""}${formatDay(this.from)}`;
+      if (this.from === this.to) {
+        const day = formatDay(this.from);
+        return sentence ? I18n.t("on {day}", { day }) : day;
+      }
       const sameYear = this.from.slice(0, 4) === this.to.slice(0, 4);
-      return `${sentence ? "from " : ""}${formatDay(this.from, sameYear)} to ${formatDay(this.to)}`;
+      const span = { from: formatDay(this.from, sameYear), to: formatDay(this.to) };
+      return sentence ? I18n.t("from {from} to {to}", span) : I18n.t("{from} to {to}", span);
     }
-    const text = CROWD_WINDOWS.find((w) => w.hours === this.hours)?.text || "the chosen period";
-    return sentence ? `in ${text}` : text;
+    const period = CROWD_WINDOWS.find((w) => w.hours === this.hours);
+    if (!period) return sentence ? I18n.t("in the chosen period") : I18n.t("the chosen period");
+    return sentence ? period.sentence : period.text;
   }
 
   /** Read what to show from the page's address. */
@@ -393,7 +405,7 @@ export class CrowdMap {
       if (this.period === "range" && payload.period?.kind !== "range") {
         throw Object.assign(new Error("no ranges of days"), { outdated: true });
       }
-      this.payload = payload;
+      this.payload = translateMeasures(payload);
       this.fetched = { key, bbox: bbox || [-180, -90, 180, 90], level: payload.cell.zoom };
       this.scale = Scales.build(payload.scale);
       this.ramp = buildRamp(this.scale, payload.scale_max);
@@ -403,10 +415,10 @@ export class CrowdMap {
       // Back to the period the map on screen is of.
       if (err.outdated) { this.period = "hours"; this.onChange(); }
       this.error = err.outdated
-        ? "This backend does not serve a range of dates yet. It is an image that has to be rebuilt after an update: docker compose up -d --build backend."
+        ? I18n.t("This backend does not serve a range of dates yet. It is an image that has to be rebuilt after an update: docker compose up -d --build backend.")
         : err.status === 404
-          ? "This backend does not serve the symptom reports map yet. It is an image that has to be rebuilt after an update: docker compose up -d --build backend."
-          : `Could not load the symptom reports: ${err.message}`;
+          ? I18n.t("This backend does not serve the symptom reports map yet. It is an image that has to be rebuilt after an update: docker compose up -d --build backend.")
+          : I18n.t("Could not load the symptom reports: {message}", { message: err.message });
     } finally {
       if (requestId === this.requestId) {
         this.loading = false;
@@ -492,7 +504,8 @@ export class CrowdMap {
     const index = this.scale.classOf(value);
     const low = index === 0 ? 0 : this.scale.edges[index - 1];
     const last = index === this.scale.count - 1;
-    return last ? `${low} to ${this.payload.scale_max}` : `${low} to under ${this.scale.edges[index]}`;
+    return last ? I18n.t("{low} to {high}", { low, high: this.payload.scale_max })
+      : I18n.t("{low} to under {high}", { low, high: this.scale.edges[index] });
   }
 
   /** The cell under a position, with its bounds, or null when it has no reports. */
@@ -510,13 +523,14 @@ export class CrowdMap {
     // What the open popup already describes does not get a second box.
     if (!cell || (this.popup && this.selected === `${cell.south}:${cell.west}`)) { this.hideReadout(); return; }
     const value = el("span", "hover-value");
-    value.append(el("strong", null, formatScore(cell.mean)), ` of ${this.payload.scale_max}, mean score `,
+    value.append(el("strong", null, formatScore(cell.mean)), I18n.t(" of {max}, mean score ", { max: this.payload.scale_max }),
       this._chip(cell.mean, this._className(cell.mean)));
     this.showReadout(point, [
-      el("span", "hover-label", `${this.payload.measure_label} · area of about ${formatLength(this.payload.cell.approx_m)}`),
+      el("span", "hover-label", I18n.t("{measure} · area of about {size}",
+        { measure: this.payload.measure_label, size: formatLength(this.payload.cell.approx_m) })),
       el("span", "hover-title", reportCount(cell.n)),
       value,
-      el("span", "hover-note", `highest ${formatScore(cell.max)} · click for every question`),
+      el("span", "hover-note", I18n.t("highest {score} · click for every question", { score: formatScore(cell.max) })),
     ]);
   }
 
@@ -529,8 +543,8 @@ export class CrowdMap {
     this.selected = `${cell.south}:${cell.west}`;
     const centre = [cell.west + cell.width / 2, cell.south + cell.height / 2];
     const box = el("div", "map-popup crowd-popup");
-    box.append(el("p", "popup-kicker", "Symptom reports in this area"),
-      el("p", "popup-label", "Loading…"));
+    box.append(el("p", "popup-kicker", I18n.t("Symptom reports in this area")),
+      el("p", "popup-label", I18n.t("Loading…")));
     this._openPopup(centre, box);
     const requestId = ++this.cellRequestId;
     try {
@@ -539,26 +553,26 @@ export class CrowdMap {
       });
       if (requestId !== this.cellRequestId) return;
       box.textContent = "";
-      box.append(...this._detailNodes(details));
+      box.append(...this._detailNodes(translateMeasures(details)));
     } catch (err) {
       if (requestId !== this.cellRequestId) return;
       box.textContent = "";
-      box.append(el("p", "popup-kicker", "Symptom reports in this area"),
-        el("p", "popup-label", `Could not load the details: ${err.message}`));
+      box.append(el("p", "popup-kicker", I18n.t("Symptom reports in this area")),
+        el("p", "popup-label", I18n.t("Could not load the details: {message}", { message: err.message })));
     }
   }
 
   _detailNodes(details) {
-    const nodes = [el("p", "popup-kicker", "Symptom reports in this area")];
+    const nodes = [el("p", "popup-kicker", I18n.t("Symptom reports in this area"))];
     const reports = details.reports;
     nodes.push(el("h3", "popup-city", reportCount(reports.total)));
     if (reports.simulated) {
       nodes.push(el("p", "popup-label crowd-simulated-note",
-        reports.real ? `${wholeFormat.format(reports.simulated)} of them simulated` : "all of them simulated"));
+        reports.real ? I18n.t("{n} of them simulated", { n: wholeFormat.format(reports.simulated) }) : I18n.t("all of them simulated")));
     }
     const table = el("table", "crowd-table");
     const head = el("tr");
-    ["", "Reports", "Mean", "Highest"].forEach((text) => { const th = el("th", null, text); th.scope = "col"; head.appendChild(th); });
+    ["", I18n.t("Reports"), I18n.t("Mean"), I18n.t("Highest")].forEach((text) => { const th = el("th", null, text); th.scope = "col"; head.appendChild(th); });
     table.appendChild(head);
     const row = (label, stats, current) => {
       const tr = el("tr", current ? "is-current" : null);
@@ -571,12 +585,14 @@ export class CrowdMap {
       return tr;
     };
     details.measures.forEach((stats) => table.appendChild(row(stats.label, stats, stats.key === this.measure)));
-    if (details.work.n) table.appendChild(row("Effect on work", details.work, false));
+    if (details.work.n) table.appendChild(row(I18n.t("Effect on work"), details.work, false));
     nodes.push(table);
     const size = formatLength(details.cell.approx_m);
-    nodes.push(el("p", "popup-label",
-      `Scores on the VAS scale, 0 to ${details.scale_max}. An area of about ${size} × ${size}, ${this.periodText()}` +
-      (details.last_report_at ? `; latest report ${formatWhen(details.last_report_at)}.` : ".")));
+    const figures = { max: details.scale_max, size, period: this.periodText() };
+    nodes.push(el("p", "popup-label", details.last_report_at
+      ? I18n.t("Scores on the VAS scale, 0 to {max}. An area of about {size} × {size}, {period}; latest report {when}.",
+        { ...figures, when: formatWhen(details.last_report_at) })
+      : I18n.t("Scores on the VAS scale, 0 to {max}. An area of about {size} × {size}, {period}.", figures)));
     return nodes;
   }
 
@@ -638,15 +654,16 @@ export class CrowdMap {
       $("crowdTo").value = this.to;
       $("crowdTo").max = last;
       const days = daysBetween(this.from, this.to) + 1;
-      $("crowdDatesNote").textContent = `${days === 1 ? "One whole day" : `${wholeFormat.format(days)} whole days`}, Athens time` +
-        (this.to === last ? "; today counts up to now." : ".");
+      $("crowdDatesNote").textContent =
+        (days === 1 ? I18n.t("One whole day, Athens time") : I18n.t("{n} whole days, Athens time", { n: wholeFormat.format(days) })) +
+        (this.to === last ? I18n.t("; today counts up to now.") : ".");
     }
     $("crowdViewControl").querySelectorAll("button[data-crowd-view]").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.crowdView === this.view));
     });
 
     const chips = $("crowdMeasures");
-    const measures = this.payload?.measures || [{ key: "overall", label: "All symptoms" }];
+    const measures = this.payload?.measures || [{ key: "overall", label: I18n.t("All symptoms") }];
     if (!measures.some((m) => m.key === this.measure)) this.measure = "overall";
     if (chips.dataset.signature !== measures.map((m) => m.key).join(",")) {
       chips.textContent = "";
@@ -669,19 +686,20 @@ export class CrowdMap {
     $("crowdSimulated").checked = this.simulated;
     $("crowdSimNote").textContent = !available ? ""
       : shown
-        ? `${wholeFormat.format(this.payload.reports.simulated)} of the ${wholeFormat.format(this.payload.reports.total)} reports on the map are simulated: made by a script to show the map working, not sent by anyone.`
-        : "A simulated crowd is stored for demonstration. Switch it on to see the map with many reports.";
+        ? I18n.t("{simulated} of the {total} reports on the map are simulated: made by a script to show the map working, not sent by anyone.",
+          { simulated: wholeFormat.format(this.payload.reports.simulated), total: wholeFormat.format(this.payload.reports.total) })
+        : I18n.t("A simulated crowd is stored for demonstration. Switch it on to see the map with many reports.");
     $("crowdSimBadge").hidden = !(this.active && shown);
     $("crowdSimBadge").textContent = shown && !this.payload.reports.real
-      ? "Simulated reports: demonstration data" : "Includes simulated reports";
+      ? I18n.t("Simulated reports: demonstration data") : I18n.t("Includes simulated reports");
   }
 
   renderSummary() {
     const $ = this.$;
     const list = $("crowdSummary");
     const payload = this.payload;
-    $("crowdTitle").textContent = payload ? payload.measure_label : "Symptom reports";
-    $("crowdSub").textContent = !payload ? (this.error ? "No data to show." : "Loading the reports…")
+    $("crowdTitle").textContent = payload ? payload.measure_label : I18n.t("Symptom reports");
+    $("crowdSub").textContent = !payload ? (this.error ? I18n.t("No data to show.") : I18n.t("Loading the reports…"))
       : `${reportCount(payload.reports.total)} ${this.periodText(true)}`;
     list.textContent = "";
     if (!payload) return;
@@ -691,13 +709,17 @@ export class CrowdMap {
       list.append(el("dt", null, term), dd);
     };
     const reports = payload.reports;
-    add("Reports", wholeFormat.format(reports.total),
-      reports.simulated ? el("small", "summary-note", ` (${wholeFormat.format(reports.real)} real, ${wholeFormat.format(reports.simulated)} simulated)`) : "");
-    add("Mean score", payload.mean === null ? "—" : `${formatScore(payload.mean)} of ${payload.scale_max}`);
-    add("Areas with reports", wholeFormat.format(payload.cells_total));
-    add("Busiest area", payload.max_count ? reportCount(payload.max_count) : "—");
-    add("Area size now", `about ${formatLength(payload.cell.approx_m)}`,
-      el("small", "summary-note", payload.cell.zoom < 11 ? " (zoom in for smaller areas, down to 445 m)" : " (the smallest shown, to keep a report from being located)"));
+    add(I18n.t("Reports"), wholeFormat.format(reports.total),
+      reports.simulated ? el("small", "summary-note", I18n.t(" ({real} real, {simulated} simulated)",
+        { real: wholeFormat.format(reports.real), simulated: wholeFormat.format(reports.simulated) })) : "");
+    add(I18n.t("Mean score"), payload.mean === null ? "—"
+      : I18n.t("{score} of {max}", { score: formatScore(payload.mean), max: payload.scale_max }));
+    add(I18n.t("Areas with reports"), wholeFormat.format(payload.cells_total));
+    add(I18n.t("Busiest area"), payload.max_count ? reportCount(payload.max_count) : "—");
+    add(I18n.t("Area size now"), I18n.t("about {size}", { size: formatLength(payload.cell.approx_m) }),
+      el("small", "summary-note", payload.cell.zoom < 11
+        ? I18n.t(" (zoom in for smaller areas, down to 445 m)")
+        : I18n.t(" (the smallest shown, to keep a report from being located)")));
   }
 
   renderLegend() {
@@ -722,7 +744,7 @@ export class CrowdMap {
         ticks.appendChild(tick);
       });
     }
-    $("crowdLegendTitle").textContent = `${payload.measure_label}: mean score`;
+    $("crowdLegendTitle").textContent = I18n.t("{measure}: mean score", { measure: payload.measure_label });
     $("crowdLegendUnit").textContent = `VAS 0–${payload.scale_max}`;
     const strip = $("crowdLegendStrip");
     strip.textContent = "";
@@ -731,7 +753,7 @@ export class CrowdMap {
     this.cells.forEach((cell) => { counts[scale.classOf(cell.mean)] += 1; });
     const head = el("li", "legend-row legend-head");
     head.setAttribute("aria-hidden", "true");
-    head.append(el("span"), el("span", null, "Mean score"), el("span"), el("span", null, "Areas"));
+    head.append(el("span"), el("span", null, I18n.t("Mean score")), el("span"), el("span", null, I18n.t("Areas")));
     classes.appendChild(head);
     // Highest class first, as in the other legend.
     for (let index = scale.count - 1; index >= 0; index -= 1) {
@@ -741,7 +763,7 @@ export class CrowdMap {
       const low = index === 0 ? 0 : scale.edges[index - 1];
       const high = index === scale.count - 1 ? payload.scale_max : scale.edges[index];
       const last = index === scale.count - 1;
-      row.append(swatch, el("span", "legend-name", last ? `${low} to ${high}` : `${low} to under ${high}`),
+      row.append(swatch, el("span", "legend-name", last ? I18n.t("{low} to {high}", { low, high }) : I18n.t("{low} to under {high}", { low, high })),
         el("span", "legend-range", ""), el("span", "legend-count", wholeFormat.format(counts[index])));
       classes.appendChild(row);
     }
@@ -766,8 +788,10 @@ export class CrowdMap {
       density.appendChild(item);
     });
     $("crowdLegendNote").textContent = heat
-      ? `Colour: mean score of the reports around a place. Opacity: how many reports are around it (solid from about ${wholeFormat.format(reference)} per area). Neighbouring areas are blended; switch to Cells for the exact counts.`
-      : `Colour: mean score of the reports in an area. Opacity: number of reports in it (solid from ${wholeFormat.format(reference)}).`;
+      ? I18n.t("Colour: mean score of the reports around a place. Opacity: how many reports are around it (solid from about {n} per area). Neighbouring areas are blended; switch to Cells for the exact counts.",
+        { n: wholeFormat.format(reference) })
+      : I18n.t("Colour: mean score of the reports in an area. Opacity: number of reports in it (solid from {n}).",
+        { n: wholeFormat.format(reference) });
   }
 
   renderStatus() {
@@ -776,12 +800,13 @@ export class CrowdMap {
     let text = "";
     let tone = "";
     if (this.error) { text = this.error; tone = "is-error"; }
-    else if (this.loading && !this.payload) text = "Loading the reports…";
+    else if (this.loading && !this.payload) text = I18n.t("Loading the reports…");
     else if (this.payload && !this.payload.reports.total) {
       const period = this.periodText(true);
       text = this.payload.simulated_available && !this.simulated
-        ? `No reports from participants ${period}. Switch “Simulated reports” on to see the map with demonstration data.`
-        : `No symptom reports ${period}.${this.period === "range" && this.to !== today() ? "" : " Reports appear here as soon as participants send them."}`;
+        ? I18n.t("No reports from participants {period}. Switch “Simulated reports” on to see the map with demonstration data.", { period })
+        : I18n.t("No symptom reports {period}.", { period }) +
+          (this.period === "range" && this.to !== today() ? "" : I18n.t(" Reports appear here as soon as participants send them."));
     }
     status.textContent = text;
     status.hidden = !text;

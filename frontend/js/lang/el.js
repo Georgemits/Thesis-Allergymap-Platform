@@ -14,7 +14,11 @@
  *   the "Forgot password?" link, which stands beside the password's own
  *   label, says "κωδικός" for short;
  * - a sentence that English joins with ";" becomes two sentences, because
- *   ";" is the Greek question mark.
+ *   ";" is the Greek question mark;
+ * - distances keep their international signs (m, km), as the map's own
+ *   scale writes them;
+ * - a factor's name inside a sentence stands after "για" ("εκτιμήσεις για
+ *   γύρη ελιάς"), so that no name has to change its ending.
  */
 
 // ── The header (js/navbar.js) ───────────────────────────────────────────────
@@ -83,6 +87,28 @@ I18n.add("el", {
   "Airborne particulates (PM10 / PM2.5)": "Αιωρούμενα σωματίδια (PM10 / PM2.5)"
 });
 
+// ── The levels of an allergen or of particles, as the scales name them (js/scales.js) ──
+I18n.add("el", {
+  "None|level": "Μηδενικό",
+  "Low|level": "Χαμηλό",
+  "Moderate|level": "Μέτριο",
+  "High|level": "Υψηλό",
+  "Very high|level": "Πολύ υψηλό"
+});
+
+// ── What the backend names in English and the pages show: variables, units, questions ──
+// (app/services/grid_frames.py VARIABLES, app/services/crowd_map.py MEASURE_LABELS)
+I18n.add("el", {
+  "Air temperature": "Θερμοκρασία αέρα",
+  "Relative humidity": "Σχετική υγρασία",
+  "Particulates PM10": "Σωματίδια PM10",
+  "Fine particulates PM2.5": "Λεπτά σωματίδια PM2.5",
+  "grains/m³": "κόκκοι/m³",
+  "Rhinitis": "Ρινίτιδα",
+  "Asthma": "Άσθμα",
+  "Conjunctivitis (eyes)": "Επιπεφυκίτιδα (μάτια)"
+});
+
 // ── The map engine's own texts (MapLibre's `locale` option; see I18n.mapLocale) ──
 I18n.add("el", {
   "MapLibre:AttributionControl.ToggleAttribution": "Εμφάνιση ή απόκρυψη των πηγών του χάρτη",
@@ -94,9 +120,7 @@ I18n.add("el", {
   "MapLibre:NavigationControl.ResetBearing": "Επαναφορά του χάρτη προς τον βορρά",
   "MapLibre:NavigationControl.ZoomIn": "Μεγέθυνση",
   "MapLibre:NavigationControl.ZoomOut": "Σμίκρυνση",
-  "MapLibre:Popup.Close": "Κλείσιμο",
-  "MapLibre:ScaleControl.Meters": "μ",
-  "MapLibre:ScaleControl.Kilometers": "χλμ"
+  "MapLibre:Popup.Close": "Κλείσιμο"
 });
 
 // ── Messages that arrive as English sentences and are shown inside a page (I18n.message) ──

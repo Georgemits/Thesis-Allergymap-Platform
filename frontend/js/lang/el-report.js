@@ -22,7 +22,7 @@ I18n.add("el", {
   "Detecting your location…": "Εντοπίζεται η θέση σας…",
   "Map with a pin at the position of your report. Click the map or drag the pin to move it.": "Χάρτης με πινέζα στη θέση της αναφοράς σας. Κάντε κλικ στον χάρτη ή σύρετε την πινέζα για να τη μετακινήσετε.",
   "Use my location": "Χρήση της θέσης μου",
-  "Is the pin where you are? If not, drag it or click the map. The exact position is stored with your report; the public map never shows single reports, only areas of about 450 m and larger.": "Είναι η πινέζα εκεί που βρίσκεστε; Αν όχι, σύρετέ την ή κάντε κλικ στον χάρτη. Η ακριβής θέση αποθηκεύεται μαζί με την αναφορά σας. Ο δημόσιος χάρτης δεν δείχνει ποτέ μεμονωμένες αναφορές, μόνο περιοχές περίπου 450 μ. και μεγαλύτερες.",
+  "Is the pin where you are? If not, drag it or click the map. The exact position is stored with your report; the public map never shows single reports, only areas of about 450 m and larger.": "Είναι η πινέζα εκεί που βρίσκεστε; Αν όχι, σύρετέ την ή κάντε κλικ στον χάρτη. Η ακριβής θέση αποθηκεύεται μαζί με την αναφορά σας. Ο δημόσιος χάρτης δεν δείχνει ποτέ μεμονωμένες αναφορές, μόνο περιοχές περίπου 450 m και μεγαλύτερες.",
   "City": "Πόλη",
   "Choose your city…": "Επιλέξτε την πόλη σας…",
   "The map could not be shown here, so pick the city nearest to you instead.": "Ο χάρτης δεν μπόρεσε να εμφανιστεί εδώ, γι' αυτό επιλέξτε την πόλη που είναι πιο κοντά σας.",

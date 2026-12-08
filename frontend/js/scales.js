@@ -46,13 +46,16 @@ const Scales = (() => {
   const FALLBACK_RAMP = ["#eef2f5", "#d6e0e9", "#b9cbdb", "#98b3cc", "#7699bc",
                          "#577fab", "#3d6699", "#2a4f85", "#1c3a6e", "#122a57"];
 
+  // The names of the levels as they are shown, in the page's language
+  // (js/i18n.js); the backend names them in lower case, in English.
   const LEVEL_TITLES = {
-    none: "None", low: "Low", moderate: "Moderate", high: "High", "very high": "Very high",
+    none: I18n.tc("level", "None"), low: I18n.tc("level", "Low"), moderate: I18n.tc("level", "Moderate"),
+    high: I18n.tc("level", "High"), "very high": I18n.tc("level", "Very high"),
   };
   //: Badge tone of each level (css: .badge-good and friends).
   const LEVEL_TONES = { none: "neutral", low: "good", moderate: "warn", high: "bad", "very high": "bad" };
 
-  const numberFormat = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
+  const numberFormat = new Intl.NumberFormat(I18n.pageLocale(), { maximumFractionDigits: 1 });
   const formatEdge = (value) => numberFormat.format(value);
 
   /** Relative luminance of a "#rrggbb" colour (WCAG 2.1). */

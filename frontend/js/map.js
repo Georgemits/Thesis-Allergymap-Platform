@@ -77,10 +77,10 @@ const FONTS_URL = new URL("../vendor/fonts/", import.meta.url).href;
 //: Credits the map shows beside the basemap's own (the first is the notice
 //: the boundaries' licence asks for, word for word), and the one added while
 //: station squares are on the map. The panel's footer names every source in full.
-const ATTRIBUTIONS = ["© EuroGeographics for the administrative boundaries", "Data: CAMS, Open-Meteo"];
-const STATIONS_ATTRIBUTION = "Stations: ΕΔΠΑΡ/EEA via OpenAQ";
+const ATTRIBUTIONS = ["© EuroGeographics for the administrative boundaries", I18n.t("Data: CAMS, Open-Meteo")];
+const STATIONS_ATTRIBUTION = I18n.t("Stations: ΕΔΠΑΡ/EEA via OpenAQ");
 //: The credits while the symptom reports are on the map.
-const CROWD_ATTRIBUTIONS = ["© EuroGeographics for the administrative boundaries", "Symptom reports: AllergyMap participants"];
+const CROWD_ATTRIBUTIONS = ["© EuroGeographics for the administrative boundaries", I18n.t("Symptom reports: AllergyMap participants")];
 
 const PLAY_INTERVAL_MS = 900;
 const PREFETCH_FRAMES = 3;
@@ -98,37 +98,42 @@ const STATIONS_DEBOUNCE_MS = 250;
 const STATIONS_CACHE_LIMIT = 120;
 const STATIONS_SERIES_HOURS = 48;
 const NO_STATIONS_NOTES = {
-  pollen: "No stations measure this allergen in real time; pollen is not measured hourly anywhere in Greece.",
-  weather: "The measuring stations collected here report particulates, not the weather.",
-  particles: "No stations measure this variable in real time.",
+  pollen: I18n.t("No stations measure this allergen in real time; pollen is not measured hourly anywhere in Greece."),
+  weather: I18n.t("The measuring stations collected here report particulates, not the weather."),
+  particles: I18n.t("No stations measure this variable in real time."),
 };
 
 //: The categories of a backend that does not send them yet, by variable group.
 const CATEGORY_FALLBACK = [
-  { key: "allergens", label: "Allergens", groups: ["pollen"] },
-  { key: "weather", label: "Humidity and temperature", groups: ["weather"] },
-  { key: "particles", label: "Dust and particles", groups: ["particles"] },
+  { key: "allergens", label: I18n.t("Allergens"), groups: ["pollen"] },
+  { key: "weather", label: I18n.t("Humidity and temperature"), groups: ["weather"] },
+  { key: "particles", label: I18n.t("Dust and particles"), groups: ["particles"] },
 ];
 const SHORT_LABELS = {
-  temperature_2m: "Temperature", relative_humidity_2m: "Humidity",
-  dust: "Saharan dust", pm10: "PM10", pm2_5: "PM2.5",
+  temperature_2m: I18n.t("Temperature"), relative_humidity_2m: I18n.t("Humidity"),
+  dust: I18n.t("Saharan dust"), pm10: "PM10", pm2_5: "PM2.5",
 };
-const SHORT_LEVELS = { none: "None", low: "Low", moderate: "Mod.", high: "High", "very high": "V. high" };
+const SHORT_LEVELS = { none: I18n.tc("level", "None"), low: I18n.tc("level", "Low"), moderate: I18n.t("Mod."), high: I18n.tc("level", "High"), "very high": I18n.t("V. high") };
 const VIEW_NOTES = {
-  regions: "One colour per prefecture: the average of its grid cells.",
-  cells: "One colour per grid cell of 0.1° (about 11 × 9 km): the values as stored.",
-  smooth: "Contours drawn between cell centres; every colour still ends at a class edge.",
+  regions: I18n.t("One colour per prefecture: the average of its grid cells."),
+  cells: I18n.t("One colour per grid cell of 0.1° (about 11 × 9 km): the values as stored."),
+  smooth: I18n.t("Contours drawn between cell centres; every colour still ends at a class edge."),
 };
 //: The hint on the map, for a pointer that can hover and for a finger.
 const VIEW_HINTS = {
-  regions: ["Move over a prefecture for its value, click it for every factor.", "Tap a prefecture for its value."],
-  cells: ["Move over the map for a cell's value, click for every factor.", "Tap the map for a cell's value."],
-  smooth: ["Move over the map for a cell's value, click for every factor.", "Tap the map for a cell's value."],
+  regions: [I18n.t("Move over a prefecture for its value, click it for every factor."), I18n.t("Tap a prefecture for its value.")],
+  cells: [I18n.t("Move over the map for a cell's value, click for every factor."), I18n.t("Tap the map for a cell's value.")],
+  smooth: [I18n.t("Move over the map for a cell's value, click for every factor."), I18n.t("Tap the map for a cell's value.")],
 };
 const canHover = window.matchMedia("(hover: hover)").matches;
 const UPI_TONES = {
   "None": "neutral", "Very Low": "good", "Low": "good",
   "Moderate": "warn", "High": "bad", "Very High": "bad",
+};
+//: The same categories as they are shown.
+const UPI_NAMES = {
+  "None": I18n.tc("upi", "None"), "Very Low": I18n.tc("upi", "Very Low"), "Low": I18n.tc("upi", "Low"),
+  "Moderate": I18n.tc("upi", "Moderate"), "High": I18n.tc("upi", "High"), "Very High": I18n.tc("upi", "Very High"),
 };
 //: Allergy-profile keys -> the grid variable that measures them.
 const PROFILE_TO_VARIABLE = {
@@ -205,11 +210,11 @@ const stationMarkers = {};  // station id -> {marker, element}
 let locationMarker = null;
 
 // ── Formatting ─────────────────────────────────────────────────────────────
-const timeFormat = new Intl.DateTimeFormat("en-GB", {
-  timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+const timeFormat = new Intl.DateTimeFormat(I18n.locale, {
+  timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
-const shortDateFormat = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, day: "numeric", month: "short" });
-const dayFormat = new Intl.DateTimeFormat("en-GB", {
+const shortDateFormat = new Intl.DateTimeFormat(I18n.locale, { timeZone: TIME_ZONE, day: "numeric", month: "short" });
+const dayFormat = new Intl.DateTimeFormat(I18n.locale, {
   timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short", year: "numeric",
 });
 
@@ -221,7 +226,7 @@ function formatDay(dateText) {
   const d = new Date(`${dateText}T12:00:00Z`);
   return isNaN(d) ? dateText : fixSept(dayFormat.format(d));
 }
-const plainDayFormat = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, day: "numeric", month: "short", year: "numeric" });
+const plainDayFormat = new Intl.DateTimeFormat(I18n.locale, { timeZone: TIME_ZONE, day: "numeric", month: "short", year: "numeric" });
 /** Whole days from one "YYYY-MM-DD" to another (0 for the same day). */
 const daysBetween = (first, last) => Math.round((new Date(`${last}T12:00:00Z`) - new Date(`${first}T12:00:00Z`)) / 86400000);
 /**
@@ -232,11 +237,11 @@ function formatSpan(first, last = null) {
   if (!last || last === first) return formatDay(first);
   const noon = (text) => new Date(`${text}T12:00:00Z`);
   const start = first.slice(0, 4) === last.slice(0, 4) ? shortDateFormat.format(noon(first)) : plainDayFormat.format(noon(first));
-  return fixSept(`${start} to ${plainDayFormat.format(noon(last))}`);
+  return fixSept(I18n.t("{from} to {to}", { from: start, to: plainDayFormat.format(noon(last)) }));
 }
-const wholeFormat = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
-const tenthFormat = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
-const percentFormat = new Intl.NumberFormat("en-GB", { style: "percent", maximumFractionDigits: 0 });
+const wholeFormat = new Intl.NumberFormat(I18n.locale, { maximumFractionDigits: 0 });
+const tenthFormat = new Intl.NumberFormat(I18n.locale, { maximumFractionDigits: 1 });
+const percentFormat = new Intl.NumberFormat(I18n.locale, { style: "percent", maximumFractionDigits: 0 });
 /** A value as text: one decimal below 10 and for temperatures, none above. */
 function formatValue(value, key = state.variable) {
   if (value === null || value === undefined) return "—";
@@ -244,11 +249,11 @@ function formatValue(value, key = state.variable) {
 }
 // Measurements keep one decimal, the monitors' own precision, so that a
 // measured and a model value can be compared digit for digit.
-const measuredFormat = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const signedFormat = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero" });
+const measuredFormat = new Intl.NumberFormat(I18n.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const signedFormat = new Intl.NumberFormat(I18n.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero" });
 const formatMeasured = (value) => (value === null || value === undefined ? "—" : measuredFormat.format(value));
 const formatSigned = (value) => (value === null || value === undefined ? "—" : signedFormat.format(value));
-const clockFormat = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit" });
+const clockFormat = new Intl.DateTimeFormat(I18n.locale, { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 /** "14:00", or "14:00, 8 Nov" when the instant is on another day than `sameDayAs`. */
 function formatClock(iso, sameDayAs = null) {
   const d = new Date(iso);
@@ -257,8 +262,12 @@ function formatClock(iso, sameDayAs = null) {
   if (sameDayAs && formatShortDate(iso) !== formatShortDate(sameDayAs)) return `${text}, ${formatShortDate(iso)}`;
   return text;
 }
+//: The four points of the compass, as a coordinate names them.
+const COMPASS = {
+  N: I18n.tc("compass", "N"), S: I18n.tc("compass", "S"), E: I18n.tc("compass", "E"), W: I18n.tc("compass", "W"),
+};
 function formatCoord(lat, lng) {
-  return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"} ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? "E" : "W"}`;
+  return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? COMPASS.N : COMPASS.S} ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? COMPASS.E : COMPASS.W}`;
 }
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -301,7 +310,25 @@ const scaleOf = (key = state.variable) => state.scales[key];
 const hourlyItems = () => state.times.hourly[state.variable] || [];
 const dailyItems = () => state.times.daily[state.variable] || [];
 const currentHour = () => hourlyItems()[state.hourIndex] || null;
-const shortLabel = (variable) => SHORT_LABELS[variable.key] || variable.label.replace(/ pollen.*$/i, "");
+/** The name on a variable's chip: "Olive" for "Olive pollen" (set by translateDefinition). */
+const shortLabel = (variable) => variable.short;
+/** A collected city's name in the page's language (the backend names the cities in English). */
+const cityName = (name) => I18n.t(name);
+
+/**
+ * A prefecture's names for the page's language: in English the name with
+ * its Greek form beside it (`other`), in Greek the Greek name alone. The
+ * same for the region the prefecture belongs to.
+ */
+function regionNames(properties) {
+  const greek = I18n.pageLang() === "el";
+  return {
+    name: (greek && properties.name_el) || properties.name,
+    other: greek ? "" : properties.name_el || "",
+    region: (greek && properties.region_el) || properties.region,
+    regionOther: greek ? "" : properties.region_el || "",
+  };
+}
 const categoryOf = (key) => state.categories.find((category) => category.variables.includes(key)) || null;
 
 function levelOf(value, key = state.variable) {
@@ -337,7 +364,7 @@ function classChip(key, value, level = null) {
 /** "385 grains/m³ [High]" as nodes, or "no data". */
 function valueNodes(key, value, { numberClass = null } = {}) {
   const meta = variableMeta(key);
-  if (value === null || value === undefined) return [el("span", "is-missing", "no data")];
+  if (value === null || value === undefined) return [el("span", "is-missing", I18n.t("no data"))];
   const nodes = [el(numberClass ? "span" : "strong", numberClass, formatValue(value, key)), ` ${meta.unit}`];
   const chip = classChip(key, value);
   if (chip) nodes.push(" ", chip);
@@ -367,8 +394,8 @@ function rangeEnd() {
 
 /** "mean" / "maximum" of the frame on screen, named for one day or for a range. */
 function statName(stat = state.stat, ranged = Boolean(rangeEnd())) {
-  if (ranged) return stat === "max" ? "Period maximum" : "Period mean";
-  return stat === "max" ? "Daily maximum" : "Daily mean";
+  if (ranged) return stat === "max" ? I18n.t("Period maximum") : I18n.t("Period mean");
+  return stat === "max" ? I18n.t("Daily maximum") : I18n.t("Daily mean");
 }
 
 async function fetchFrame(key) {
@@ -418,6 +445,28 @@ function mostPronouncedVariable(cityPayload) {
   const pollen = best(levelled.filter((v) => v.group === "pollen"));
   if (pollen.key && pollen.score >= 0.1) return pollen.key;
   return best(levelled).key || state.def.variables[0].key;
+}
+
+/**
+ * The definition's texts in the page's language. The backend writes them in
+ * English and they are only read by people: keys, groups and level names
+ * stay as sent. Each variable also gets `short`, the name on its chip.
+ */
+function translateDefinition(def) {
+  if (def.note) def.note = I18n.t(def.note);
+  def.sources = (def.sources || []).map((source) => I18n.t(source));
+  def.variables.forEach((variable) => {
+    variable.short = SHORT_LABELS[variable.key] || I18n.t(variable.label.replace(/ pollen.*$/i, ""));
+    variable.label = I18n.t(variable.label);
+    variable.unit = I18n.t(variable.unit);
+    if (variable.scale?.source) variable.scale.source = I18n.t(variable.scale.source);
+  });
+  (def.categories || []).forEach((category) => {
+    category.label = I18n.t(category.label);
+    if (category.description) category.description = I18n.t(category.description);
+  });
+  if (def.regions?.attribution) def.regions.attribution = I18n.t(def.regions.attribution);
+  if (def.regions?.note) def.regions.note = I18n.t(def.regions.note);
 }
 
 /** The categories the definition sends, or the same three built from the variables' groups. */
@@ -471,7 +520,7 @@ function renderCategories() {
       button.dataset.category = category.key;
       if (!category.variables.length) {
         button.disabled = true;
-        button.title = "Not served by this backend yet: rebuild the backend and the collector.";
+        button.title = I18n.t("Not served by this backend yet: rebuild the backend and the collector.");
       } else if (category.description) {
         button.title = category.description;
       }
@@ -495,10 +544,10 @@ function renderCategories() {
       button.type = "button";
       button.dataset.variable = key;
       button.title = `${meta.label} (${meta.unit})`;
-      if (state.profile[meta.allergen]) button.title += " · in your allergy profile";
+      if (state.profile[meta.allergen]) button.title += I18n.t(" · in your allergy profile");
       if (!hasFrames(key)) {
         button.classList.add("is-empty");
-        button.title += " · no frames stored yet";
+        button.title += I18n.t(" · no frames stored yet");
       }
       chips.appendChild(button);
     });
@@ -511,8 +560,8 @@ function renderCategories() {
   if (!meta) { note.textContent = ""; return; }
   const scale = scaleOf();
   note.textContent = scale.kind === "levels"
-    ? `${meta.label}, in ${meta.unit}. Levels: ${meta.scale.source}.`
-    : `${meta.label}, in ${meta.unit}. ${meta.scale.source}`;
+    ? I18n.t("{label}, in {unit}. Levels: {source}.", { label: meta.label, unit: meta.unit, source: meta.scale.source })
+    : I18n.t("{label}, in {unit}. {source}", { label: meta.label, unit: meta.unit, source: meta.scale.source });
 }
 
 function renderModeControls() {
@@ -537,9 +586,9 @@ function renderSlider() {
   readout.textContent = "";
   if (item) {
     readout.append(formatTime(item.timestamp));
-    if (item.is_forecast) readout.append(" ", badge("forecast", "neutral"));
+    if (item.is_forecast) readout.append(" ", badge(I18n.t("forecast"), "neutral"));
   } else {
-    readout.textContent = "no hours stored";
+    readout.textContent = I18n.t("no hours stored");
   }
 }
 
@@ -560,11 +609,11 @@ function renderDayControls() {
   inputTo.value = last || "";
   const days = state.date ? daysBetween(state.date, last) + 1 : 0;
   const ranged = days > 1;
-  $("dayRangeNote").textContent = !days ? "" : ranged ? `${wholeFormat.format(days)} days, Athens time` : "One day, Athens time";
+  $("dayRangeNote").textContent = !days ? "" : ranged ? I18n.t("{n} days, Athens time", { n: wholeFormat.format(days) }) : I18n.t("One day, Athens time");
   $("dayPrev").disabled = !items.length || !state.date || state.date <= input.min;
   $("dayNext").disabled = !items.length || !state.date || last >= input.max;
-  $("dayPrev").setAttribute("aria-label", ranged ? `Previous ${days} days` : "Previous day");
-  $("dayNext").setAttribute("aria-label", ranged ? `Next ${days} days` : "Next day");
+  $("dayPrev").setAttribute("aria-label", ranged ? I18n.t("Previous {days} days", { days }) : I18n.t("Previous day"));
+  $("dayNext").setAttribute("aria-label", ranged ? I18n.t("Next {days} days", { days }) : I18n.t("Next day"));
   // The statistic is named after what it is of: a day, or a period.
   $("statControl").querySelectorAll("button[data-stat]").forEach((button) => {
     button.textContent = statName(button.dataset.stat);
@@ -606,22 +655,25 @@ function keepRangeValid(edited) {
 
 function renderHeader() {
   const meta = variableMeta();
-  $("panelTitle").textContent = meta ? meta.label : "Allergens and air";
+  $("panelTitle").textContent = meta ? meta.label : I18n.t("Allergens and air");
   const frame = state.frame;
   const target = $("dataAsOf");
   target.textContent = "";
   if (!frame) {
-    target.textContent = state.mode === "hourly" ? "No estimates are stored for this hour."
-      : rangeEnd() ? "No estimates are stored for these days." : "No estimates are stored for this day.";
+    target.textContent = state.mode === "hourly" ? I18n.t("No estimates are stored for this hour.")
+      : rangeEnd() ? I18n.t("No estimates are stored for these days.") : I18n.t("No estimates are stored for this day.");
     return;
   }
   if (state.mode === "hourly") {
-    target.append(`${frame.is_forecast ? "Forecast" : "Estimates"} for ${formatTime(frame.timestamp)} (Athens time)`);
+    const time = formatTime(frame.timestamp);
+    target.append(frame.is_forecast
+      ? I18n.t("Forecast for {time} (Athens time)", { time })
+      : I18n.t("Estimates for {time} (Athens time)", { time }));
   } else {
     target.append(frame.to
       ? `${statName(frame.stat, true)}, ${formatSpan(frame.date, frame.to)}`
-      : `${statName(frame.stat, false)} for ${formatDay(frame.date)}`);
-    if (frame.is_forecast) target.append(" ", badge(frame.to ? "includes forecast" : "forecast", "neutral"));
+      : I18n.t("{stat} for {day}", { stat: statName(frame.stat, false), day: formatDay(frame.date) }));
+    if (frame.is_forecast) target.append(" ", badge(frame.to ? I18n.t("includes forecast") : I18n.t("forecast"), "neutral"));
   }
 }
 
@@ -633,7 +685,7 @@ function renderViewControls() {
     button.disabled = !offered;
     button.setAttribute("aria-pressed", String(view === state.view));
     if (!offered && view === "regions") {
-      button.title = "A value per prefecture needs the updated backend: rebuild the backend container.";
+      button.title = I18n.t("A value per prefecture needs the updated backend: rebuild the backend container.");
     }
   });
   $("gridToggle").checked = state.gridLines;
@@ -669,8 +721,8 @@ function renderLegend() {
 
   const head = el("li", "legend-row legend-head");
   head.setAttribute("aria-hidden", "true");
-  head.append(el("span"), el("span", null, scale.names ? "Level" : "Class"),
-    el("span", null, scale.names ? "Range" : ""), el("span", null, byRegion ? "Pref." : "Land"));
+  head.append(el("span"), el("span", null, scale.names ? I18n.t("Level") : I18n.t("Class")),
+    el("span", null, scale.names ? I18n.t("Range") : ""), el("span", null, byRegion ? I18n.t("Pref.") : I18n.t("Land")));
   list.appendChild(head);
 
   for (let index = scale.count - 1; index >= 0; index -= 1) {
@@ -680,16 +732,18 @@ function renderLegend() {
     const count = el("span", "legend-count", share(index));
     if (total) {
       count.title = byRegion
-        ? `${counts.regions[index]} of ${total} prefectures`
-        : `${counts.cells[index]} of ${total} land cells`;
+        ? I18n.t("{n} of {total} prefectures", { n: counts.regions[index], total })
+        : I18n.t("{n} of {total} land cells", { n: counts.cells[index], total });
     }
     row.append(swatch, el("span", "legend-name", scale.labels[index]),
       el("span", "legend-range", scale.names ? scale.ranges[index] : ""), count);
     list.appendChild(row);
   }
-  list.setAttribute("aria-label",
-    `Colour classes of ${meta.label} in ${meta.unit}, highest first, with ` +
-    (byRegion ? "the number of prefectures in each" : "the share of the land in each"));
+  list.setAttribute("aria-label", byRegion
+    ? I18n.t("Colour classes of {label} in {unit}, highest first, with the number of prefectures in each",
+      { label: meta.label, unit: meta.unit })
+    : I18n.t("Colour classes of {label} in {unit}, highest first, with the share of the land in each",
+      { label: meta.label, unit: meta.unit }));
 
   for (let index = 0; index < scale.count; index += 1) {
     const block = el("span", "strip-block");
@@ -704,7 +758,7 @@ function renderLegend() {
 
   $("legendNote").textContent = VIEW_NOTES[state.view] +
     (total && ((byRegion && total < (layers?.regions.length || 0)) || (!byRegion && state.frame?.coverage < 1))
-      ? " Land without a value is left uncoloured." : "");
+      ? I18n.t(" Land without a value is left uncoloured.") : "");
   // The station glyph shows the scale's third colour: a sample, not a value.
   $("legendStations").querySelector(".legend-station-glyph").style
     .setProperty("--station-fill", scale.colours[Math.min(2, scale.count - 1)]);
@@ -720,8 +774,9 @@ function staleNotice() {
   const items = hourlyItems();
   const newest = items[items.length - 1];
   if (!newest || Date.now() - new Date(newest.timestamp).getTime() < STALE_AFTER_MS) return "";
-  return `Not up to date: nothing is stored for the present hour. The newest ${midSentence(variableMeta().label)} ` +
-    `estimate is for ${formatTime(newest.timestamp)}; the collector's next pass brings the map up to date.`;
+  return I18n.t("Not up to date: nothing is stored for the present hour. The newest {label} " +
+    "estimate is for {time}; the collector's next pass brings the map up to date.",
+    { label: midSentence(variableMeta().label), time: formatTime(newest.timestamp) });
 }
 
 function renderStatus() {
@@ -730,34 +785,41 @@ function renderStatus() {
   const scale = scaleOf();
   const notes = [];
   if (meta && !state.frame) {
+    const label = midSentence(meta.label);
     notes.push(hasFrames(state.variable)
-      ? "Nothing to colour: no frame is stored for this time. Move the slider or pick another day."
-      : `No ${midSentence(meta.label)} frames have been collected yet. The collector's ${
-        meta.group === "weather" ? "weather pass (once a day)" : "grid pass"} fills them.`);
+      ? I18n.t("Nothing to colour: no frame is stored for this time. Move the slider or pick another day.")
+      : meta.group === "weather"
+        ? I18n.t("No {label} frames have been collected yet. The collector's weather pass (once a day) fills them.", { label })
+        : I18n.t("No {label} frames have been collected yet. The collector's grid pass fills them.", { label }));
   } else if (meta) {
     const stale = staleNotice();
     if (stale) notes.push(stale);
     const days = state.mode === "daily" ? state.frame.days : null;
     if (state.mode === "daily" && rangeEnd() && !state.frame.to) {
       // A backend from before ranges of days ignores `to`.
-      notes.push("This backend does not serve a range of days yet, so the map shows the first day only. " +
-        "It is an image that has to be rebuilt after an update: docker compose up -d --build backend.");
+      notes.push(I18n.t("This backend does not serve a range of days yet, so the map shows the first day only. " +
+        "It is an image that has to be rebuilt after an update: docker compose up -d --build backend."));
     }
     if (days && days.missing) {
-      notes.push(`${wholeFormat.format(days.missing)} of the ${wholeFormat.format(days.asked)} days ${days.missing === 1 ? "has" : "have"} no stored ` +
-        `${midSentence(meta.label)} frame; the map is of the other ${wholeFormat.format(days.stored)}.`);
+      const figures = {
+        missing: wholeFormat.format(days.missing), asked: wholeFormat.format(days.asked),
+        label: midSentence(meta.label), stored: wholeFormat.format(days.stored),
+      };
+      notes.push(days.missing === 1
+        ? I18n.t("{missing} of the {asked} days has no stored {label} frame; the map is of the other {stored}.", figures)
+        : I18n.t("{missing} of the {asked} days have no stored {label} frame; the map is of the other {stored}.", figures));
     }
     const values = state.frame.values.filter((v) => v !== null);
     const share = state.frame.values.length ? values.length / state.frame.values.length : 0;
     if (!values.length) {
-      notes.push(`No ${midSentence(meta.label)} estimates in this frame.`);
+      notes.push(I18n.t("No {label} estimates in this frame.", { label: midSentence(meta.label) }));
     } else if (share < INCOMPLETE_BELOW) {
       // The last hours of a forecast, or a pass that lost part of its requests.
-      notes.push(`This frame is incomplete: ${percentFormat.format(share)} of the grid cells have an estimate in it.`);
+      notes.push(I18n.t("This frame is incomplete: {share} of the grid cells have an estimate in it.", { share: percentFormat.format(share) }));
     } else if (scale.kind === "levels" && values.every((v) => v === 0)) {
-      notes.push(`The model estimates 0 ${meta.unit} of ${midSentence(meta.label)} everywhere at this time, so the whole country is in the "none" class.`);
+      notes.push(I18n.t("The model estimates 0 {unit} of {label} everywhere at this time, so the whole country is in the \"none\" class.", { unit: meta.unit, label: midSentence(meta.label) }));
     } else if (scale.kind === "levels" && Math.max(...values) < scale.edges[0]) {
-      notes.push(`${meta.label} is below the "low" threshold everywhere at this time.`);
+      notes.push(I18n.t("{label} is below the \"low\" threshold everywhere at this time.", { label: meta.label }));
     }
   }
   const text = notes.join(" ");
@@ -841,13 +903,14 @@ function updateHover() {
     const properties = layers.regionProperties(region);
     const value = layers.regionValue(region);
     const peak = state.frame.region_values?.max?.[region];
-    const title = el("span", "hover-title", properties.name);
-    if (properties.name_el) title.append(" ", el("span", "hover-native", properties.name_el));
+    const names = regionNames(properties);
+    const title = el("span", "hover-title", names.name);
+    if (names.other) title.append(" ", el("span", "hover-native", names.other));
     const line = el("span", "hover-value");
     line.append(...valueNodes(state.variable, value));
-    const nodes = [el("span", "hover-label", "Prefecture"), title, line];
+    const nodes = [el("span", "hover-label", I18n.t("Prefecture")), title, line];
     if (peak !== null && peak !== undefined && value !== null) {
-      nodes.push(el("span", "hover-note", `mean of its cells · highest cell ${formatValue(peak)} ${meta.unit}`));
+      nodes.push(el("span", "hover-note", I18n.t("mean of its cells · highest cell {value} {unit}", { value: formatValue(peak), unit: meta.unit })));
     }
     showReadout(point, nodes);
     return;
@@ -863,7 +926,7 @@ function updateHover() {
   const line = el("span", "hover-value");
   line.append(...valueNodes(state.variable, cell.value));
   const nodes = [
-    el("span", "hover-label", `Grid cell · centre ${formatCoord(cell.centre.lat, cell.centre.lng)}`),
+    el("span", "hover-label", I18n.t("Grid cell · centre {centre}", { centre: formatCoord(cell.centre.lat, cell.centre.lng) })),
     line,
   ];
   if (region !== null) nodes.push(el("span", "hover-note", layers.regionProperties(region).name));
@@ -940,14 +1003,14 @@ function renderCityMarkers() {
         describe: () => {
           const line = el("span", "hover-value");
           line.append(...valueNodes(state.variable, cityValue(entry.city)));
-          return [el("span", "hover-label", "Collected city"), el("span", "hover-title", entry.city.city), line];
+          return [el("span", "hover-label", I18n.t("Collected city")), el("span", "hover-title", cityName(entry.city.city)), line];
         },
       });
       cityMarkers[city.city] = entry;
     }
     entry.city = city;
-    const label = `${city.city}: ${value === null ? "no data" : `${formatValue(value)} ${meta.unit}`}`;
-    entry.element.setAttribute("aria-label", `${label}. Show details.`);
+    const label = `${cityName(city.city)}: ${value === null ? I18n.t("no data") : `${formatValue(value)} ${meta.unit}`}`;
+    entry.element.setAttribute("aria-label", I18n.t("{label}. Show details.", { label }));
     entry.element.classList.toggle("no-data", value === null);
     entry.element.classList.toggle("is-selected", selected === city.city);
   });
@@ -992,7 +1055,7 @@ function rankingRow({ name, native, value, selected, onOpen }) {
   bar.appendChild(fill);
   const valueCell = el("span", "city-value");
   if (value === null || value === undefined) {
-    valueCell.textContent = "no data";
+    valueCell.textContent = I18n.t("no data");
     valueCell.classList.add("is-missing");
   } else {
     valueCell.append(formatValue(value), " ", el("small", null, meta.unit));
@@ -1022,15 +1085,15 @@ function renderRanking() {
   regionsButton.disabled = !regionsOffered;
   if (!regionsOffered) {
     state.ranking = "cities";
-    regionsButton.title = "A value per prefecture needs the updated backend: rebuild the backend container.";
+    regionsButton.title = I18n.t("A value per prefecture needs the updated backend: rebuild the backend container.");
   }
   setPressed($("rankingControl"), "ranking", state.ranking);
 
   let rows;
   if (state.ranking === "regions") {
     rows = layers.regions.map((region, index) => ({
-      name: region.properties.name,
-      native: region.properties.name_el,
+      name: regionNames(region.properties).name,
+      native: regionNames(region.properties).other,
       value: layers.regionValue(index),
       selected: state.selection?.kind === "region" && state.selection.index === index,
       onOpen: () => openRegion(index, { fly: true }),
@@ -1038,7 +1101,7 @@ function renderRanking() {
   } else {
     const selected = state.selection?.kind === "cell" ? state.selection.city?.city : null;
     rows = (state.cityPayload?.cities || []).map((city) => ({
-      name: city.city,
+      name: cityName(city.city),
       value: cityValue(city),
       selected: selected === city.city,
       onOpen: () => openCell({ lng: city.lon, lat: city.lat }, { city, fly: true }),
@@ -1047,10 +1110,10 @@ function renderRanking() {
   rows.sort(byValueThenName);
 
   const meta = variableMeta();
-  $("rankingTitle").textContent = meta?.key === "temperature_2m" ? "Warmest first"
-    : meta?.key === "relative_humidity_2m" ? "Most humid first" : "Highest first";
+  $("rankingTitle").textContent = meta?.key === "temperature_2m" ? I18n.t("Warmest first")
+    : meta?.key === "relative_humidity_2m" ? I18n.t("Most humid first") : I18n.t("Highest first");
   if (!rows.length) {
-    list.appendChild(el("li", "ranking-empty", "Nothing to rank yet."));
+    list.appendChild(el("li", "ranking-empty", I18n.t("Nothing to rank yet.")));
     more.hidden = true;
     return;
   }
@@ -1059,7 +1122,7 @@ function renderRanking() {
   const expanded = state.rankingExpanded || selectedAt >= RANKING_TOP;
   (expanded ? rows : rows.slice(0, RANKING_TOP)).forEach((row) => list.appendChild(rankingRow(row)));
   more.hidden = rows.length <= RANKING_TOP;
-  more.textContent = expanded ? `Show the first ${RANKING_TOP}` : `Show all ${rows.length}`;
+  more.textContent = expanded ? I18n.t("Show the first {n}", { n: RANKING_TOP }) : I18n.t("Show all {n}", { n: rows.length });
   more.setAttribute("aria-expanded", String(expanded));
 }
 
@@ -1096,7 +1159,7 @@ function renderStationsControl() {
   if (state.mode !== "hourly") {
     box.disabled = true;
     box.checked = s.wanted;
-    note.textContent = "Stations report hourly means: switch to \"Hour by hour\" to see them.";
+    note.textContent = I18n.t("Stations report hourly means: switch to \"Hour by hour\" to see them.");
     return;
   }
   if (s.supported[state.variable] === false) {
@@ -1108,17 +1171,19 @@ function renderStationsControl() {
   box.disabled = false;
   box.checked = s.wanted;
   if (!s.wanted) {
-    note.textContent = "Hourly means measured by reference monitors, as squares beside the model field.";
+    note.textContent = I18n.t("Hourly means measured by reference monitors, as squares beside the model field.");
   } else if (s.error) {
     note.textContent = s.error;
     note.classList.add("is-error");
   } else if (s.loading && (!s.items.length || s.variable !== state.variable)) {
-    note.textContent = "Loading stations…";
+    note.textContent = I18n.t("Loading stations…");
   } else {
     const shown = s.items.filter(hasValue).length;
     note.textContent = shown
-      ? `${shown} station${shown === 1 ? "" : "s"} with a value within ${stationWindow()} h of this hour; the model's value for each station's cell is in its popup.`
-      : `No station value within ${stationWindow()} h of this hour (stations report past hours only, not the forecast).`;
+      ? I18n.tn("{n} station with a value within {hours} h of this hour; the model's value for each station's cell is in its popup.",
+        "{n} stations with a value within {hours} h of this hour; the model's value for each station's cell is in its popup.",
+        shown, { hours: stationWindow() })
+      : I18n.t("No station value within {hours} h of this hour (stations report past hours only, not the forecast).", { hours: stationWindow() });
   }
 }
 
@@ -1180,9 +1245,9 @@ async function loadStations() {
       s.error = null;
       syncUrl();
     } else if (err.status === 503) {
-      s.error = "No station measurements have been collected yet; the collector's hourly pass fills them.";
+      s.error = I18n.t("No station measurements have been collected yet; the collector's hourly pass fills them.");
     } else {
-      s.error = `Could not load the stations: ${err.message}`;
+      s.error = I18n.t("Could not load the stations: {message}", { message: err.message });
     }
   } finally {
     if (requestId === s.requestId) {
@@ -1211,7 +1276,9 @@ function markSelectedStation() {
 function stationLabel(station) {
   const units = station.units || variableMeta().unit;
   const level = levelName(station.level) || levelOf(station.value)?.name;
-  return `Station ${station.name}, measured ${formatMeasured(station.value)} ${units}${level ? `, ${level}` : ""}`;
+  const text = I18n.t("Station {name}, measured {value} {units}",
+    { name: station.name, value: formatMeasured(station.value), units });
+  return level ? `${text}, ${midSentence(Scales.levelTitle(level))}` : text;
 }
 
 /** Put the squares of the current items on the map, and take away the rest. */
@@ -1235,7 +1302,7 @@ function renderStations() {
           line.append(el("strong", null, formatMeasured(current.value)), ` ${units}`);
           const chip = classChip(state.variable, current.value);
           if (chip) line.append(" ", chip);
-          return [el("span", "hover-label", "Measuring station · measured"),
+          return [el("span", "hover-label", I18n.t("Measuring station · measured")),
             el("span", "hover-title", current.name), line];
         },
       });
@@ -1245,7 +1312,7 @@ function renderStations() {
     const level = levelIndex(station.level) !== null ? station.level : levelOf(station.value);
     const element = entry.element;
     element.style.setProperty("--station-fill", scale.colourOf(station.value) || "#ffffff");
-    element.setAttribute("aria-label", `${stationLabel(station)}. Show details.`);
+    element.setAttribute("aria-label", I18n.t("{label}. Show details.", { label: stationLabel(station) }));
     element.classList.toggle("is-selected", state.selection?.kind === "station" && state.selection.station.id === station.id);
     // Where squares overlap (a city's cluster at the national zoom), the
     // higher level, and within it the higher value, is drawn on top, so the
@@ -1296,13 +1363,15 @@ async function loadStationSeries(station) {
 function seriesSentence(series, units) {
   const pairs = series.filter((row) => row.obs !== null && row.obs !== undefined && row.model !== null && row.model !== undefined);
   const measured = series.filter((row) => row.obs !== null && row.obs !== undefined).length;
-  if (!measured) return `no measured hours in the last ${STATIONS_SERIES_HOURS} h.`;
-  if (!pairs.length) return `${measured} measured hours, none with a stored model frame to compare with.`;
+  if (!measured) return I18n.t("no measured hours in the last {hours} h.", { hours: STATIONS_SERIES_HOURS });
+  if (!pairs.length) return I18n.t("{n} measured hours, none with a stored model frame to compare with.", { n: measured });
   const mean = (key) => pairs.reduce((sum, row) => sum + row[key], 0) / pairs.length;
   const gap = mean("obs") - mean("model");
-  const verdict = Math.abs(gap) < 0.05 ? "the same on average"
-    : `the model ${gap > 0 ? "lower" : "higher"} by ${formatMeasured(Math.abs(gap))} ${units} on average`;
-  return `${pairs.length} hours with both values: measured ${formatMeasured(mean("obs"))} ${units} on average against ${formatMeasured(mean("model"))} from the model, ${verdict}.`;
+  const verdict = Math.abs(gap) < 0.05 ? I18n.t("the same on average")
+    : gap > 0
+      ? I18n.t("the model lower by {gap} {units} on average", { gap: formatMeasured(Math.abs(gap)), units })
+      : I18n.t("the model higher by {gap} {units} on average", { gap: formatMeasured(Math.abs(gap)), units });
+  return I18n.t("{n} hours with both values: measured {measured} {units} on average against {model} from the model, {verdict}.", { n: pairs.length, measured: formatMeasured(mean("obs")), units, model: formatMeasured(mean("model")), verdict });
 }
 
 // ── Details: the panel section about the selected place ────────────────────
@@ -1343,7 +1412,7 @@ function groupRow(label, span) {
 function numberCell(key, value) {
   const cell = el("td", "num");
   if (value === null || value === undefined) {
-    cell.textContent = "no data";
+    cell.textContent = I18n.t("no data");
     cell.classList.add("muted");
   } else {
     cell.textContent = formatValue(value, key);
@@ -1412,15 +1481,16 @@ function renderRegionDetails(selection) {
   const properties = layers.regionProperties(selection.index);
   const item = state.def.regions?.items?.[selection.index] || {};
   const meta = variableMeta();
+  const names = regionNames(properties);
   const sameAsRegion = properties.region === properties.name;
-  setDetailsTitle("Prefecture", properties.name,
-    [properties.name_el, sameAsRegion ? "" : `${properties.region} region`].filter(Boolean).join(" · "));
+  setDetailsTitle(I18n.t("Prefecture"), names.name,
+    [names.other, sameAsRegion ? "" : I18n.t("{region} region", { region: names.region })].filter(Boolean).join(" · "));
   const tbody = $("detailsRows");
   tbody.textContent = "";
   const add = detailsContext();
   const actions = $("detailsActions");
   actions.textContent = "";
-  detailsHead("Factor", "Mean", "Highest cell", "Level");
+  detailsHead(I18n.t("Factor"), I18n.t("Mean"), I18n.t("Highest cell"), I18n.t("Level"));
 
   const frame = state.frame;
   const frameRow = () => {
@@ -1440,12 +1510,14 @@ function renderRegionDetails(selection) {
     const first = Object.values(readings).find((r) => r.timestamp || r.date);
     if (state.mode === "hourly") {
       const forecast = Object.values(readings).some((r) => r.is_forecast);
-      $("detailsTime").textContent = `${forecast ? "Forecast" : "Model estimates"} for ${
-        first ? formatTime(first.timestamp) : formatTime(currentHour()?.timestamp)} (Athens time), over the prefecture's land.`;
+      const time = first ? formatTime(first.timestamp) : formatTime(currentHour()?.timestamp);
+      $("detailsTime").textContent = forecast
+        ? I18n.t("Forecast for {time} (Athens time), over the prefecture's land.", { time })
+        : I18n.t("Model estimates for {time} (Athens time), over the prefecture's land.", { time });
     } else {
       $("detailsTime").textContent = payload.to
-        ? `Means of the days ${formatSpan(payload.date, payload.to)}, over the prefecture's land; "highest cell" is the cell with the highest mean of the period.`
-        : `Daily means for ${formatDay(payload.date)}, over the prefecture's land; "highest cell" is the cell with the highest daily mean.`;
+        ? I18n.t("Means of the days {days}, over the prefecture's land; \"highest cell\" is the cell with the highest mean of the period.", { days: formatSpan(payload.date, payload.to) })
+        : I18n.t("Daily means for {day}, over the prefecture's land; \"highest cell\" is the cell with the highest daily mean.", { day: formatDay(payload.date) });
     }
     eachVariableByCategory(tbody, 4, (variable, withUnit) => {
       const reading = readings[variable.key] || {};
@@ -1457,26 +1529,26 @@ function renderRegionDetails(selection) {
     });
   } else {
     if (!frame) {
-      $("detailsTime").textContent = "No frame is stored for this time.";
+      $("detailsTime").textContent = I18n.t("No frame is stored for this time.");
     } else if (state.mode === "daily" && state.stat === "max") {
       $("detailsTime").textContent = frame.to
-        ? `Period maximum, ${formatSpan(frame.date, frame.to)}: each cell's highest hour of these days, averaged over the prefecture's land. Choose "Period mean" or "Hour by hour" for every factor.`
-        : `Daily maximum for ${formatDay(frame.date)}: each cell's highest hour of the day, averaged over the prefecture's land. Choose "Daily mean" or "Hour by hour" for every factor.`;
+        ? I18n.t("Period maximum, {days}: each cell's highest hour of these days, averaged over the prefecture's land. Choose \"Period mean\" or \"Hour by hour\" for every factor.", { days: formatSpan(frame.date, frame.to) })
+        : I18n.t("Daily maximum for {day}: each cell's highest hour of the day, averaged over the prefecture's land. Choose \"Daily mean\" or \"Hour by hour\" for every factor.", { day: formatDay(frame.date) });
     } else if (selection.error) {
-      $("detailsTime").textContent = `Could not load the other factors: ${selection.error}`;
+      $("detailsTime").textContent = I18n.t("Could not load the other factors: {error}", { error: selection.error });
     } else {
-      $("detailsTime").textContent = "Loading the other factors…";
+      $("detailsTime").textContent = I18n.t("Loading the other factors…");
     }
     if (frame && meta) tbody.appendChild(frameRow());
   }
 
-  if (!sameAsRegion) add("Region", `${properties.region}${properties.region_el ? ` (${properties.region_el})` : ""}`);
-  if (item.area_km2) add("Area", `${wholeFormat.format(item.area_km2)} km²`);
-  if (item.cells) add("Grid cells", `${item.cells} cells of 0.1° (about 11 × 9 km) cover its land`);
-  add("How it is computed", "the mean is the average of those cells, each counted by the share of it that lies on the prefecture's land; a model estimate, not a measurement");
-  if (map) actions.appendChild(actionButton("Zoom to the prefecture", () => fitRegion(selection.index)));
+  if (!sameAsRegion) add(I18n.t("Region"), `${names.region}${names.regionOther ? ` (${names.regionOther})` : ""}`);
+  if (item.area_km2) add(I18n.t("Area"), `${wholeFormat.format(item.area_km2)} km²`);
+  if (item.cells) add(I18n.t("Grid cells"), I18n.t("{n} cells of 0.1° (about 11 × 9 km) cover its land", { n: item.cells }));
+  add(I18n.t("How it is computed"), I18n.t("the mean is the average of those cells, each counted by the share of it that lies on the prefecture's land; a model estimate, not a measurement"));
+  if (map) actions.appendChild(actionButton(I18n.t("Zoom to the prefecture"), () => fitRegion(selection.index)));
   if (map && state.view === "regions" && layers.availableViews().includes("cells")) {
-    actions.appendChild(actionButton("See its grid cells", () => { setView("cells"); fitRegion(selection.index); }));
+    actions.appendChild(actionButton(I18n.t("See its grid cells"), () => { setView("cells"); fitRegion(selection.index); }));
   }
   $("pointDetails").hidden = false;
 }
@@ -1488,25 +1560,28 @@ function renderCellDetails(selection) {
   const regionIndex = layers ? layers.regionAt(lng, lat) : null;
   // The prefecture the point itself lies in; near a border the backend's
   // answer (the one holding most of the cell) can be the neighbour.
-  const regionName = (regionIndex !== null ? layers.regionProperties(regionIndex).name : "")
+  const regionName = (regionIndex !== null ? regionNames(layers.regionProperties(regionIndex)).name : "")
     || selection.payload?.region?.name || "";
+  const centre = cell ? formatCoord(cell.centre.lat, cell.centre.lng) : "";
 
   setDetailsTitle(
-    selection.city ? "Collected city"
-      : (cell ? `${cell.land ? "Grid cell" : "Coastal sea cell"} · centre ${formatCoord(cell.centre.lat, cell.centre.lng)}` : "Point"),
-    selection.city ? selection.city.city : formatCoord(lat, lng),
-    regionName ? `${regionName} prefecture` : "");
+    selection.city ? I18n.t("Collected city")
+      : !cell ? I18n.t("Point")
+        : cell.land ? I18n.t("Grid cell · centre {centre}", { centre })
+          : I18n.t("Coastal sea cell · centre {centre}", { centre }),
+    selection.city ? cityName(selection.city.city) : formatCoord(lat, lng),
+    regionName ? I18n.t("{name} prefecture", { name: regionName }) : "");
 
   const tbody = $("detailsRows");
   tbody.textContent = "";
   const add = detailsContext();
   const actions = $("detailsActions");
   actions.textContent = "";
-  detailsHead("Factor", "Value", "Level");
+  detailsHead(I18n.t("Factor"), I18n.t("Value"), I18n.t("Level"));
 
   if (!cell) {
     detailsHead();
-    $("detailsTime").textContent = "This point is outside the grid (open sea or outside Greece): no estimates.";
+    $("detailsTime").textContent = I18n.t("This point is outside the grid (open sea or outside Greece): no estimates.");
     $("pointDetails").hidden = false;
     return;
   }
@@ -1521,7 +1596,7 @@ function renderCellDetails(selection) {
   if (state.mode === "hourly") {
     const payload = selection.payload;
     if (!payload) {
-      $("detailsTime").textContent = selection.error ? `Could not load the readings: ${selection.error}` : "Loading…";
+      $("detailsTime").textContent = selection.error ? I18n.t("Could not load the readings: {error}", { error: selection.error }) : I18n.t("Loading…");
       if (meta && state.frame) {
         const tr = row(meta, { value: cell.value });
         tr.classList.add("is-selected");
@@ -1531,25 +1606,31 @@ function renderCellDetails(selection) {
       const stamps = Object.values(payload.readings).map((r) => r.timestamp).filter(Boolean);
       const when = stamps[0] ? formatTime(stamps[0]) : (currentHour() ? formatTime(currentHour().timestamp) : "");
       const forecast = Object.values(payload.readings).some((r) => r.is_forecast);
-      $("detailsTime").textContent = `${forecast ? "Forecast" : "Model estimates"} for ${when} (Athens time), for the grid cell containing this point.`;
+      $("detailsTime").textContent = forecast
+        ? I18n.t("Forecast for {time} (Athens time), for the grid cell containing this point.", { time: when })
+        : I18n.t("Model estimates for {time} (Athens time), for the grid cell containing this point.", { time: when });
       eachVariableByCategory(tbody, 3, (variable, withUnit) => row(variable, payload.readings[variable.key], withUnit));
       if (payload.nearest_city && !selection.city) {
-        add("Nearest collected city", `${payload.nearest_city.name}, ${formatValue(payload.nearest_city.distance_km, null)} km`);
+        add(I18n.t("Nearest collected city"), I18n.t("{name}, {km} km", { name: cityName(payload.nearest_city.name), km: formatValue(payload.nearest_city.distance_km, null) }));
       }
       const station = payload.nearest_station;
       if (station && station.values) {
         const figures = ["pm10", "pm2_5"].filter((key) => station.values[key] !== null && station.values[key] !== undefined)
           .map((key) => `${SHORT_LABELS[key]} ${formatMeasured(station.values[key])}`);
         if (figures.length) {
-          add("Nearest station", `${station.name}, ${formatValue(station.distance_km, null)} km: measured ${figures.join(", ")} µg/m³ at ${formatClock(station.observed_at, stamps[0])}`);
+          add(I18n.t("Nearest station"), I18n.t("{name}, {km} km: measured {figures} µg/m³ at {time}", { name: station.name, km: formatValue(station.distance_km, null), figures: figures.join(", "), time: formatClock(station.observed_at, stamps[0]) }));
         }
       }
     }
   } else {
     const frame = state.frame;
     $("detailsTime").textContent = frame
-      ? `${statName(frame.stat, Boolean(frame.to))} ${frame.to ? `of ${formatSpan(frame.date, frame.to)}` : `for ${formatDay(frame.date)}`}, for the grid cell containing this point. Switch to "Hour by hour" for every factor at one hour.`
-      : "No frame is stored for this day.";
+      ? (frame.to
+        ? I18n.t('{stat} of {days}, for the grid cell containing this point. Switch to "Hour by hour" for every factor at one hour.',
+          { stat: statName(frame.stat, true), days: formatSpan(frame.date, frame.to) })
+        : I18n.t('{stat} for {day}, for the grid cell containing this point. Switch to "Hour by hour" for every factor at one hour.',
+          { stat: statName(frame.stat, false), day: formatDay(frame.date) }))
+      : I18n.t("No frame is stored for this day.");
     if (meta) {
       const tr = row(meta, cell.value === null ? null : { value: cell.value });
       tr.classList.add("is-selected");
@@ -1561,17 +1642,17 @@ function renderCellDetails(selection) {
   if (selection.city && meta?.group === "pollen") {
     const reading = selection.city.readings?.[meta.allergen];
     if (reading?.upi?.category) {
-      add("Google pollen index", `${meta.label}: `, badge(reading.upi.category, UPI_TONES[reading.upi.category]));
+      add(I18n.t("Google pollen index"), `${meta.label}: `, badge(UPI_NAMES[reading.upi.category] || reading.upi.category, UPI_TONES[reading.upi.category]));
     } else if (selection.city.pollen_source) {
-      add("Google pollen index", selection.city.pollen_source === "google" ? "no index for this plant" : "not available");
+      add(I18n.t("Google pollen index"), selection.city.pollen_source === "google" ? I18n.t("no index for this plant") : I18n.t("not available"));
     }
   }
   if (!cell.land) {
-    add("Coastal cell", "the centre of this cell lies at sea; it is sampled so that coasts and small islands are covered, and the map colours only the land inside it");
+    add(I18n.t("Coastal cell"), I18n.t("the centre of this cell lies at sea; it is sampled so that coasts and small islands are covered, and the map colours only the land inside it"));
   }
-  add("Resolution", "one value per 0.1° cell (about 11 × 9 km), a model estimate, not a measurement");
+  add(I18n.t("Resolution"), I18n.t("one value per 0.1° cell (about 11 × 9 km), a model estimate, not a measurement"));
   if (regionIndex !== null && layers.regionView) {
-    actions.appendChild(actionButton(`Show ${regionName || "the prefecture"} as a whole`, () => openRegion(regionIndex, { fly: true })));
+    actions.appendChild(actionButton(regionName ? I18n.t("Show {name} as a whole", { name: regionName }) : I18n.t("Show the prefecture as a whole"), () => openRegion(regionIndex, { fly: true })));
   }
   $("pointDetails").hidden = false;
 }
@@ -1581,7 +1662,7 @@ function stationRow(label, value, units, key, chipValue, note) {
   const th = el("th", null, label);
   th.scope = "row";
   const cell = el("td", "num");
-  if (value === null || value === undefined) { cell.textContent = "no data"; cell.classList.add("muted"); }
+  if (value === null || value === undefined) { cell.textContent = I18n.t("no data"); cell.classList.add("muted"); }
   else cell.append(value, " ", el("small", null, units));
   const last = el("td");
   const chip = chipValue === null || chipValue === undefined ? null : classChip(key, chipValue);
@@ -1595,7 +1676,7 @@ function renderStationDetails(selection) {
   const station = selection.station;
   const meta = variableMeta();
   const units = station.units || meta.unit;
-  setDetailsTitle("Measuring station", station.name);
+  setDetailsTitle(I18n.t("Measuring station"), station.name);
   const tbody = $("detailsRows");
   tbody.textContent = "";
   const add = detailsContext();
@@ -1604,27 +1685,31 @@ function renderStationDetails(selection) {
 
   const hour = currentHour();
   if (!hasValue(station)) {
-    $("detailsTime").textContent = `No ${midSentence(meta.label)} value within ${stationWindow()} h of ${hour ? formatTime(hour.timestamp) : "this hour"} (Athens time): stations report past hours only, and a station can have gaps.`;
+    const figures = { label: midSentence(meta.label), hours: stationWindow() };
+    $("detailsTime").textContent = hour
+      ? I18n.t("No {label} value within {hours} h of {time} (Athens time): stations report past hours only, and a station can have gaps.",
+        { ...figures, time: formatTime(hour.timestamp) })
+      : I18n.t("No {label} value within {hours} h of this hour (Athens time): stations report past hours only, and a station can have gaps.", figures);
   } else {
-    $("detailsTime").textContent = `${meta.label}: the hourly mean measured at ${formatTime(station.observed_at)} (Athens time), beside the model's estimate for the grid cell the station stands in.`;
+    $("detailsTime").textContent = I18n.t("{label}: the hourly mean measured at {time} (Athens time), beside the model's estimate for the grid cell the station stands in.", { label: meta.label, time: formatTime(station.observed_at) });
     // No unit here: the row is set in capitals and "µ" has no capital form.
     tbody.appendChild(groupRow(meta.label, 3));
-    tbody.appendChild(stationRow("Measured", formatMeasured(station.value), units, meta.key, station.value));
+    tbody.appendChild(stationRow(I18n.t("Measured"), formatMeasured(station.value), units, meta.key, station.value));
     const model = station.model;
     if (model && model.value !== null && model.value !== undefined) {
-      tbody.appendChild(stationRow("Model (cell)", formatMeasured(model.value), units, meta.key, model.value));
-      tbody.appendChild(stationRow("Difference", formatSigned(station.value - model.value), units, meta.key, null, "measured − model"));
+      tbody.appendChild(stationRow(I18n.t("Model (cell)"), formatMeasured(model.value), units, meta.key, model.value));
+      tbody.appendChild(stationRow(I18n.t("Difference"), formatSigned(station.value - model.value), units, meta.key, null, I18n.t("measured − model")));
     } else {
-      tbody.appendChild(stationRow("Model (cell)", null, units, meta.key, null, "no frame for this hour"));
+      tbody.appendChild(stationRow(I18n.t("Model (cell)"), null, units, meta.key, null, I18n.t("no frame for this hour")));
     }
   }
 
-  add("Network", station.network || "—");
-  if (hasValue(station)) add("Observed", `${formatTime(station.observed_at)} (Athens time), the hour's mean`);
-  add("Station", `${station.id}: a reference monitor; its value is a measurement, the hourly mean of that hour`);
-  if (station.model?.frame_at) add("Model", `the estimate for the 0.1° cell containing the station, frame of ${formatTime(station.model.frame_at)}`);
-  add("Position", formatCoord(station.lat, station.lon));
-  if (selection.series) add(`Last ${STATIONS_SERIES_HOURS} h`, seriesSentence(selection.series, units));
+  add(I18n.t("Network"), station.network || "—");
+  if (hasValue(station)) add(I18n.t("Observed"), I18n.t("{time} (Athens time), the hour's mean", { time: formatTime(station.observed_at) }));
+  add(I18n.t("Station"), I18n.t("{id}: a reference monitor; its value is a measurement, the hourly mean of that hour", { id: station.id }));
+  if (station.model?.frame_at) add(I18n.t("Model"), I18n.t("the estimate for the 0.1° cell containing the station, frame of {time}", { time: formatTime(station.model.frame_at) }));
+  add(I18n.t("Position"), formatCoord(station.lat, station.lon));
+  if (selection.series) add(I18n.t("Last {hours} h", { hours: STATIONS_SERIES_HOURS }), seriesSentence(selection.series, units));
   $("pointDetails").hidden = false;
 }
 
@@ -1640,10 +1725,15 @@ function renderDetails() {
 function frameCaption() {
   const frame = state.frame;
   if (!frame) return "";
-  return state.mode === "hourly"
-    ? `${formatTime(frame.timestamp)} · ${frame.is_forecast ? "forecast" : "estimate"}`
-    : frame.to ? `${formatSpan(frame.date, frame.to)} · ${frame.stat === "max" ? "maximum" : "mean"} of ${frame.days?.stored ?? ""} days`
-      : `${formatDay(frame.date)} · daily ${frame.stat}`;
+  if (state.mode === "hourly") {
+    return `${formatTime(frame.timestamp)} · ${frame.is_forecast ? I18n.t("forecast") : I18n.t("estimate")}`;
+  }
+  if (frame.to) {
+    const figures = { days: formatSpan(frame.date, frame.to), n: frame.days?.stored ?? "" };
+    return frame.stat === "max" ? I18n.t("{days} · maximum of {n} days", figures) : I18n.t("{days} · mean of {n} days", figures);
+  }
+  const day = formatDay(frame.date);
+  return frame.stat === "max" ? I18n.t("{day} · daily max", { day }) : I18n.t("{day} · daily mean", { day });
 }
 
 function popupShell(kicker, title) {
@@ -1677,59 +1767,60 @@ function popupContent(selection) {
   if (selection.kind === "station") {
     const station = selection.station;
     const units = station.units || meta.unit;
-    const box = popupShell("Measuring station", station.name);
+    const box = popupShell(I18n.t("Measuring station"), station.name);
     box.classList.add("station-popup");
     if (station.network) box.appendChild(el("p", "popup-label", station.network));
     const frameAt = currentHour()?.timestamp || null;
     if (!hasValue(station)) {
-      const line = el("p", "popup-value is-missing", `No value within ${stationWindow()} h of this hour`);
+      const line = el("p", "popup-value is-missing", I18n.t("No value within {hours} h of this hour", { hours: stationWindow() }));
       box.appendChild(line);
-      box.appendChild(el("p", "popup-label", `${meta.label} · stations report past hours only`));
+      box.appendChild(el("p", "popup-label", I18n.t("{label} · stations report past hours only", { label: meta.label })));
     } else {
       const line = el("p", "popup-value");
       line.append(el("span", "popup-number", formatMeasured(station.value)), " ", el("span", "popup-unit", units));
       box.appendChild(line);
-      box.appendChild(el("p", "popup-label", `${meta.label} · hourly mean, measured`));
+      box.appendChild(el("p", "popup-label", I18n.t("{label} · hourly mean, measured", { label: meta.label })));
       const rows = el("dl", "popup-rows");
       const add = (term, text) => { rows.appendChild(el("dt", null, term)); rows.appendChild(el("dd", null, text)); };
-      add("Measured", `${formatMeasured(station.value)} ${units} at ${formatClock(station.observed_at, frameAt)}`);
+      add(I18n.t("Measured"), I18n.t("{value} {units} at {time}",
+        { value: formatMeasured(station.value), units, time: formatClock(station.observed_at, frameAt) }));
       const model = station.model;
       if (model && model.value !== null && model.value !== undefined) {
-        add("Model (cell)", `${formatMeasured(model.value)} ${units}`);
-        add("Difference", `${formatSigned(station.value - model.value)} ${units}`);
+        add(I18n.t("Model (cell)"), `${formatMeasured(model.value)} ${units}`);
+        add(I18n.t("Difference"), `${formatSigned(station.value - model.value)} ${units}`);
       } else {
-        add("Model (cell)", "no frame for this hour");
+        add(I18n.t("Model (cell)"), I18n.t("no frame for this hour"));
       }
       box.appendChild(rows);
       const chip = classChip(meta.key, station.value);
       if (chip) box.appendChild(chip);
     }
-    popupMore(box, "Station details");
+    popupMore(box, I18n.t("Station details"));
     return box;
   }
 
   if (selection.kind === "region") {
     const properties = layers.regionProperties(selection.index);
     const value = layers.regionValue(selection.index);
-    const box = popupShell("Prefecture", properties.name);
-    popupValue(box, meta.key, value, "No data");
-    box.appendChild(el("p", "popup-label", `${meta.label} · mean of its cells · ${frameCaption()}`));
+    const box = popupShell(I18n.t("Prefecture"), regionNames(properties).name);
+    popupValue(box, meta.key, value, I18n.t("No data"));
+    box.appendChild(el("p", "popup-label", I18n.t("{label} · mean of its cells · {caption}", { label: meta.label, caption: frameCaption() })));
     const chip = classChip(meta.key, value);
     if (chip) box.appendChild(chip);
-    popupMore(box, "All factors here");
+    popupMore(box, I18n.t("All factors here"));
     return box;
   }
 
   const { lng, lat } = selection.lngLat;
   const cell = layers ? layers.cellAt(lat, lng) : null;
   const box = popupShell(
-    selection.city ? "Collected city" : (cell && !cell.land ? "Coastal sea cell" : "Grid cell"),
-    selection.city ? selection.city.city : formatCoord(lat, lng));
-  popupValue(box, meta.key, cell ? cell.value : null, cell ? "No data" : "Outside the grid");
+    selection.city ? I18n.t("Collected city") : (cell && !cell.land ? I18n.t("Coastal sea cell") : I18n.t("Grid cell")),
+    selection.city ? cityName(selection.city.city) : formatCoord(lat, lng));
+  popupValue(box, meta.key, cell ? cell.value : null, cell ? I18n.t("No data") : I18n.t("Outside the grid"));
   box.appendChild(el("p", "popup-label", `${meta.label} · ${frameCaption()}`));
   const chip = cell ? classChip(meta.key, cell.value) : null;
   if (chip) box.appendChild(chip);
-  popupMore(box, "All factors here");
+  popupMore(box, I18n.t("All factors here"));
   return box;
 }
 
@@ -1958,7 +2049,7 @@ async function showFrame() {
     if (requestId !== state.requestId) return;
     state.frame = null;
     paintFrame();
-    setError(`Could not load the map data: ${err.message}`);
+    setError(I18n.t("Could not load the map data: {message}", { message: err.message }));
     renderAll();
     scheduleStations();
   } finally {
@@ -2009,7 +2100,7 @@ async function reposition({ keepTime = true } = {}) {
     // A variable without a single stored frame has no time axis: say that
     // in the status line, not as an error.
     if (err.status !== 404 && err.status !== 400) {
-      setError(`Could not load the stored times: ${err.message}`);
+      setError(I18n.t("Could not load the stored times: {message}", { message: err.message }));
       return;
     }
     state.times[state.mode][state.variable] = [];
@@ -2068,8 +2159,8 @@ function setSource(source) {
   }
   crowd.setActive(toCrowd);
   document.title = toCrowd
-    ? "AllergyMap — Symptom reports across Greece"
-    : "AllergyMap — Environmental map of Greece";
+    ? I18n.t("AllergyMap — Symptom reports across Greece")
+    : I18n.t("AllergyMap — Environmental map of Greece");
   syncUrl();
 }
 
@@ -2216,7 +2307,7 @@ function stopPlaying() {
   const button = $("playBtn");
   button.textContent = "▶";
   button.setAttribute("aria-pressed", "false");
-  button.setAttribute("aria-label", "Play through the hours");
+  button.setAttribute("aria-label", I18n.t("Play through the hours"));
 }
 
 function startPlaying() {
@@ -2226,7 +2317,7 @@ function startPlaying() {
   const button = $("playBtn");
   button.textContent = "❚❚";
   button.setAttribute("aria-pressed", "true");
-  button.setAttribute("aria-label", "Pause");
+  button.setAttribute("aria-label", I18n.t("Pause"));
   if (state.hourIndex >= items.length - 1) state.hourIndex = 0;
   state.timer = setInterval(async () => {
     if (state.hourIndex >= hourlyItems().length - 1) { stopPlaying(); return; }
@@ -2265,14 +2356,14 @@ document.addEventListener("keydown", (event) => {
 
 /** Show where the visitor is: the grid cell around their position. */
 function locate(button) {
-  if (!navigator.geolocation) { setError("Your browser does not share your location."); return; }
+  if (!navigator.geolocation) { setError(I18n.t("Your browser does not share your location.")); return; }
   button.disabled = true;
   navigator.geolocation.getCurrentPosition(
     (position) => {
       button.disabled = false;
       const lngLat = { lng: position.coords.longitude, lat: position.coords.latitude };
       if (layers && !layers.covers(lngLat.lat, lngLat.lng)) {
-        setError("Your location is outside the grid (the map covers Greece).");
+        setError(I18n.t("Your location is outside the grid (the map covers Greece)."));
         return;
       }
       setError("");
@@ -2285,7 +2376,7 @@ function locate(button) {
       flyTo(lngLat, 9);
       openCell(lngLat);
     },
-    () => { button.disabled = false; setError("Location access was refused or failed."); },
+    () => { button.disabled = false; setError(I18n.t("Location access was refused or failed.")); },
     { timeout: 10000, maximumAge: 300000 },
   );
 }
@@ -2297,8 +2388,8 @@ class LocateControl {
     this.container = el("div", "maplibregl-ctrl maplibregl-ctrl-group");
     const button = el("button", "map-locate");
     button.type = "button";
-    button.title = "Show my location";
-    button.setAttribute("aria-label", "Show my location");
+    button.title = I18n.t("Show my location");
+    button.setAttribute("aria-label", I18n.t("Show my location"));
     button.innerHTML =
       '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">' +
       '<circle cx="10" cy="10" r="5.2" fill="none" stroke="currentColor" stroke-width="1.6"/>' +
@@ -2357,8 +2448,8 @@ async function createMap(def) {
 
   const note = $("basemapNote");
   if (!basemap) {
-    note.textContent = "No background map: coastlines only";
-    note.title = "The background map's server could not be reached, so only coastlines and prefecture borders are drawn. The data are not affected.";
+    note.textContent = I18n.t("No background map: coastlines only");
+    note.title = I18n.t("The background map's server could not be reached, so only coastlines and prefecture borders are drawn. The data are not affected.");
     note.hidden = false;
   }
 
@@ -2382,6 +2473,7 @@ async function createMap(def) {
       minZoom: 4, maxZoom: 12, maxBounds: MAX_BOUNDS, renderWorldCopies: false,
       dragRotate: false, pitchWithRotate: false, touchPitch: false, rollEnabled: false,
       attributionControl: false,
+      locale: I18n.mapLocale(),   // the engine's own texts (zoom buttons, gestures) in the page's language
     });
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
@@ -2437,7 +2529,7 @@ async function createMap(def) {
     map = null;
     $("map").textContent = "";
     $("map").appendChild(el("p", "map-unavailable",
-      "This browser could not draw the map (it needs WebGL 2). The lists and tables beside it still show every value."));
+      I18n.t("This browser could not draw the map (it needs WebGL 2). The lists and tables beside it still show every value.")));
     $("mapToolbar").hidden = true;
     $("mapHint").hidden = true;
     note.hidden = true;
@@ -2470,15 +2562,16 @@ async function init() {
     def = await API.getGridDefinition();
   } catch (err) {
     setError(err.status === 503
-      ? "The Greece-wide grid has not been collected yet. The collector's first pass fills it."
-      : `Could not load the grid: ${err.message}`);
+      ? I18n.t("The Greece-wide grid has not been collected yet. The collector's first pass fills it.")
+      : I18n.t("Could not load the grid: {message}", { message: err.message }));
     $("rankingList").removeAttribute("aria-busy");
     $("rankingList").textContent = "";
     $("categoryTabs").textContent = "";
-    $("dataAsOf").textContent = "No data to show yet.";
+    $("dataAsOf").textContent = I18n.t("No data to show yet.");
     renderStationsControl();
     return;
   }
+  translateDefinition(def);
   state.def = def;
   def.variables.forEach((v) => { state.scales[v.key] = Scales.build(v.scale); });
   state.categories = categoriesOf(def);

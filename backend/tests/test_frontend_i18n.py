@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.models.allergy_profile import ALLERGENS  # noqa: E402
 from app.routes.site import frontend_dir  # noqa: E402
+from app.services import crowd_map, grid_frames, regions  # noqa: E402
 from app.utils.geo import GREEK_CITIES  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -54,8 +55,8 @@ API_MESSAGES = (
     "Request failed (HTTP 502).",
 )
 
-#: Texts that read the same in Greek.
-SAME_IN_GREEK = {"myHealth", "Email"}
+#: Texts that read the same in Greek (a name, or a unit as their only word).
+SAME_IN_GREEK = {"myHealth", "Email", "{name}, {km} km"}
 
 #: Attributes whose value is read by a person.
 SPOKEN_ATTRIBUTES = ("aria-label", "placeholder", "title", "alt")
@@ -265,10 +266,10 @@ def script_texts(source: str):
         lookup) is not listed: the table it reads from is marked with
         `I18n.key`.
     """
-    names = {name: kind for name, kind in re.findall(r"const (\w+) = I18n\.(t|tc|tn|key);", source)}
+    names = {name: kind for name, kind in re.findall(r"const (\w+) = I18n\.(?:site\.)?(t|tc|tn|key);", source)}
     alias = "|".join(sorted(names)) or "(?!)"
     found = []
-    for match in re.finditer(rf"(?:\bI18n\.(t|tc|tn|key)|(?<![\w$.])({alias}))\(", source):
+    for match in re.finditer(rf"(?:\bI18n\.(?:site\.)?(t|tc|tn|key)|(?<![\w$.])({alias}))\(", source):
         kind = match.group(1) or names[match.group(2)]
         first, at = _literal(source, match.end())
         if first is None:
@@ -350,6 +351,29 @@ def backend_messages():
     return found
 
 
+def backend_texts_of_the_map():
+    """The texts the backend sends with the grid and the reports, which the map page shows.
+
+    The page puts them into Greek as they arrive (`translateDefinition` in
+    js/map.js, `translateMeasures` in js/crowdmap.js), so no script names
+    them: they are read here from where the backend keeps them.
+    """
+    texts = {grid_frames.ESTIMATE_NOTE, regions.NOTE, *grid_frames.SOURCES, *grid_frames.SCALE_SOURCES.values()}
+    texts.update(scale["source"] for scale in grid_frames.CLASS_SCALES.values())
+    for variable in grid_frames.VARIABLES.values():
+        texts.add(variable["label"])
+        if variable["group"] == "pollen":
+            texts.add(re.sub(r" pollen.*$", "", variable["label"]))     # the name on its chip
+        if LETTER.search(re.sub(r"[μµ]g|m³|°C", "", variable["unit"])):
+            texts.add(variable["unit"])
+    for category in grid_frames.CATEGORIES:
+        texts.update((category["label"], category["description"]))
+    texts.update(crowd_map.MEASURE_LABELS.values())
+    membership = json.loads((BACKEND / "app" / "data" / "greece_regions.json").read_text(encoding="utf-8"))
+    texts.add(membership["attribution"])
+    return texts
+
+
 # ── The tests ──────────────────────────────────────────────────────────────
 
 @unittest.skipIf(FRONTEND is None, "the frontend is not beside the backend here")
@@ -393,8 +417,8 @@ class TablesTest(FrontendLanguagesTest):
 
     def test_there_are_tables_and_translated_pages(self):
         self.assertIn("js/lang/el.js", self.tables)
-        self.assertIn("login.html", self.translated)
-        self.assertIn("report.html", self.translated)
+        for name in ("login.html", "report.html", "index.html"):
+            self.assertIn(name, self.translated)
 
     def test_an_entry_is_written_once(self):
         seen = {}
@@ -418,13 +442,15 @@ class TablesTest(FrontendLanguagesTest):
         for entry, greek in self.all_greek().items():
             if entry in SAME_IN_GREEK:
                 self.assertEqual(greek, entry)
-            else:
+            elif LETTER.search(PLACE.sub("", entry)):     # an entry of values only has no words to check
                 self.assertRegex(greek, GREEK_LETTER, entry)
 
     def test_greek_has_no_raised_dot(self):
-        # The raised dot (ano teleia) is not used to join clauses in this project's Greek.
+        # The raised dot (ano teleia) is not used to join clauses in this
+        # project's Greek. Between two spaces the same sign is the pages'
+        # separator ("Grid cell · centre 38.05°N"), as in English.
         for entry, greek in self.all_greek().items():
-            self.assertNotRegex(greek, "[··]", entry)
+            self.assertNotRegex(greek, r"(?<! )[\u00b7\u0387]|[\u00b7\u0387](?! )", entry)
 
 
 class PagesTest(FrontendLanguagesTest):
@@ -496,6 +522,11 @@ class SharedNamesTest(FrontendLanguagesTest):
         for allergen in ALLERGENS.values():
             self.assertIn(allergen["label"], greek)
 
+    def test_what_the_backend_sends_to_the_map_has_greek(self):
+        greek = self.greek_of(self.pages["index.html"])
+        for text in sorted(backend_texts_of_the_map()):
+            self.assertIn(text, greek)
+
     def test_the_map_engine_texts_are_texts_of_the_engine(self):
         engine = (FRONTEND / "vendor" / "maplibre-gl" / "maplibre-gl.esm.js").read_text(encoding="utf-8")
         entries = [entry for entry in self.tables["js/lang/el.js"][0] if entry.startswith("MapLibre:")]
@@ -551,6 +582,7 @@ class LeftOversTest(FrontendLanguagesTest):
         for city in GREEK_CITIES:
             used.update((city, f"in {city}"))
         used.update(allergen["label"] for allergen in ALLERGENS.values())
+        used.update(backend_texts_of_the_map())
         for sample in list(backend_messages()) + list(API_MESSAGES) + [
                 "Too many attempts. Please try again in 1 minute."]:
             used.add(translate_message(sample, {}, self.messages)[1])

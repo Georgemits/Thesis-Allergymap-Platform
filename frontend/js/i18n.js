@@ -34,10 +34,12 @@
  *   a table of their own (`I18n.addMessages`), those with a value in them as
  *   a pattern ("... try again in {minutes} minutes.").
  *
- * A page whose own text has no Greek yet does not call `I18n.apply()`. Its
- * header is in the chosen language (the header is shared), and the rest of
- * it stays English as a whole: `I18n.message()` and `I18n.pageLocale()`,
- * which serve the text inside a page, answer in English there.
+ * A page whose own text has no Greek yet does not call `I18n.apply()`, and
+ * stays English as a whole: there `I18n.t` and the rest answer in English,
+ * so that a script two pages share never puts a Greek word into an English
+ * page. Only the site's frame, the header and the banners under it, is in
+ * the chosen language on every page: `js/navbar.js` uses `I18n.site.t`,
+ * which translates whether the page is translated or not.
  *
  * Which language
  * --------------
@@ -96,6 +98,7 @@ const I18n = (() => {
   const lang = fromAddress() || stored() || fromBrowser();
   const locale = LANGUAGES.find((language) => language.code === lang).locale;
   const numberFormat = new Intl.NumberFormat(locale);
+  const englishNumbers = new Intl.NumberFormat(LANGUAGES[0].locale);
 
   /** Put `values` into the `{name}` places of a text. */
   function fill(text, values) {
@@ -110,22 +113,35 @@ const I18n = (() => {
     return own === undefined ? (messages[lang] || {})[text] : own;
   }
 
-  /** A text in the page's language; the English text itself when there is no translation. */
-  function t(text, values) {
-    const found = lookup(text);
-    return fill(found === undefined ? text : found, values);
-  }
+  /**
+   * The functions that translate, for the text inside a page (`always` false:
+   * they translate once the page called `apply()`) and for the site's frame
+   * (`always` true: on every page).
+   */
+  function translators(always) {
+    const find = (text) => (always || applied ? lookup(text) : undefined);
 
-  /** A text whose translation depends on its context: looked up as "text|context", then as the text alone. */
-  function tc(context, text, values) {
-    const found = lookup(`${text}|${context}`);
-    return found === undefined ? t(text, values) : fill(found, values);
-  }
+    /** A text in the page's language; the English text itself when there is no translation. */
+    function t(text, values) {
+      const found = find(text);
+      return fill(found === undefined ? text : found, values);
+    }
 
-  /** The singular or the plural of a text, for a number, which fills its `{n}` place. */
-  function tn(one, many, n, values) {
-    return t(n === 1 ? one : many, { n: numberFormat.format(n), ...values });
+    /** A text whose translation depends on its context: looked up as "text|context", then as the text alone. */
+    function tc(context, text, values) {
+      const found = find(`${text}|${context}`);
+      return found === undefined ? t(text, values) : fill(found, values);
+    }
+
+    /** The singular or the plural of a text, for a number, which fills its `{n}` place. */
+    function tn(one, many, n, values) {
+      return t(n === 1 ? one : many, { n: (always || applied ? numberFormat : englishNumbers).format(n), ...values });
+    }
+
+    return { t, tc, tn };
   }
+  const { t, tc, tn } = translators(false);
+  const site = translators(true);
 
   /**
    * A message the backend wrote, in the page's language. Its messages are
@@ -218,17 +234,19 @@ const I18n = (() => {
   function mapLocale() {
     const entries = {};
     Object.entries(catalogues[lang] || {}).forEach(([key, value]) => {
-      if (lang !== DEFAULT && key.startsWith("MapLibre:")) entries[key.slice("MapLibre:".length)] = value;
+      if (lang !== DEFAULT && applied && key.startsWith("MapLibre:")) entries[key.slice("MapLibre:".length)] = value;
     });
     return entries;
   }
 
   return {
     lang, locale, languages: LANGUAGES,
-    t, tc, tn, message, add, addMessages, apply, set, mapLocale,
+    t, tc, tn, site, message, add, addMessages, apply, set, mapLocale,
     key: (text) => text,
     /** The locale of dates and numbers inside the page's own text: English where that text is not translated. */
     pageLocale: () => (applied ? locale : LANGUAGES[0].locale),
+    /** The language of the page's own text: the chosen one, or English where that text is not translated. */
+    pageLang: () => (applied ? lang : DEFAULT),
     /** A number as the page's language writes it. */
     number: (value) => numberFormat.format(value),
   };

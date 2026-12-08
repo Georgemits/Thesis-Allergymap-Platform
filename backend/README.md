@@ -1038,8 +1038,11 @@ their scripts and the Greek texts (`frontend/js/lang/`) as text, without a
 browser, and fails when a text has no Greek, when the Greek lost a value or
 a tag of the English, when a translated page has text left unmarked, or when
 an account message written here (`app/routes/auth.py`, `app/models/user.py`,
-`app/utils/auth.py`) has no Greek. So changing the wording of such a message
-means changing its entry in `frontend/js/lang/el.js` too; the test names it.
+`app/utils/auth.py`) has no Greek, or when a text sent with the grid and the
+reports map has none (the names of the variables and of the categories, the
+notes, the sources, the scales' sources, the names of the questions). So
+changing the wording of such a text means changing its entry in
+`frontend/js/lang/` too; the test names it.
 It is skipped where the frontend is not beside the backend.
 mongomock does not apply `partialFilterExpression` while building an index, so
 that one MongoDB behaviour is documented rather than tested.

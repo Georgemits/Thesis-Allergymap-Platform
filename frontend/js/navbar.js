@@ -25,7 +25,9 @@
  * account's symptom data is simulated, and that a high-risk day is coming.
  *
  * Every text here goes through js/i18n.js, which every page loads in its
- * <head>: the header is in the participant's language on every page.
+ * <head>, as `I18n.site.t`: the header and its banners are in the
+ * participant's language on every page, also on a page whose own text is
+ * not translated.
  *
  * Uses session.js when the page loads it (the account area and the banners
  * wait for DOMContentLoaded, by which time it is there). Also defines the
@@ -55,13 +57,13 @@ function languageSwitch() {
     `<button type="button" class="lang-option" data-lang="${code}" lang="${code}" ` +
       `aria-pressed="${code === I18n.lang}" title="${name}">` +
       `<span aria-hidden="true">${short}</span><span class="visually-hidden">${name} (${short})</span></button>`);
-  return `<div class="lang-switch" role="group" aria-label="${I18n.t("Language")}">${buttons.join("")}</div>`;
+  return `<div class="lang-switch" role="group" aria-label="${I18n.site.t("Language")}">${buttons.join("")}</div>`;
 }
 
 function renderHeader() {
   const header = document.getElementById("siteHeader");
   if (!header) return;
-  const t = I18n.t;
+  const t = I18n.site.t;
   const page = header.dataset.page || "";
   const current = (name) => (name === page ? ' aria-current="page"' : "");
   const links = NAV_PAGES
@@ -89,7 +91,7 @@ function renderHeader() {
       `<button type="button" class="nav-toggle" aria-label="${t("Menu")}" aria-expanded="false" aria-controls="siteNav">` +
         "<span></span><span></span><span></span>" +
       "</button>" +
-      `<nav class="site-nav" id="siteNav" aria-label="${I18n.tc("navigation", "Main")}">` +
+      `<nav class="site-nav" id="siteNav" aria-label="${I18n.site.tc("navigation", "Main")}">` +
         `<ul class="nav-links">${links}</ul>` +
         '<div class="nav-actions">' +
           `<a class="nav-cta" href="report.html"${current("report")}>${t("Report symptoms")}</a>` +
@@ -136,7 +138,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const signOut = document.createElement("button");
   signOut.type = "button";
   signOut.className = "nav-account nav-signout";
-  signOut.textContent = I18n.t("Sign out");
+  signOut.textContent = I18n.site.t("Sign out");
   signOut.addEventListener("click", async () => {
     signOut.disabled = true;
     await Session.signOut();
@@ -203,7 +205,7 @@ function demoBanner() {
   banner.className = "site-banner demo-banner";
   banner.setAttribute("role", "note");
   // One span, so the banner's flex gap does not split the sentence apart.
-  banner.innerHTML = `<span>${I18n.t(
+  banner.innerHTML = `<span>${I18n.site.t(
     "<strong>Demo account.</strong> The symptom reports of this account are " +
     "<strong>simulated</strong>, to show how the forecast learns; the pollen, " +
     "dust and weather data are real.")}</span>`;
@@ -223,22 +225,22 @@ function alertBanner(alert, city) {
 
   const text = document.createElement("span");
   const headline = document.createElement("strong");
-  headline.textContent = I18n.t(ALERT_HEADLINES[alert.band] || I18n.key("Allergy risk on {day}"),
+  headline.textContent = I18n.site.t(ALERT_HEADLINES[alert.band] || I18n.key("Allergy risk on {day}"),
     { day: formatForecastDay(alert.date, undefined, I18n.locale) });
   // Where and from what, as whole phrases: Greek says "in Athens" with the
   // city's own article, and the cause in its own form.
-  const where = city ? ` ${I18n.t(`in ${city}`)}` : "";
-  const cause = midSentence(I18n.t(driverLabel(alert)));
-  text.append(headline, `${where}${cause ? I18n.t(", mainly from {cause}.", { cause }) : "."} `);
+  const where = city ? ` ${I18n.site.t(`in ${city}`)}` : "";
+  const cause = midSentence(I18n.site.t(driverLabel(alert)));
+  text.append(headline, `${where}${cause ? I18n.site.t(", mainly from {cause}.", { cause }) : "."} `);
 
   const link = document.createElement("a");
   link.href = "myhealth.html#forecast";
-  link.textContent = I18n.t("See your forecast");
+  link.textContent = I18n.site.t("See your forecast");
 
   const close = document.createElement("button");
   close.type = "button";
   close.className = "banner-close";
-  close.setAttribute("aria-label", I18n.t("Dismiss this alert"));
+  close.setAttribute("aria-label", I18n.site.t("Dismiss this alert"));
   close.textContent = "×";
   close.addEventListener("click", () => {
     banner.remove();

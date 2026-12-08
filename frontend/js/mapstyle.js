@@ -160,8 +160,14 @@ export function inverseOf(geojson) {
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 
-/** A place's name in Latin script: the English name where there is one. */
-const NAME = ["coalesce", ["get", "name:en"], ["get", "name_en"], ["get", "name:latin"], ["get", "name"]];
+/**
+ * A place's name on the background map. On an English page in Latin script,
+ * the English name where there is one; on a Greek page the Greek name, or
+ * the name the place has locally.
+ */
+const NAME = I18n.pageLang() === "el"
+  ? ["coalesce", ["get", "name:el"], ["get", "name"]]
+  : ["coalesce", ["get", "name:en"], ["get", "name_en"], ["get", "name:latin"], ["get", "name"]];
 
 const line = (id, sourceLayer, filter, paint, extra = {}) => ({
   id, type: "line", source: "basemap", "source-layer": sourceLayer, filter,

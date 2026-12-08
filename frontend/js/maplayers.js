@@ -71,13 +71,23 @@ function cellsGeoJson(grid) {
 }
 
 /** One point per prefecture, where its name goes. */
+/**
+ * The name a prefecture's label shows. On a Greek page the Greek name, in
+ * capitals as Greek writes them: without the accent (the style's own
+ * "uppercase" would keep it).
+ */
+function labelOf(properties) {
+  if (I18n.pageLang() !== "el" || !properties.name_el) return properties.name;
+  return properties.name_el.normalize("NFD").replace(/\u0301/g, "").normalize("NFC").toUpperCase();
+}
+
 function regionLabelsGeoJson(regions) {
   if (!regions) return EMPTY;
   return {
     type: "FeatureCollection",
     features: regions.features.filter((f) => Array.isArray(f.properties.label)).map((f) => ({
       type: "Feature", id: f.id,
-      properties: { name: f.properties.name, name_el: f.properties.name_el },
+      properties: { name: f.properties.name, name_el: f.properties.name_el, label: labelOf(f.properties) },
       geometry: { type: "Point", coordinates: f.properties.label },
     })),
   };
@@ -153,7 +163,7 @@ export function dataLayers() {
       // sideways: beside its point it would sit on the neighbour's land.
       { id: "region-labels", type: "symbol", source: "region-labels", minzoom: 5.6,
         layout: {
-          "text-field": ["get", "name"], "text-font": [FONTS.bold],
+          "text-field": ["get", "label"], "text-font": [FONTS.bold],
           "text-size": zoom(5.6, 9.5, 7, 11.5, 9, 14.5), "text-transform": "uppercase",
           "text-letter-spacing": 0.07, "text-max-width": 7, "text-padding": 3,
           "text-variable-anchor": ["center", "top", "bottom"],

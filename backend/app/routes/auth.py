@@ -66,6 +66,7 @@ from ..utils.auth import (
     revoke_sessions,
     start_session,
 )
+from ..utils.language import request_language
 from ..utils.serialization import serialize_doc
 
 bp = Blueprint("auth", __name__)
@@ -157,7 +158,7 @@ def _issue_code(email: str, purpose: str, now: datetime, deliver: bool = True) -
         upsert=True,
     )
     if deliver:
-        mailer.send_code(current_app.config, email, code, purpose)
+        mailer.send_code(current_app.config, email, code, purpose, request_language())
 
 
 def _consume_code(email: str, purpose: str, candidate: str, now: datetime) -> bool:
@@ -257,7 +258,7 @@ def register():
     registered = mongo.db[USERS].find_one({"email": email}, {"_id": 1}) is not None
     _issue_code(email, otp.PURPOSE_VERIFY_EMAIL, now, deliver=not registered)
     if registered:
-        mailer.send_existing_account_notice(current_app.config, email)
+        mailer.send_existing_account_notice(current_app.config, email, request_language())
     return _code_sent_response(email)
 
 

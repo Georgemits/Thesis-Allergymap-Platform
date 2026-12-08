@@ -109,6 +109,7 @@ th-allergymap/
 │       │                        email codes, sessions, mailer
 │       └── utils/
 │           ├── auth.py        ← Sessions and @login_required
+│           ├── language.py    ← The language a request asks for, for the emails
 │           ├── throttle.py    ← Limits on sign-in attempts and emailed codes
 │           └── geo.py         ← Location helper functions
 │

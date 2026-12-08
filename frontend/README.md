@@ -22,7 +22,7 @@ session cookie, which the browser only sends to the address that set it.
 |------------------|--------------------------------------------------------------|
 | `i18n.js`         | The two languages, English and Greek (global `I18n`): which language the participant gets, and how a text of a page or of a script gets its Greek. See *Languages* below |
 | `lang/el.js`, `lang/el-login.js`, `lang/el-report.js`, `lang/el-map.js`, `lang/el-myhealth.js` | The Greek texts, English on the left and Greek on the right: what every page shares (header, banners, cities, factors, levels, the words more than one page says, the map engine's buttons, the backend's messages), and one file per page |
-| `api.js`          | Thin `fetch` wrapper around the backend API (single source of truth for all endpoint URLs). Puts the backend's error messages into the page's language (`I18n.message`) |
+| `api.js`          | Thin `fetch` wrapper around the backend API (single source of truth for all endpoint URLs). Puts the backend's error messages into the page's language (`I18n.message`), and names the participant's language in every request (`Accept-Language`), which is how the backend knows in which language to write an email |
 | `session.js`       | Who is signed in: one `GET /api/auth/me` per page, shared; safe `next` redirects |
 | `navbar.js`         | The site header, written into the placeholder every page carries: the strip, the brand, the menu, "Report symptoms", the account area ("Sign in", or "Sign out"); and the banners under it: "Demo account -- simulated reports", and the high-risk alert. Also the small helpers the pages share (`formatForecastDay`, `driverLabel`, `riskBandName` for the name of a risk band in the page's language, and `midSentence`, which writes a factor's name inside a sentence: "olive pollen", but "PM2.5" and "Saharan dust") |
 | `scales.js`         | The colour classes: one flat colour per published level (allergens, particles) or per value class (temperature, humidity), from the scale the backend sends with each variable. Shared by the map and the health status page |
@@ -852,6 +852,13 @@ Greek one (`js/mapstyle.js`).
 the validation errors of the API that no form of the site can cause stay
 English.
 
+**The emails** (verification code, password reset code, "you already have
+an account") are written by the backend, in both languages. `js/api.js`
+sends the choice of the switch with every request (`Accept-Language:
+I18n.lang`), and the backend writes the email of that request in that
+language (`backend/app/utils/language.py`, `mailer.TEXTS`). The choice is
+not stored with the account.
+
 **The Greek texts** are plain tables in `js/lang/`, English on the left:
 `el.js` for what every page shares, and one file per page. An entry is
 written once: a word that a second page starts to say ("Reports", "Mean
@@ -868,9 +875,11 @@ of the backend those two can show (step 1, 7 December 2026), the map page,
 both of its maps, with what the backend sends for them (step 2, 8 December
 2026), and myHealth, its five sections, with the status's note and sources,
 the allergen catalogue and the names in the correlations (step 3, 8 December
-2026). So every page a participant opens is in both languages. Still English
-only: the three emails (verification code, reminder, password reset) and the
-error messages of the backend that are not about accounts; those follow.
+2026), and the three emails (step 4, 8 December 2026). So every page a
+participant opens and every email they get is in both languages. English
+only, on purpose: the validation errors of the API that no form of the site
+can cause, the licence notice of the administrative boundaries and the names
+of the data sources.
 
 **Greek is longer than English.** Where a Greek text did not fit, the Greek
 was shortened (the panel of *Today* says "Αποτέλεσμα" for "Result today") or

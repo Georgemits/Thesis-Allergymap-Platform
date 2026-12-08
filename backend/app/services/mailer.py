@@ -1,5 +1,9 @@
 """Outgoing email: the verification and password-reset codes.
 
+The messages exist in the site's two languages, English and Greek. The
+caller says which (`language`); the routes take it from the request, which
+carries the participant's choice of language (app/utils/language.py).
+
 Four backends, chosen with ``MAIL_BACKEND``:
 
 * ``console`` (default) -- writes the message to the backend log. Used for
@@ -66,14 +70,113 @@ class MailError(Exception):
 
 # ── Message texts ──────────────────────────────────────────────────────────
 
-def _layout(title: str, paragraphs: list, code: str | None = None) -> str:
+DEFAULT_LANGUAGE = "en"
+
+#: The emails in the site's two languages. The English is what was sent
+#: before the site had Greek. The Greek follows the site's wording
+#: (frontend/js/lang/el.js): the polite plural, "κωδικός πρόσβασης" for a
+#: password, so that it is never taken for the emailed code ("κωδικός").
+#: `{code}`, `{minutes}` and `{url}` are filled in when a message is built.
+TEXTS = {
+    "en": {
+        PURPOSE_VERIFY_EMAIL: {
+            "subject": "{code} is your AllergyMap verification code",
+            "title": "Confirm your email address",
+            "paragraphs": [
+                "Enter this code to finish creating your AllergyMap account:",
+                "The code expires in {minutes} minutes.",
+                "If you did not try to create an account, you can ignore this email. "
+                "No account is created without this code.",
+            ],
+        },
+        PURPOSE_RESET_PASSWORD: {
+            "subject": "{code} is your AllergyMap password reset code",
+            "title": "Reset your password",
+            "paragraphs": [
+                "Enter this code to choose a new password for your AllergyMap account:",
+                "The code expires in {minutes} minutes.",
+                "If you did not ask to reset your password, you can ignore this email. "
+                "Your password stays the same.",
+            ],
+        },
+        "existing_account": {
+            "subject": "You already have an AllergyMap account",
+            "title": "You already have an account",
+            "paragraphs": [
+                "Someone, probably you, tried to create an AllergyMap account with this "
+                "email address. An account with this address already exists.",
+                "If it was you, sign in instead. If you have forgotten your password, "
+                "use \"Forgot password?\" on the sign-in page.",
+                "If it was not you, you can ignore this email. Nothing has changed.",
+            ],
+        },
+        "site": "AllergyMap: {url}",
+        "sign_in": "Sign in: {url}/login.html",
+        "footer": "AllergyMap is a university research platform (University of Patras). "
+                  "This is an automatic message; replies are not read.",
+    },
+    "el": {
+        PURPOSE_VERIFY_EMAIL: {
+            "subject": "{code} είναι ο κωδικός επαλήθευσής σας στο AllergyMap",
+            "title": "Επιβεβαιώστε τη διεύθυνση email σας",
+            "paragraphs": [
+                "Γράψτε αυτόν τον κωδικό για να ολοκληρώσετε τη δημιουργία του λογαριασμού "
+                "σας στο AllergyMap:",
+                "Ο κωδικός λήγει σε {minutes} λεπτά.",
+                "Αν δεν προσπαθήσατε να δημιουργήσετε λογαριασμό, μπορείτε να αγνοήσετε "
+                "αυτό το email. Κανένας λογαριασμός δεν δημιουργείται χωρίς αυτόν τον κωδικό.",
+            ],
+        },
+        PURPOSE_RESET_PASSWORD: {
+            "subject": "{code} είναι ο κωδικός σας για νέο κωδικό πρόσβασης στο AllergyMap",
+            "title": "Ορίστε νέο κωδικό πρόσβασης",
+            "paragraphs": [
+                "Γράψτε αυτόν τον κωδικό για να ορίσετε νέο κωδικό πρόσβασης για τον "
+                "λογαριασμό σας στο AllergyMap:",
+                "Ο κωδικός λήγει σε {minutes} λεπτά.",
+                "Αν δεν ζητήσατε νέο κωδικό πρόσβασης, μπορείτε να αγνοήσετε αυτό το email. "
+                "Ο κωδικός πρόσβασής σας μένει ο ίδιος.",
+            ],
+        },
+        "existing_account": {
+            "subject": "Έχετε ήδη λογαριασμό στο AllergyMap",
+            "title": "Έχετε ήδη λογαριασμό",
+            "paragraphs": [
+                "Κάποιος, πιθανότατα εσείς, προσπάθησε να δημιουργήσει λογαριασμό στο "
+                "AllergyMap με αυτή τη διεύθυνση email. Υπάρχει ήδη λογαριασμός με αυτή τη "
+                "διεύθυνση.",
+                "Αν ήσασταν εσείς, συνδεθείτε. Αν ξεχάσατε τον κωδικό πρόσβασής σας, πατήστε "
+                "«Ξεχάσατε τον κωδικό;» στη σελίδα σύνδεσης.",
+                "Αν δεν ήσασταν εσείς, μπορείτε να αγνοήσετε αυτό το email. Δεν άλλαξε τίποτα.",
+            ],
+        },
+        "site": "AllergyMap: {url}",
+        "sign_in": "Σύνδεση: {url}/login.html",
+        "footer": "Το AllergyMap είναι ερευνητική πλατφόρμα του Πανεπιστημίου Πατρών. "
+                  "Αυτό είναι αυτόματο μήνυμα. Οι απαντήσεις δεν διαβάζονται.",
+    },
+}
+
+LANGUAGES = tuple(TEXTS)
+
+
+def _known(language: str) -> str:
+    """`language` when the messages exist in it, else English."""
+    return language if language in TEXTS else DEFAULT_LANGUAGE
+
+
+def _layout(title: str, paragraphs: list, code: str | None = None,
+            language: str = DEFAULT_LANGUAGE) -> str:
     """Wrap message paragraphs in a small, email-client-safe HTML page.
 
     Inline styles only: most email clients ignore <style> blocks. Colours are
-    the site's brand blue and body grey (frontend/css/style.css).
+    the site's brand blue and body grey (frontend/css/style.css). A message
+    that is not in English says so (`lang`), for a screen reader.
     """
+    language = _known(language)
+    spoken = "" if language == DEFAULT_LANGUAGE else f' lang="{language}"'
     parts = [
-        '<div style="font-family:Arial,Helvetica,sans-serif;color:#545454;'
+        f'<div{spoken} style="font-family:Arial,Helvetica,sans-serif;color:#545454;'
         'max-width:520px;margin:0 auto;padding:24px;line-height:1.55">',
         '<p style="font-weight:700;letter-spacing:.06em;color:#004380;'
         'text-transform:uppercase;margin:0 0 16px">AllergyMap</p>',
@@ -89,13 +192,13 @@ def _layout(title: str, paragraphs: list, code: str | None = None) -> str:
             )
     parts.append(
         '<p style="font-size:12px;color:#5f6b76;margin:24px 0 0">'
-        "AllergyMap is a university research platform (University of Patras). "
-        "This is an automatic message; replies are not read.</p></div>"
+        f'{html.escape(TEXTS[language]["footer"])}</p></div>'
     )
     return "".join(parts)
 
 
-def render_code_email(code: str, purpose: str, base_url: str = "") -> tuple:
+def render_code_email(code: str, purpose: str, base_url: str = "",
+                      language: str = DEFAULT_LANGUAGE) -> tuple:
     """Build the subject, plain text and HTML for a code email.
 
     The code is also in the subject line, so it can be read from a phone's
@@ -105,6 +208,7 @@ def render_code_email(code: str, purpose: str, base_url: str = "") -> tuple:
         code: The six digits.
         purpose: ``verify_email`` or ``reset_password``.
         base_url: Public site address, added as a link when known.
+        language: ``"en"`` or ``"el"``; any other is written in English.
 
     Returns:
         ``(subject, text, html)``.
@@ -112,35 +216,21 @@ def render_code_email(code: str, purpose: str, base_url: str = "") -> tuple:
     Raises:
         ValueError: If `purpose` is unknown.
     """
-    if purpose == PURPOSE_VERIFY_EMAIL:
-        subject = f"{code} is your AllergyMap verification code"
-        title = "Confirm your email address"
-        paragraphs = [
-            "Enter this code to finish creating your AllergyMap account:",
-            f"The code expires in {CODE_TTL_MINUTES} minutes.",
-            "If you did not try to create an account, you can ignore this email. "
-            "No account is created without this code.",
-        ]
-    elif purpose == PURPOSE_RESET_PASSWORD:
-        subject = f"{code} is your AllergyMap password reset code"
-        title = "Reset your password"
-        paragraphs = [
-            "Enter this code to choose a new password for your AllergyMap account:",
-            f"The code expires in {CODE_TTL_MINUTES} minutes.",
-            "If you did not ask to reset your password, you can ignore this email. "
-            "Your password stays the same.",
-        ]
-    else:
+    if purpose not in (PURPOSE_VERIFY_EMAIL, PURPOSE_RESET_PASSWORD):
         raise ValueError(f"Unknown code purpose: {purpose!r}.")
-
+    language = _known(language)
+    texts = TEXTS[language]
+    message = texts[purpose]
+    subject = message["subject"].format(code=code)
+    paragraphs = [text.format(minutes=CODE_TTL_MINUTES) for text in message["paragraphs"]]
     if base_url:
-        paragraphs.append(f"AllergyMap: {base_url}")
+        paragraphs.append(texts["site"].format(url=base_url))
 
     text = "\n\n".join([paragraphs[0], f"    {code}", *paragraphs[1:]])
-    return subject, text, _layout(title, paragraphs, code)
+    return subject, text, _layout(message["title"], paragraphs, code, language)
 
 
-def render_existing_account_email(base_url: str = "") -> tuple:
+def render_existing_account_email(base_url: str = "", language: str = DEFAULT_LANGUAGE) -> tuple:
     """Build the message sent when someone signs up with a registered address.
 
     Sign-up answers the same way whether or not an address already has an
@@ -149,23 +239,19 @@ def render_existing_account_email(base_url: str = "") -> tuple:
 
     Args:
         base_url: Public site address, added as a link when known.
+        language: ``"en"`` or ``"el"``; any other is written in English.
 
     Returns:
         ``(subject, text, html)``.
     """
-    subject = "You already have an AllergyMap account"
-    title = "You already have an account"
-    paragraphs = [
-        "Someone, probably you, tried to create an AllergyMap account with this "
-        "email address. An account with this address already exists.",
-        "If it was you, sign in instead. If you have forgotten your password, "
-        "use \"Forgot password?\" on the sign-in page.",
-        "If it was not you, you can ignore this email. Nothing has changed.",
-    ]
+    language = _known(language)
+    texts = TEXTS[language]
+    message = texts["existing_account"]
+    paragraphs = list(message["paragraphs"])
     if base_url:
-        paragraphs.append(f"Sign in: {base_url}/login.html")
+        paragraphs.append(texts["sign_in"].format(url=base_url))
     text = "\n\n".join(paragraphs)
-    return subject, text, _layout(title, paragraphs)
+    return message["subject"], text, _layout(message["title"], paragraphs, language=language)
 
 
 # ── Backends ───────────────────────────────────────────────────────────────
@@ -374,7 +460,8 @@ def dispatch(config, to: str, subject: str, text: str, html_body: str) -> None:
         deliver()
 
 
-def send_code(config, email: str, code: str, purpose: str) -> None:
+def send_code(config, email: str, code: str, purpose: str,
+              language: str = DEFAULT_LANGUAGE) -> None:
     """Email a verification or password-reset code.
 
     Args:
@@ -382,19 +469,23 @@ def send_code(config, email: str, code: str, purpose: str) -> None:
         email: Recipient.
         code: The six digits.
         purpose: ``verify_email`` or ``reset_password``.
+        language: The language of the message, ``"en"`` or ``"el"``.
     """
-    subject, text, html_body = render_code_email(code, purpose, config.get("APP_BASE_URL", ""))
+    subject, text, html_body = render_code_email(
+        code, purpose, config.get("APP_BASE_URL", ""), language)
     dispatch(config, email, subject, text, html_body)
 
 
-def send_existing_account_notice(config, email: str) -> None:
+def send_existing_account_notice(config, email: str, language: str = DEFAULT_LANGUAGE) -> None:
     """Tell the owner of an address that someone tried to sign up with it.
 
     Args:
         config: The Flask config mapping.
         email: Recipient.
+        language: The language of the message, ``"en"`` or ``"el"``.
     """
-    subject, text, html_body = render_existing_account_email(config.get("APP_BASE_URL", ""))
+    subject, text, html_body = render_existing_account_email(
+        config.get("APP_BASE_URL", ""), language)
     dispatch(config, email, subject, text, html_body)
 
 

@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import smtplib
 import sys
 import unittest
@@ -13,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.services import mailer  # noqa: E402
-from app.services.otp import PURPOSE_RESET_PASSWORD, PURPOSE_VERIFY_EMAIL  # noqa: E402
+from app.services.otp import CODE_TTL_MINUTES, PURPOSE_RESET_PASSWORD, PURPOSE_VERIFY_EMAIL  # noqa: E402
 
 RESEND_CONFIG = {
     "MAIL_BACKEND": "resend",
@@ -63,6 +64,87 @@ class TestMessageTexts(unittest.TestCase):
         _, _, html = mailer.render_code_email("123456", PURPOSE_VERIFY_EMAIL,
                                               base_url='https://x.example/"><script>')
         self.assertNotIn("<script>", html)
+
+
+GREEK_LETTER = re.compile(r"[\u0370-\u03ff\u1f00-\u1fff]")
+
+
+class TestMessageLanguages(unittest.TestCase):
+    """The same three messages in Greek, for a participant who chose Greek."""
+
+    def test_greek_verification_email(self):
+        subject, text, html = mailer.render_code_email("042917", PURPOSE_VERIFY_EMAIL, language="el")
+        for part in (subject, text, html):
+            self.assertIn("042917", part)
+            self.assertRegex(part, GREEK_LETTER)
+        self.assertIn("κωδικός επαλήθευσής", subject)
+        self.assertIn(f"{CODE_TTL_MINUTES} λεπτά", text)
+        self.assertNotIn("ignore this email", text)
+        self.assertTrue(html.startswith('<div lang="el" '))
+
+    def test_greek_reset_email_names_the_password_and_not_only_a_code(self):
+        subject, text, _ = mailer.render_code_email("111222", PURPOSE_RESET_PASSWORD, language="el")
+        self.assertIn("111222", subject)
+        self.assertIn("κωδικό πρόσβασης", subject)
+        self.assertIn("Ο κωδικός πρόσβασής σας μένει ο ίδιος", text)
+
+    def test_greek_existing_account_notice_has_no_code_and_the_sign_in_link(self):
+        subject, text, html = mailer.render_existing_account_email("https://allergymap.example", "el")
+        self.assertRegex(subject, GREEK_LETTER)
+        self.assertNotRegex(text, r"\b\d{6}\b")
+        self.assertIn("Σύνδεση: https://allergymap.example/login.html", text)
+        self.assertIn("Πανεπιστημίου Πατρών", html)
+
+    def test_english_is_the_default_and_the_fallback(self):
+        english = mailer.render_code_email("042917", PURPOSE_VERIFY_EMAIL)
+        self.assertEqual(mailer.render_code_email("042917", PURPOSE_VERIFY_EMAIL, language="en"), english)
+        self.assertEqual(mailer.render_code_email("042917", PURPOSE_VERIFY_EMAIL, language="fr"), english)
+        self.assertNotIn(" lang=", english[2])
+        self.assertEqual(mailer.render_existing_account_email(language="de"),
+                         mailer.render_existing_account_email())
+
+    def test_every_language_has_every_message_with_the_same_values(self):
+        """A message added or reworded in English has to be written in Greek too."""
+        def shape(node):
+            if isinstance(node, dict):
+                return {key: shape(value) for key, value in node.items()}
+            if isinstance(node, list):
+                return [shape(value) for value in node]
+            return sorted(re.findall(r"\{(\w+)\}", node))
+
+        english = shape(mailer.TEXTS["en"])
+        self.assertEqual(set(mailer.LANGUAGES), {"en", "el"})
+        for language in mailer.LANGUAGES:
+            self.assertEqual(shape(mailer.TEXTS[language]), english, language)
+
+    def test_greek_is_greek_and_written_as_the_site_writes_it(self):
+        def texts(node):
+            if isinstance(node, dict):
+                for value in node.values():
+                    yield from texts(value)
+            elif isinstance(node, list):
+                for value in node:
+                    yield from texts(value)
+            else:
+                yield node
+
+        for text in texts(mailer.TEXTS["el"]):
+            if text == mailer.TEXTS["en"]["site"]:      # "AllergyMap: {url}", a name and an address
+                continue
+            self.assertRegex(text, GREEK_LETTER, text)
+            self.assertNotRegex(text, "[\u00b7\u0387]", text)          # no raised dot between clauses
+            self.assertNotRegex(text, r";\s+\S", text)                 # ";" is the Greek question mark
+
+    def test_the_language_reaches_the_message_that_is_sent(self):
+        mailer.OUTBOX.clear()
+        config = {"MAIL_BACKEND": "memory", "MAIL_ASYNC": False}
+        mailer.send_code(config, "a@example.com", "042917", PURPOSE_VERIFY_EMAIL, "el")
+        mailer.send_existing_account_notice(config, "a@example.com", "el")
+        mailer.send_code(config, "a@example.com", "042917", PURPOSE_VERIFY_EMAIL)
+        greek_code, greek_notice, english_code = mailer.OUTBOX
+        self.assertIn("κωδικός επαλήθευσής", greek_code["subject"])
+        self.assertIn("Έχετε ήδη λογαριασμό", greek_notice["subject"])
+        self.assertIn("verification code", english_code["subject"])
 
 
 class TestResendRequest(unittest.TestCase):

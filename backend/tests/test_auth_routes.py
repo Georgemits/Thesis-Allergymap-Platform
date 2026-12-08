@@ -387,6 +387,62 @@ class TestPasswordReset(AuthTestCase):
         self.assertEqual(response.status_code, 429)
 
 
+class TestEmailLanguage(AuthTestCase):
+    """The emails are written in the language the request asks for (Accept-Language)."""
+
+    GREEK = {"Accept-Language": "el"}
+
+    def register(self, email=EMAIL, headers=None):
+        return self.client.post("/api/auth/register", headers=headers,
+                                json={"email": email, "password": STRONG_PASSWORD})
+
+    def test_a_greek_page_gets_the_verification_code_in_greek(self):
+        self.assertEqual(self.register(headers=self.GREEK).status_code, 202)
+        message = self.outbox[-1]
+        self.assertIn("κωδικός επαλήθευσής", message["subject"])
+        self.assertIn("Γράψτε αυτόν τον κωδικό", message["text"])
+        # The code is found and works as in English.
+        verified = self.client.post("/api/auth/verify-email", headers=self.GREEK, json={
+            "email": EMAIL, "code": last_code(EMAIL), "password": STRONG_PASSWORD})
+        self.assertEqual(verified.status_code, 201)
+
+    def test_without_the_header_and_for_other_languages_the_email_is_english(self):
+        for index, headers in enumerate((None, {"Accept-Language": "en"}, {"Accept-Language": "fr-FR,fr;q=0.9"},
+                                         {"Accept-Language": "en-GB,en;q=0.9,el;q=0.5"})):
+            self.outbox.clear()
+            self.register(email=f"person{index}@example.com", headers=headers)
+            self.assertIn("verification code", self.outbox[-1]["subject"], headers)
+
+    def test_a_browser_that_prefers_greek_gets_greek(self):
+        self.register(headers={"Accept-Language": "el-GR,el;q=0.9,en;q=0.8"})
+        self.assertIn("κωδικός επαλήθευσής", self.outbox[-1]["subject"])
+
+    def test_the_notice_about_an_existing_account_is_in_greek_too(self):
+        sign_up(self.app.test_client(), EMAIL)
+        self.outbox.clear()
+        self.assertEqual(self.register(headers=self.GREEK).status_code, 202)
+        self.assertEqual(len(self.outbox), 1)
+        self.assertIn("Έχετε ήδη λογαριασμό", self.outbox[0]["subject"])
+        self.assertNotRegex(self.outbox[0]["text"], r"\b\d{6}\b")
+
+    def test_the_password_reset_code_is_in_greek(self):
+        sign_up(self.app.test_client(), EMAIL)
+        self.outbox.clear()
+        response = self.client.post("/api/auth/forgot-password", headers=self.GREEK, json={"email": EMAIL})
+        self.assertEqual(response.status_code, 202)
+        self.assertIn("κωδικό πρόσβασης", self.outbox[-1]["subject"])
+        reset = self.client.post("/api/auth/reset-password", json={
+            "email": EMAIL, "code": last_code(EMAIL), "password": OTHER_PASSWORD})
+        self.assertEqual(reset.status_code, 200)
+
+    def test_the_answer_to_the_page_is_the_same_in_both_languages(self):
+        """The language changes the email only: status and body are what the page expects."""
+        greek = self.register(email="a@example.com", headers=self.GREEK)
+        english = self.register(email="b@example.com")
+        self.assertEqual(greek.status_code, english.status_code)
+        self.assertEqual(set(greek.get_json()), set(english.get_json()))
+
+
 class TestChangePassword(AuthTestCase):
     def setUp(self):
         super().setUp()

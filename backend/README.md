@@ -56,9 +56,10 @@ backend/
     │   ├── station_frames.py  ← station observations: the hour's measurement, the model value of the station's cell, agreement statistics
     │   ├── otp.py             ← 6-digit email codes: generation, keyed hashing, expiry rules
     │   ├── sessions.py        ← session tokens and their stored form
-    │   └── mailer.py          ← email texts + console / SMTP / Resend / memory backends
+    │   └── mailer.py          ← email texts in English and Greek + console / SMTP / Resend / memory backends
     └── utils/
         ├── auth.py            ← sessions on requests, @login_required
+        ├── language.py        ← the language a request asks for (Accept-Language), for the emails
         ├── throttle.py        ← MongoDB-backed attempt counters
         ├── geo.py             ← haversine distance, nearest_city(), the 10 cities
         ├── serialization.py   ← explicit-UTC timestamps in responses
@@ -168,6 +169,23 @@ can say where codes go instead of promising an email.
 `python scripts/send_test_email.py you@example.com` sends one message in the
 foreground and prints the server's answer: sign-up sends on a background
 thread, so a refused message otherwise shows up only in the log.
+
+**The emails are in English or in Greek.** The site has both languages, and
+its pages translate their own texts and this backend's error messages in the
+browser (see *Languages* in `frontend/README.md`). An email is the one text
+the backend writes that no page can translate afterwards, so the three
+messages (verification code, password reset code, "you already have an
+account") exist in both languages in `mailer.TEXTS`. Which one is sent is
+decided by the request that causes it: `frontend/js/api.js` sends the
+participant's choice of language with every request in the standard
+`Accept-Language` header, and `app/utils/language.py` reads it
+(`request_language()`: Greek when the header prefers Greek to English,
+English otherwise, also for a client that sends no header). Nothing about
+the language is stored with the account. The English messages are, to the
+byte, what was sent before; the Greek ones follow the site's wording
+("κωδικός πρόσβασης" for a password, "κωδικός" for the emailed code) and
+carry `lang="el"` in their HTML. The status and the body of the answer are
+the same in both languages.
 
 ### Not revealing who has an account
 
@@ -961,7 +979,8 @@ python -m unittest discover -s tests -v
 ```
 
 Pure-function tests cover `parse_date_range()`, the timestamp serialisation helpers, email/password validation, the
-`public_user` whitelist, email codes, session tokens, the mailer (texts, the
+`public_user` whitelist, email codes, session tokens, the mailer (texts in
+both languages, with the same messages and the same values in each; the
 Resend request and the SMTP exchange, no network), the map readings, the grid
 frames (`test_grid_frames.py`: decoding, the scales and band edges, the
 weather's class scales and the categories, the cell lookup on the synthetic

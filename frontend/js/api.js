@@ -13,11 +13,16 @@
  * in" (401) or "slow down" (429) specifically. The backend writes its error
  * messages in English; here they are put into the language of the page's
  * text (`I18n.message`, js/i18n.js), so that every page shows them translated.
+ *
+ * Every request names the participant's language in the standard
+ * `Accept-Language` header (the choice of the EN | GR switch, not the
+ * browser's own list). The backend needs it for the one thing it writes
+ * itself and no page can translate afterwards: the emails.
  */
 const API = (() => {
   async function request(path, options = {}) {
     const { headers: extraHeaders, ...rest } = options;
-    const headers = { Accept: "application/json", ...extraHeaders };
+    const headers = { Accept: "application/json", "Accept-Language": I18n.lang, ...extraHeaders };
     if (rest.body !== undefined) headers["Content-Type"] = "application/json";
 
     let res;

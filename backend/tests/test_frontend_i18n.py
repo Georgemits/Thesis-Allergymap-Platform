@@ -587,6 +587,11 @@ class MessagesTest(FrontendLanguagesTest):
             translation, _ = translate_message(sample, {}, self.messages)
             self.assertIsNotNone(translation, sample)
 
+    def test_every_request_names_the_language_for_the_emails(self):
+        """The backend writes its emails in the language of the request (app/utils/language.py)."""
+        source = (FRONTEND / "js" / "api.js").read_text(encoding="utf-8")
+        self.assertIn('"Accept-Language": I18n.lang', source)
+
     def test_a_message_the_tables_do_not_know_stays_as_it_came(self):
         self.assertEqual(translate_message("lat and lon must be numbers.", {}, self.messages), (None, None))
 

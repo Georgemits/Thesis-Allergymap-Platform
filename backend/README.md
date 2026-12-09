@@ -1052,7 +1052,9 @@ on the real grid reads its own cell), the correlation routes' city scope
 (judged from the coordinates) and the cleanup script. Install it with
 `pip install -r requirements-dev.txt`; without it those tests are skipped.
 
-One test file is about the frontend: `test_frontend_i18n.py` reads the pages,
+Two test files are about the frontend. `test_frontend_news.py` keeps the
+News page from turning other people's posts into markup, and its links and
+pictures checked (see *News* in `frontend/README.md`). `test_frontend_i18n.py` reads the pages,
 their scripts and the Greek texts (`frontend/js/lang/`) as text, without a
 browser, and fails when a text has no Greek, when the Greek lost a value or
 a tag of the English, when a translated page has text left unmarked, or when

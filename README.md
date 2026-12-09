@@ -123,6 +123,7 @@ th-allergymap/
 │   │                            data (allergy profile and account settings)
 │   ├── report.html            ← Form where signed-in users submit their symptoms (VAS tool, 0-12) at an exact position
 │   ├── login.html             ← Sign in, create an account, reset a password
+│   ├── news.html              ← News: the latest posts of Copernicus (CAMS) and the journal Allergy (EAACI) on Bluesky, like a blog
 │   ├── health.html, dashboard.html, profile.html ← Old addresses; each sends on to its section of myHealth
 │   ├── css/style.css          ← Light clinical theme (WCAG AA contrast-checked, see frontend/README.md)
 │   ├── data/                  ← The prefecture layer the map draws (regions, borders, outline, land;
@@ -140,6 +141,7 @@ th-allergymap/
 │       ├── map.js             ← The map page: categories, views, time, legend, details, ranking
 │       ├── myhealth.js        ← The sections (tabs) of myHealth; a section loads when first opened
 │       ├── moved.js           ← Sends the three old addresses on to myhealth.html
+│       ├── news.js            ← The News page: reads the posts from Bluesky and writes them into the page
 │       ├── health.js          ← myHealth, "Today" (the health status)
 │       ├── symptoms.js        ← myHealth, "My symptoms": your reports over time, with the episodes
 │       ├── ownmap.js          ← myHealth, "My symptoms": the map of where you had them (your own reports only)

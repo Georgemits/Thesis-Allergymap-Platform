@@ -1679,3 +1679,34 @@ form[aria-busy="true"] { cursor: progress; }
   .city-dot, .station-square, .legend-caret, .nav-links a, .nav-cta, .nav-account,
   .category-tab, .variable-chip, .health-page .card, .tab-list [role="tab"] { transition: none; }
 }
+
+/* ── News: what two organisations post on Bluesky (news.html, js/news.js) ── */
+.news-head .hint { margin-bottom: var(--space-3); max-width: 46rem; }
+.news-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
+.news-grid .card + .card { margin-top: 0; }      /* the grid's gap keeps them apart */
+.news-source .card-intro { margin-bottom: var(--space-1); }
+.news-status { margin: var(--space-2) 0 0; }
+.news-status .btn-small { margin-left: var(--space-1); }
+/* One post, like an entry of a blog: when, the text in the lines its author gave it, pictures, the page it points to. */
+.news-post { border-top: 1px solid var(--border); margin-top: var(--space-3); padding-top: var(--space-3); }
+.news-post-when { font-size: var(--font-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-secondary); margin-bottom: var(--space-1); }
+.news-post-text { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; }
+.news-post-text a { color: var(--accent); font-weight: 500; }
+.news-post-media { display: grid; gap: 4px; margin-top: var(--space-2); border-radius: var(--radius-sm); overflow: hidden; }
+.news-post-media img { display: block; width: 100%; height: auto; background: var(--bg-elevated); }
+.news-post-media-1 img { max-height: 28rem; object-fit: contain; }
+.news-post-media-2, .news-post-media-3, .news-post-media-4 { grid-template-columns: 1fr 1fr; }
+.news-post-media-2 img, .news-post-media-3 img, .news-post-media-4 img { height: 100%; aspect-ratio: 1 / 1; object-fit: cover; }
+.news-post-media-3 img:first-child { grid-row: span 2; aspect-ratio: auto; }
+.news-post-note { font-size: var(--font-xs); color: var(--text-secondary); margin-top: var(--space-1); }
+.news-post-link { display: block; margin-top: var(--space-2); padding: var(--space-2); border: 1px solid var(--border-firm); border-radius: var(--radius-sm); text-decoration: none; }
+.news-post-link:hover { background: var(--accent-tint); border-color: var(--accent); }
+.news-post-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.news-post-link-title { display: block; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
+.news-post-link-site { display: block; font-size: var(--font-xs); color: var(--text-secondary); margin-top: 2px; }
+.news-post-open { margin-top: var(--space-2); }
+.news-elsewhere { margin-top: var(--space-3); }
+.news-about { max-width: 46rem; }
+@media (max-width: 820px) {
+  .news-grid { grid-template-columns: 1fr; }
+}

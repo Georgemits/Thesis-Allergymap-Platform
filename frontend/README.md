@@ -15,13 +15,14 @@ session cookie, which the browser only sends to the address that set it.
 | `report.html`       | Symptom report form: the daily questions of the Allergymap VAS tool and six single symptoms, all on 0-12 sliders, placed at an exact position (the browser's, shown as a pin that can be moved). Needs sign-in |
 | `health.html`, `dashboard.html`, `profile.html` | The addresses of the three pages that became myHealth (1 December 2026). Each only sends an old link on to its section (`js/moved.js`) |
 | `login.html`         | Sign in, create an account (emailed code), reset a forgotten password |
+| `news.html`          | News: the latest posts of two organisations on Bluesky, written out like a blog: Copernicus (CAMS and the climate service) and the journal *Allergy* of EAACI; and a link to meteo.gr on X |
 
 ## JS (`js/`)
 
 | File            | Purpose                                                    |
 |------------------|--------------------------------------------------------------|
 | `i18n.js`         | The two languages, English and Greek (global `I18n`): which language the participant gets, and how a text of a page or of a script gets its Greek. See *Languages* below |
-| `lang/el.js`, `lang/el-login.js`, `lang/el-report.js`, `lang/el-map.js`, `lang/el-myhealth.js` | The Greek texts, English on the left and Greek on the right: what every page shares (header, banners, cities, factors, levels, the words more than one page says, the map engine's buttons, the backend's messages), and one file per page |
+| `lang/el.js`, `lang/el-login.js`, `lang/el-report.js`, `lang/el-map.js`, `lang/el-myhealth.js`, `lang/el-news.js` | The Greek texts, English on the left and Greek on the right: what every page shares (header, banners, cities, factors, levels, the words more than one page says, the map engine's buttons, the backend's messages), and one file per page |
 | `api.js`          | Thin `fetch` wrapper around the backend API (single source of truth for all endpoint URLs). Puts the backend's error messages into the page's language (`I18n.message`), and names the participant's language in every request (`Accept-Language`), which is how the backend knows in which language to write an email |
 | `session.js`       | Who is signed in: one `GET /api/auth/me` per page, shared; safe `next` redirects |
 | `navbar.js`         | The site header, written into the placeholder every page carries: the strip, the brand, the menu, "Report symptoms", the account area ("Sign in", or "Sign out"); and the banners under it: "Demo account -- simulated reports", and the high-risk alert. Also the small helpers the pages share (`formatForecastDay`, `driverLabel`, `riskBandName` for the name of a risk band in the page's language, and `midSentence`, which writes a factor's name inside a sentence: "olive pollen", but "PM2.5" and "Saharan dust") |
@@ -30,6 +31,7 @@ session cookie, which the browser only sends to the address that set it.
 | `maplayers.js`      | The data layers (ES module): one frame drawn by prefecture, by grid cell or as filled contours, the grid lines, hover and selection outlines, and reading the value at a point |
 | `map.js`           | The map page (ES module; MapLibre GL JS + the two modules above): categories and variables, views, time controls, legend, readout under the pointer, details of a prefecture, cell, city or station, ranking, markers, URL state |
 | `myhealth.js`       | The sections (tabs) of myHealth: switching, the arrow keys, the open section in the page's #fragment, and starting a section's script the first time the section is opened |
+| `news.js`           | The News page: asks Bluesky's public service for each account's latest posts and writes them into the page as text, links and pictures that are checked first. See *News* below |
 | `moved.js`          | Sends the old addresses (`health.html`, `dashboard.html`, `profile.html`) on to `myhealth.html`, keeping the query string and the #fragment |
 | `health.js`         | myHealth, *Today*: level of the day, outlook, the panel of factors, the participant's own risk, precautions. Draws its bars itself (no Chart.js) |
 | `symptoms.js`       | myHealth, *My symptoms*: the participant's own reports over a chosen period: figures, a chart of the score per day with the episodes marked (when symptoms started, peaked and dropped), the same days as a table, the map of where they were made (`ownmap.js`), and a bar per question and symptom. Draws the chart itself as inline SVG (no Chart.js) |
@@ -496,7 +498,8 @@ of its reports are simulated. With it off the map shows real reports only.
 Health status, Dashboard and My profile were three pages until 1 December
 2026. They are one page now, named as the Allergymap papers name theirs (the
 "myHealth platform": the participant's health status, their own symptoms and
-footprints, and their allergy data in one place). The menu is Map, myHealth.
+footprints, and their allergy data in one place). The menu is Map, myHealth,
+News.
 
 The page has five sections under a strip of tabs, one shown at a time:
 
@@ -682,6 +685,84 @@ its navigation; colour blocks are kept in print and every one has its word
 or number beside it. The status describes the environment and is the same
 for everyone; what a day means for one participant is the risk score, shown
 apart and labelled as theirs.
+
+## News (`news.html`, `js/news.js`)
+
+The advisor asked (1 December 2026) for a feed of news in the menu: the
+updates of an organisation from Twitter, shown like a blog. The page shows
+the latest posts of two accounts, as the page itself writes them out:
+
+| Account | Who | What it posts |
+|---|---|---|
+| [Copernicus ECMWF](https://bsky.app/profile/copernicusecmwf.bsky.social) on Bluesky | The Copernicus Atmosphere Monitoring Service (CAMS), whose model gives AllergyMap its pollen, dust and particle estimates, and the Copernicus Climate Change Service, both run by ECMWF for the European Union | Pollen seasons, Saharan dust, air quality, climate. In English |
+| [Allergy EAACI](https://bsky.app/profile/allergy-eaaci.bsky.social) on Bluesky | *Allergy*, the scientific journal of the European Academy of Allergy and Clinical Immunology | New research on allergy, asthma and immunology, for researchers and doctors. In English |
+
+A third card only links to [@meteogr](https://x.com/meteogr) on X: meteo.gr,
+the weather service of the National Observatory of Athens whose stations are
+on the map, posts there and has no posts on Bluesky.
+
+**Why Bluesky and not X.** X was tried first (8 December 2026) and given up
+the next day:
+
+| Way | What happened |
+|---|---|
+| X's embedded timeline | Written and tried with `@meteogr` and `@CopernicusECMWF`. X hands an account's posts to another site only for some visitors who are signed in to X and whose browser lets X see that sign-in inside other sites. Without a sign-in X's service answered HTTP 429, "Rate limit exceeded", and its script left the frame hidden; in the author's own browser no post came either. A page that shows nothing to most visitors is not a feed, so this was taken out |
+| X's API, read by the backend | Would show the posts to everyone, but has no free reading: it is paid per post read (0.005 USD in December 2026) and needs a developer account with a payment card. Not taken |
+| The organisations' own sites | meteo.gr's RSS feed carries only the day's forecast, and the news page of CAMS offers no feed. Not taken |
+| Bluesky's public service (taken) | Gives the posts of a public account to anyone who asks: no sign-in, no key, no charge, and it allows a page of another site to ask (`getAuthorFeed`, https://docs.bsky.app/docs/api/app-bsky-feed-get-author-feed). Tried from `localhost:8090` on 9 December 2026 |
+
+**How it works.** `js/news.js` runs once for each card. It asks
+`public.api.bsky.app` for the account's 30 latest posts without replies,
+leaves out what the account reposted from others and posts with nothing to
+show, and writes the first 6 as entries of a blog: when (Athens time, in the
+page's language), the text in the lines its author gave it with its links,
+up to 4 pictures (a video is shown as its still picture, with a note that it
+plays on Bluesky), the web page a post points to as a small card, and a link
+to the post on Bluesky. While it waits the card says so; if Bluesky does not
+answer within 12 seconds or answers with an error, the card says that and
+offers *Try again*; the plain link to the account is always there. The
+backend is not involved and no post is stored.
+
+**The posts are other people's writing**, so the page treats them as text
+and never as markup:
+
+- Every text goes into the page as text (`textContent`, `append` of a
+  string). The script uses no `innerHTML` at all.
+- Bluesky marks the links inside a text by position, counted in bytes of
+  UTF-8. `stretches()` cuts the text as bytes; a mark that is out of range,
+  overlaps an earlier one or leads nowhere the page accepts is dropped and
+  its words stay plain text.
+- A link is kept only when it is a web address (`http:` or `https:`,
+  `webAddress()`); a mention and a hashtag always lead to bsky.app. Every
+  link opens in a tab of its own with `rel="noopener noreferrer"`.
+- A picture is kept only when it comes from Bluesky's own servers
+  (`cdn.bsky.app`, `video.bsky.app`, `mediaAddress()`).
+- The language of a post's text is set from the card (`data-language`), not
+  from the post: the accounts' own language marks were wrong in the trial.
+
+**What the visitor's browser sends.** The request to Bluesky carries no
+cookie and no referrer (`credentials: "omit"`, `referrerPolicy:
+"no-referrer"`), and the pictures are asked for without a referrer. Bluesky
+still sees the visitor's network address, as any site a browser asks does;
+the page says in one line that the posts and pictures come from Bluesky.
+There is no question to the visitor before the posts load: unlike X's
+widget, nothing of Bluesky's runs in the page and nothing is stored.
+
+**What is not done.** The posts are not translated. Posts are read afresh on
+every visit and not kept, so the page shows nothing when Bluesky cannot be
+reached. A quoted post inside a post is not shown.
+
+The page is in both languages like the others (`lang/el-news.js`); the names
+of the organisations are set aside from translation (`data-i18n-skip`).
+
+`backend/tests/test_frontend_news.py` keeps what the files themselves can
+show of this: no page brings in a script, frame or picture from X or Bluesky
+by itself, Bluesky's service is named only in `js/news.js`, the script has
+no way of turning text into markup, addresses and pictures are checked
+where they are used, each card keeps its plain link, every link that leaves
+the site opens beside it and tells the other site nothing, and the menu
+leads to pages that exist. How the page deals with real and with hostile
+posts can be seen only in a browser.
 
 ## Design system (`css/style.css`)
 
@@ -875,7 +956,7 @@ of the backend those two can show (step 1, 7 December 2026), the map page,
 both of its maps, with what the backend sends for them (step 2, 8 December
 2026), and myHealth, its five sections, with the status's note and sources,
 the allergen catalogue and the names in the correlations (step 3, 8 December
-2026), and the three emails (step 4, 8 December 2026). So every page a
+2026), the three emails (step 4, 8 December 2026), and the News page. So every page a
 participant opens and every email they get is in both languages. English
 only, on purpose: the validation errors of the API that no form of the site
 can cause, the licence notice of the administrative boundaries and the names
@@ -917,7 +998,7 @@ two tiers, as clinical sites do: a slim strip ("Research platform ·
 University of Patras · Information only, not medical advice", and at its
 right end the language switch, EN | GR, see *Languages*), and the main
 bar with the brand, the
-pages (Map, myHealth; the current one marked with
+pages (Map, myHealth, News; the current one marked with
 `aria-current="page"`), the one action the platform asks of a participant
 ("Report symptoms") as a button, and the account: "Sign in", replaced by a
 "Sign out" button once the server confirms a session (the account's email is

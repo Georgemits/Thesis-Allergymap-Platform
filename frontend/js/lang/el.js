@@ -33,6 +33,7 @@ I18n.add("el", {
   "Main|navigation": "Κύριο μενού",
   "Map": "Χάρτης",
   "myHealth": "myHealth",
+  "News": "Νέα",
   "Report symptoms": "Αναφορά συμπτωμάτων",
   "Sign in": "Σύνδεση",
   "Sign out": "Αποσύνδεση"

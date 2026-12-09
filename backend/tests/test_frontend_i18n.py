@@ -438,7 +438,7 @@ class TablesTest(FrontendLanguagesTest):
 
     def test_there_are_tables_and_translated_pages(self):
         self.assertIn("js/lang/el.js", self.tables)
-        for name in ("login.html", "report.html", "index.html", "myhealth.html"):
+        for name in ("login.html", "report.html", "index.html", "myhealth.html", "news.html"):
             self.assertIn(name, self.translated)
 
     def test_an_entry_is_written_once(self):

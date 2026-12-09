@@ -39,6 +39,7 @@
 const NAV_PAGES = [
   ["map", "index.html", I18n.key("Map")],
   ["myhealth", "myhealth.html", I18n.key("myHealth")],
+  ["news", "news.html", I18n.key("News")],
 ];
 
 /** The brand mark: a map pin carrying a cross (drawn here, not an image file). */

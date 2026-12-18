@@ -8,8 +8,8 @@ Routes:
                                    &measure=&zoom=&bbox=&simulated=)
   GET  /api/reports/crowd/cell  — every measure for the cell of one position (public)
   GET  /api/reports/me/summary  — the signed-in participant's own reports over a period,
-                                   summarised for myHealth, with one figure per day and
-                                   their episodes (?days=30, or ?from=&to=)
+                                   summarised for myHealth, with every report's own
+                                   scores and their episodes (?days=30, or ?from=&to=)
   GET  /api/reports/me/map      — where the signed-in participant had their symptoms:
                                    their own reports of the same period per area, with
                                    how many and how strong (&measure=&zoom=)
@@ -425,8 +425,8 @@ def my_summary():
     """Summarise the signed-in participant's own symptom reports.
 
     For myHealth ("My symptoms"): how many reports, when the last one was,
-    the average scores, the last week against the one before, one figure
-    per day and question, and when the symptoms started, peaked and dropped
+    every report with the score it gave each question, each symptom's mean
+    and highest score, and when the symptoms started, peaked and dropped
     (`app.services.symptom_summary`). Only this participant's reports are
     read; a demo account's simulated reports are its own and are included,
     as they are everywhere that account looks at itself.

@@ -29,9 +29,28 @@
         reported, what they move with, the environment over time, and your allergy profile.</p>
     </header>
 
-    <!-- The sections of the page (js/myhealth.js). A section loads its data
-         the first time it is opened. -->
-    <div class="tab-list" role="tablist" aria-label="Sections of myHealth" id="myhealthTabs" data-i18n-attr="aria-label">
+    <!-- myHealth is a participant's own page (js/myhealth.js). Until the
+         sign-in is known it says so; a visitor is shown the way to an
+         account and nothing else: no section opens and no data is asked for. -->
+    <section class="card notice-card" id="myhealthGate" aria-live="polite">
+      <p class="forecast-note" id="myhealthChecking" data-i18n>Checking your sign-in…</p>
+      <div id="myhealthVisitor" hidden>
+        <h2 data-i18n>Sign up to see your myHealth</h2>
+        <p data-i18n>myHealth is a participant's own page, so it shows nothing without an account. Sign up,
+          report how you feel, and it fills with your symptoms over time, where you had them and
+          your risk for the next days.</p>
+        <p data-i18n>Every report you make also adds to the picture of allergies in Greece that the map shows.</p>
+        <div class="button-row">
+          <a class="btn-primary" id="gateSignUp" href="login.html?next=myhealth.html#register" data-i18n>Sign up</a>
+          <a class="btn-secondary" id="gateSignIn" href="login.html?next=myhealth.html" data-i18n>Sign in</a>
+        </div>
+        <p class="fine-print"><a class="text-link" href="index.html" data-i18n>See the map, which is open to everyone</a></p>
+      </div>
+    </section>
+
+    <!-- The sections of the page, for a signed-in participant. A section
+         loads its data the first time it is opened. -->
+    <div class="tab-list" role="tablist" aria-label="Sections of myHealth" id="myhealthTabs" data-i18n-attr="aria-label" hidden>
       <button type="button" role="tab" id="tabbtn-today" data-tab="today" aria-controls="tab-today" aria-selected="true" data-i18n>Today</button>
       <button type="button" role="tab" id="tabbtn-symptoms" data-tab="symptoms" aria-controls="tab-symptoms" aria-selected="false" tabindex="-1" data-i18n>My symptoms</button>
       <button type="button" role="tab" id="tabbtn-causes" data-tab="causes" aria-controls="tab-causes" aria-selected="false" tabindex="-1" data-i18n>Symptoms and environment</button>
@@ -40,7 +59,7 @@
     </div>
 
     <!-- ══ Today: the environmental health status of one city (js/health.js) ══ -->
-    <section class="tab-panel health-page" role="tabpanel" id="tab-today" aria-labelledby="tabbtn-today" tabindex="0">
+    <section class="tab-panel health-page" role="tabpanel" id="tab-today" aria-labelledby="tabbtn-today" tabindex="0" hidden>
       <header class="report-head">
         <div class="report-title">
           <p class="panel-kicker" data-i18n>Environmental health status</p>
@@ -104,10 +123,10 @@
         <p class="fine-print" id="panelNote"></p>
       </section>
 
-      <!-- 4. The participant's own risk (signed in), or an invitation. -->
+      <!-- 4. The participant's own risk. -->
       <section class="card" id="personalCard" aria-labelledby="personalTitle">
         <h2 id="personalTitle" data-i18n>Your own day</h2>
-        <div id="personalBody"><p class="forecast-note" data-i18n>Checking your sign-in…</p></div>
+        <div id="personalBody"><p class="forecast-note" data-i18n>Loading…</p></div>
       </section>
 
       <!-- 5. What follows from today's levels. -->
@@ -132,8 +151,8 @@
 
     <!-- ══ My symptoms: the participant's own reports over time (js/symptoms.js) ══ -->
     <section class="tab-panel" role="tabpanel" id="tab-symptoms" aria-labelledby="tabbtn-symptoms" tabindex="0" hidden>
-      <!-- Shown while checking the sign-in, to a visitor, or when loading fails. -->
-      <div class="card" id="symptomsGate"><p class="forecast-note" data-i18n>Checking your sign-in…</p></div>
+      <!-- Shown while the reports load, when the session has ended, or when loading fails. -->
+      <div class="card" id="symptomsGate"><p class="forecast-note" data-i18n>Loading…</p></div>
 
       <div id="symptomsContent" hidden>
         <!-- One row of filters, above everything it scopes. -->
@@ -179,10 +198,10 @@
             <p class="fine-print" id="episodeNote"></p>
           </div>
           <details class="table-view" id="timelineTableBox">
-            <summary data-i18n>The days as a table</summary>
+            <summary data-i18n>The reports as a table</summary>
             <div class="table-scroll">
               <table class="readings-table" id="timelineTable">
-                <caption class="visually-hidden" data-i18n>Your score on each day with a report, per question</caption>
+                <caption class="visually-hidden" data-i18n>Your score in each report, per question</caption>
                 <thead><tr></tr></thead>
                 <tbody></tbody>
               </table>

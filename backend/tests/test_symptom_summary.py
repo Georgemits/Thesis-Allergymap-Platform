@@ -26,9 +26,8 @@ class SummariseTests(unittest.TestCase):
         summary = ss.summarise([], NOW)
         self.assertEqual((summary["reports"], summary["report_days"]), (0, 0))
         self.assertIsNone(summary["last_report_at"])
-        self.assertEqual(summary["overall"], {"mean": None, "max": None, "last_7_days": None,
-                                              "previous_7_days": None, "change": None})
-        self.assertEqual(summary["series"], [])
+        self.assertEqual(summary["readings"], [])
+        self.assertEqual(summary["symptom_days"], {"overall": 0, "rhinitis": 0, "asthma": 0, "conjunctivitis": 0})
         self.assertIsNone(summary["top_symptom"])
         self.assertEqual(set(summary["symptoms"]), set(VAS_FIELDS))
         self.assertEqual(summary["symptoms"]["cough"], {"mean": None, "max": None})
@@ -41,8 +40,7 @@ class SummariseTests(unittest.TestCase):
         self.assertEqual(summary["report_days"], 3)
         self.assertEqual(summary["last_report_at"], NOW - timedelta(days=0.1))
         self.assertEqual(summary["first_report_at"], NOW - timedelta(days=10))
-        self.assertEqual(summary["overall"]["mean"], 5.0)
-        self.assertEqual(summary["overall"]["max"], 8.0)
+        self.assertEqual(len(summary["readings"]), 4)
 
     def test_the_window_is_local_days_today_included(self):
         summary = ss.summarise([report(0, 5), report(29, 5), report(30.5, 9)], NOW, days=30)
@@ -56,21 +54,8 @@ class SummariseTests(unittest.TestCase):
         late = {"timestamp": datetime(2026, 11, 20, 22, 30, tzinfo=timezone.utc),
                 "symptoms": {}, "overall_severity": 3}
         summary = ss.summarise([late], NOW)
-        self.assertEqual(summary["series"], [{"date": "2026-11-21", "reports": 1, "overall": 3.0,
-                                              "rhinitis": None, "asthma": None, "conjunctivitis": None}])
-
-    def test_the_last_week_is_compared_with_the_week_before(self):
-        reports = [report(1, 6), report(2, 8), report(8, 2), report(9, 4), report(20, 10)]
-        overall = ss.summarise(reports, NOW)["overall"]
-        self.assertEqual(overall["last_7_days"], 7.0)
-        self.assertEqual(overall["previous_7_days"], 3.0)
-        self.assertEqual(overall["change"], 4.0)
-
-    def test_no_change_is_claimed_without_reports_in_both_weeks(self):
-        overall = ss.summarise([report(1, 6)], NOW)["overall"]
-        self.assertEqual(overall["last_7_days"], 6.0)
-        self.assertIsNone(overall["previous_7_days"])
-        self.assertIsNone(overall["change"])
+        self.assertEqual(summary["readings"], [{"date": "2026-11-21", "time": "00:30", "overall": 3.0,
+                                                "rhinitis": None, "asthma": None, "conjunctivitis": None}])
 
     def test_each_symptom_gets_its_mean_and_maximum_and_the_heaviest_is_named(self):
         reports = [report(1, 3, sneezing=8, itchy_eyes=2), report(2, 3, sneezing=4, itchy_eyes=6)]
@@ -83,26 +68,30 @@ class SummariseTests(unittest.TestCase):
     def test_all_zero_symptoms_name_no_heaviest_symptom(self):
         self.assertIsNone(ss.summarise([report(1, 0)], NOW)["top_symptom"])
 
-    def test_the_series_has_one_entry_per_day_with_reports_oldest_first(self):
+    def test_every_report_is_a_reading_of_its_own_oldest_first(self):
+        # Two reports on the 21st stay two readings: their scores are not averaged.
         reports = [report(0.1, 4), report(0.2, 7), report(5, 2)]
-        series = ss.summarise(reports, NOW)["series"]
+        readings = ss.summarise(reports, NOW)["readings"]
         blank = {"rhinitis": None, "asthma": None, "conjunctivitis": None}
-        self.assertEqual(series, [
-            {"date": "2026-11-16", "reports": 1, "overall": 2.0, **blank},
-            {"date": "2026-11-21", "reports": 2, "overall": 5.5, **blank},
+        self.assertEqual(readings, [
+            {"date": "2026-11-16", "time": "13:00", "overall": 2.0, **blank},
+            {"date": "2026-11-21", "time": "08:12", "overall": 7.0, **blank},
+            {"date": "2026-11-21", "time": "10:36", "overall": 4.0, **blank},
         ])
 
-    def test_the_series_gives_every_question_its_mean_of_the_day(self):
+    def test_a_reading_gives_every_question_the_score_the_report_gave(self):
         reports = [
             {**report(0.1, 8), "vas": {"overall": 8, "rhinitis": 9, "asthma": 2}},
             {**report(0.2, 4), "vas": {"overall": 4, "rhinitis": 5}},
             report(3, 6),                                   # an older report: no disease answers
         ]
         summary = ss.summarise(reports, NOW)
-        self.assertEqual(summary["series"], [
-            {"date": "2026-11-18", "reports": 1, "overall": 6.0, "rhinitis": None, "asthma": None,
+        self.assertEqual(summary["readings"], [
+            {"date": "2026-11-18", "time": "13:00", "overall": 6.0, "rhinitis": None, "asthma": None,
              "conjunctivitis": None},
-            {"date": "2026-11-21", "reports": 2, "overall": 6.0, "rhinitis": 7.0, "asthma": 2.0,
+            {"date": "2026-11-21", "time": "08:12", "overall": 4.0, "rhinitis": 5.0, "asthma": None,
+             "conjunctivitis": None},
+            {"date": "2026-11-21", "time": "10:36", "overall": 8.0, "rhinitis": 9.0, "asthma": 2.0,
              "conjunctivitis": None},
         ])
         self.assertEqual([m["key"] for m in summary["measures"]],
@@ -110,23 +99,25 @@ class SummariseTests(unittest.TestCase):
         self.assertEqual(summary["measures"][0]["label"], "All symptoms")
         self.assertEqual(summary["symptom_days"], {"overall": 2, "rhinitis": 1, "asthma": 0, "conjunctivitis": 0})
         self.assertEqual((summary["threshold"], summary["episode_gap_days"]), (6, 3))
-        self.assertEqual(summary["scale"]["edges"], [3, 6, 9])
+
+    def test_a_days_score_is_its_highest_report_not_the_mean_of_its_reports(self):
+        # 3 and 7 on one day: their mean (5) is under the threshold, the day is not.
+        summary = ss.summarise([report(0.1, 3), report(0.2, 7)], NOW)
+        self.assertEqual(summary["symptom_days"]["overall"], 1)
+        episode, = summary["episodes"]["overall"]
+        self.assertEqual((episode["start"], episode["peak"]), ("2026-11-21", {"date": "2026-11-21", "score": 7.0}))
+
+    def test_nothing_of_the_summary_for_the_chart_is_a_mean(self):
+        summary = ss.summarise([report(0.1, 3), report(0.2, 7)], NOW)
+        for gone in ("overall", "series", "scale"):
+            self.assertNotIn(gone, summary)
 
     def test_a_period_of_two_days_replaces_the_days_back_from_today(self):
         reports = [report(0, 9), report(5, 7), report(6, 3), report(8, 5), report(20, 11)]
         summary = ss.summarise(reports, NOW, first_day=date(2026, 11, 13), last_day=date(2026, 11, 16))
         self.assertEqual((summary["from"], summary["to"], summary["days"]), ("2026-11-13", "2026-11-16", 4))
-        self.assertEqual([point["date"] for point in summary["series"]], ["2026-11-13", "2026-11-15", "2026-11-16"])
-        self.assertEqual(summary["overall"]["mean"], 5.0)
-        # Too short to hold two whole weeks: no week is compared with another.
-        self.assertEqual((summary["overall"]["last_7_days"], summary["overall"]["previous_7_days"],
-                          summary["overall"]["change"]), (None, None, None))
-
-    def test_the_last_week_is_the_last_week_of_the_period_not_of_today(self):
-        reports = [report(0, 12), report(10, 4), report(12, 6), report(18, 8)]
-        summary = ss.summarise(reports, NOW, first_day=date(2026, 11, 1), last_day=date(2026, 11, 14))
-        self.assertEqual((summary["overall"]["last_7_days"], summary["overall"]["previous_7_days"],
-                          summary["overall"]["change"]), (5.0, 8.0, -3.0))
+        self.assertEqual([(reading["date"], reading["overall"]) for reading in summary["readings"]],
+                         [("2026-11-13", 5.0), ("2026-11-15", 3.0), ("2026-11-16", 7.0)])
 
     def test_reports_without_a_timestamp_or_a_score_are_skipped_not_fatal(self):
         reports = [{"symptoms": {}, "overall_severity": 5},
@@ -134,7 +125,7 @@ class SummariseTests(unittest.TestCase):
                    report(1, 4)]
         summary = ss.summarise(reports, NOW)
         self.assertEqual(summary["reports"], 2)
-        self.assertEqual(summary["overall"]["mean"], 4.0)
+        self.assertEqual([reading["overall"] for reading in summary["readings"]], [4.0, None])
         self.assertEqual(summary["symptoms"]["cough"], {"mean": 0.0, "max": 0.0})
 
     def test_naive_timestamps_are_read_as_utc(self):

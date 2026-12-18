@@ -630,14 +630,11 @@
     }
   }
 
-  /** Offer "Only my reports" to a signed-in participant, and start there. */
+  /** Start on the participant's own reports; all participants and the cities are there to compare with. */
   async function init() {
-    const user = await Session.current();
-    if (user) {
-      // Right after "All participants" (the city options sit in an optgroup).
-      els.scope.options[0].after(new Option(t("Only my reports"), "me"));
-      els.scope.value = "me";
-    }
+    // Right after "All participants" (the city options sit in an optgroup).
+    els.scope.options[0].after(new Option(t("Only my reports"), "me"));
+    els.scope.value = "me";
     [els.symptom, els.scope, els.lag, els.days].forEach((el) => el.addEventListener("change", load));
     if (els.extras) {
       [els.comboFactor, els.comboModifier].forEach((el) =>

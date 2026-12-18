@@ -5,15 +5,17 @@
  * signed-in participant's own symptom reports over time. One row of filters
  * (the period and the question) scopes everything under it:
  *
- * - four figures: reports, mean score, days at or above the threshold, episodes;
- * - the chart: one dot per day with a report (the mean of that day's
- *   reports), on the 0-12 scale of the report form. Its background is the
- *   four classes of the symptom reports map, with the same colours. The
- *   dashed line is the score from which a day counts as a day with symptoms
- *   (6 of 12). A bar on the time axis marks each episode (days in a row at
- *   or above the line), and a ring its highest day;
+ * - four figures: reports, highest score, days at or above the threshold, episodes;
+ * - the chart: one dot per report, at the time it was made and at the score
+ *   it gave, on the 0-12 scale of the report form. Scores are drawn as they
+ *   were reported: two reports of one day are two dots, not their mean. The
+ *   scale has no coloured classes: the Allergymap papers name mild, moderate
+ *   and severe symptoms without limits for it. The dashed line is the score
+ *   from which a day counts as a day with symptoms (6 of 12). A bar on the
+ *   time axis marks each episode (days in a row with a report at or above
+ *   the line), and a ring its highest report;
  * - the episodes in words: when the symptoms started, peaked and dropped;
- * - the same days as a table (the chart's accessible twin);
+ * - the same reports as a table (the chart's accessible twin);
  * - a map of where the reports of the period were made, coloured by their
  *   mean score (js/ownmap.js, which this script loads and tells what to show);
  * - a bar per question and symptom, for the same period.
@@ -24,14 +26,14 @@
  *
  * The chart is drawn here as inline SVG, at the width of its box (redrawn
  * when the box changes width), so its text stays the same size on a phone.
- * Hovering, or the arrow keys once the chart has the focus, reads one day.
+ * Hovering, or the arrow keys once the chart has the focus, reads one report.
  *
  * The period is the last 30 / 90 / 365 days or a from-to range of whole days
  * (Athens time). It and the question are written into the page's address
  * (sp or sf+st, and sm).
  *
- * Uses api.js, session.js, scales.js and myhealth.js (the section loads the
- * first time it is opened). The map is an ES module with the map engine
+ * Uses api.js, session.js and myhealth.js (the section loads the first
+ * time it is opened). The map is an ES module with the map engine
  * behind it: it is loaded only once there are reports to place.
  */
 (() => {
@@ -39,6 +41,7 @@
   if (!$("tab-symptoms")) return;
 
   const TIME_ZONE = "Europe/Athens";
+  const MINUTES_PER_DAY = 1440;
   //: The periods offered as buttons, in days back from today (today included).
   const PRESET_DAYS = [30, 90, 365];
   const DEFAULT_DAYS = 30;
@@ -53,7 +56,7 @@
     heightNarrow: 240,
     narrowBelow: 520,                                  // box width under which the chart is "narrow"
     pad: { left: 30, right: 14, top: 26, bottom: 34 },
-    bandOpacity: 0.16,                                 // the class colours as a wash, not as blocks
+    scoreStep: 3,                                      // a hairline and a number every so many points
     dotRadius: 4,
     minDotRadius: 1.6,
     ringedFrom: 3.5,                                   // dots this large get the white ring
@@ -207,6 +210,11 @@
       const summary = await API.getMySummary(
         state.period === "range" ? { from: state.from, to: state.to } : { days: state.days });
       if (requestId !== state.requestId) return;
+      if (!Array.isArray(summary.readings)) {
+        // A backend from before each report had its own reading (it sent one mean per day).
+        showGate(I18n.t("Your symptoms need the updated backend, which this server does not run yet: rebuild the backend container."));
+        return;
+      }
       // The names of the questions arrive in English: once into the page's language.
       summary.measures.forEach((measure) => { measure.label = I18n.t(measure.label); });
       state.summary = summary;
@@ -265,12 +273,23 @@
   }
 
   // ── Drawing: figures, episodes, table, bars ──────────────────────────────
-  /** The points of the chosen question: the days that have a score for it. */
+  /**
+   * The points of the chosen question: the reports that answer it, oldest
+   * first, each with its own score. `dayPart` is how far into its day a
+   * report was made (0 at midnight, towards 1 at the next).
+   */
   function pointsOf(summary, measure) {
-    return summary.series
-      .filter((point) => point[measure] !== null && point[measure] !== undefined)
-      .map((point) => ({ date: point.date, value: point[measure], reports: point.reports }));
+    return summary.readings
+      .filter((reading) => reading[measure] !== null && reading[measure] !== undefined)
+      .map((reading) => {
+        const [hours, minutes] = reading.time.split(":").map(Number);
+        return { date: reading.date, time: reading.time, value: reading[measure],
+          dayPart: (hours * 60 + minutes) / MINUTES_PER_DAY };
+      });
   }
+
+  /** "Tue 15 Dec, 21:40": when a report was made. */
+  const whenOf = (point, kind = "weekdayDay") => `${format(kind, point.date)}, ${point.time}`;
 
   function figure(label, value, note) {
     const item = el("div", "figure");
@@ -281,33 +300,25 @@
 
   function renderFigures(summary, points) {
     const top = summary.scale_max;
-    const stats = state.measure === "overall" ? summary.overall : (summary.vas[state.measure] || {});
     const episodes = summary.episodes[state.measure] || [];
+    // The highest score reported, and the latest report that gave it.
+    const highest = points.reduce((best, point) => (!best || point.value >= best.value ? point : best), null);
+    const scoredDays = new Set(points.map((point) => point.date)).size;
     const box = $("symFigures");
     box.textContent = "";
     box.appendChild(figure(I18n.t("Reports"), whole.format(summary.reports), I18n.tn("on {n} day", "on {n} days", summary.report_days)));
-    box.appendChild(figure(I18n.t("Mean score"), `${formatScore(stats.mean)} / ${top}`,
-      stats.max === null || stats.max === undefined ? "" : I18n.t("highest {score}", { score: formatScore(stats.max) })));
+    box.appendChild(figure(I18n.t("Highest score"), `${formatScore(highest ? highest.value : null)} / ${top}`,
+      highest ? format("weekdayDay", highest.date) : ""));
     box.appendChild(figure(I18n.t("Days at {threshold} or more", { threshold: summary.threshold }),
       whole.format(summary.symptom_days[state.measure] || 0),
-      I18n.tn("of {n} day with a score", "of {n} days with a score", points.length)));
+      I18n.tn("of {n} day with a score", "of {n} days with a score", scoredDays)));
     const longest = episodes.reduce((most, episode) => Math.max(most, episode.days), 0);
     box.appendChild(figure(I18n.t("Episodes"), whole.format(episodes.length), episodes.length ? I18n.tn("the longest {n} day", "the longest {n} days", longest) : ""));
   }
 
   function subtitle(summary) {
     const label = summary.measures.find((measure) => measure.key === state.measure).label;
-    let text = `${label}, ${formatSpan(summary.from, summary.to)} (${daysText(summary.days)}).`;
-    const overall = summary.overall;
-    if (state.measure === "overall" && overall.last_7_days !== null && overall.last_7_days !== undefined) {
-      text += I18n.t(" Last 7 days of the period: {score} / {max}", { score: formatScore(overall.last_7_days), max: summary.scale_max });
-      if (overall.change !== null && overall.change !== undefined) {
-        text += overall.change === 0 ? I18n.t(", the same as the 7 days before.")
-          : I18n.t(", {arrow} {change} against the 7 days before.",
-            { arrow: overall.change > 0 ? "▲" : "▼", change: formatScore(Math.abs(overall.change)) });
-      } else text += ".";
-    }
-    return text;
+    return `${label}, ${formatSpan(summary.from, summary.to)} (${daysText(summary.days)}).`;
   }
 
   /** How an episode ended, in words. */
@@ -348,25 +359,26 @@
       "An episode is days in a row at {threshold} or more of {max}. It starts on the first such day, " +
       "peaks on its highest day and has dropped on the first later day with a report below that score. Days without a report " +
       "do not end it, unless more than {gap} pass in a row: then it is closed with no drop on record.",
-      { threshold: summary.threshold, max: summary.scale_max, gap: summary.episode_gap_days });
+      { threshold: summary.threshold, max: summary.scale_max, gap: summary.episode_gap_days }) +
+      I18n.t(" A day with several reports counts by the highest of them.");
   }
 
   function renderTable(summary) {
     const head = $("timelineTable").tHead.rows[0];
     head.textContent = "";
-    [I18n.t("Day"), I18n.t("Reports"), ...summary.measures.map((measure) => measure.label)].forEach((title, index) => {
+    [I18n.t("Day"), I18n.tc("of day", "Time"), ...summary.measures.map((measure) => measure.label)].forEach((title, index) => {
       const cell = el("th", index ? "is-number" : null, title);
       cell.scope = "col";
       head.appendChild(cell);
     });
     const body = $("timelineTable").tBodies[0];
     body.textContent = "";
-    summary.series.forEach((point) => {
+    summary.readings.forEach((reading) => {
       const row = el("tr");
-      const day = el("th", null, format("weekdayDay", point.date));
+      const day = el("th", null, format("weekdayDay", reading.date));
       day.scope = "row";
-      row.append(day, el("td", "is-number", whole.format(point.reports)),
-        ...summary.measures.map((measure) => el("td", "is-number", formatScore(point[measure.key]))));
+      row.append(day, el("td", "is-number", reading.time),
+        ...summary.measures.map((measure) => el("td", "is-number", formatScore(reading[measure.key]))));
       body.appendChild(row);
     });
   }
@@ -430,25 +442,36 @@
     return ticks;
   }
 
-  /** What a day is to the episodes, in words (for the readout). */
-  function roleOf(date, episodes) {
-    for (const episode of episodes) {
-      if (date === episode.dropped) return I18n.t("Symptoms dropped: the episode is over");
-      if (date < episode.start || date > episode.last) continue;
-      const start = date === episode.start;
-      const peak = date === episode.peak.date;
-      if (start && peak) return I18n.t("The start and peak of an episode");
-      if (start) return I18n.t("The start of an episode");
-      if (peak) return I18n.t("The peak of an episode");
+  /**
+   * The reports that mark an episode: the first at or above the line on its
+   * first day, the one that gave its highest score, and the first of the day
+   * the symptoms had dropped on.
+   */
+  function marksOf(episode, points, threshold) {
+    return {
+      start: points.find((point) => point.date === episode.start && point.value >= threshold),
+      peak: points.find((point) => point.date === episode.peak.date && point.value === episode.peak.score),
+      dropped: episode.dropped ? points.find((point) => point.date === episode.dropped) : undefined,
+    };
+  }
+
+  /** What a report is to the episodes, in words (for the readout). */
+  function roleOf(point, episodes, marks, threshold) {
+    for (const [index, episode] of episodes.entries()) {
+      const mark = marks[index];
+      if (point === mark.dropped) return I18n.t("Symptoms dropped: the episode is over");
+      if (point.date < episode.start || point.date > episode.last || point.value < threshold) continue;
+      if (point === mark.start && point === mark.peak) return I18n.t("The start and peak of an episode");
+      if (point === mark.start) return I18n.t("The start of an episode");
+      if (point === mark.peak) return I18n.t("The peak of an episode");
       return I18n.t("In an episode");
     }
     return "";
   }
 
   function readoutText(point, summary, role) {
-    const reports = point.reports === 1 ? I18n.t("1 report") : I18n.t("mean of {n} reports", { n: whole.format(point.reports) });
-    return I18n.t("{day}: {score} of {max}, {reports}.",
-      { day: format("full", point.date), score: formatScore(point.value), max: summary.scale_max, reports }) + (role ? ` ${role}.` : "");
+    return I18n.t("{when}: {score} of {max}.",
+      { when: whenOf(point, "full"), score: formatScore(point.value), max: summary.scale_max }) + (role ? ` ${role}.` : "");
   }
 
   function renderChart() {
@@ -471,40 +494,35 @@
     const { pad } = CHART;
     const plot = { width: width - pad.left - pad.right, height: height - pad.top - pad.bottom };
     const top = summary.scale_max;
-    const lastIndex = Math.max(1, summary.days - 1);
-    const pxPerDay = plot.width / lastIndex;
-    const x = (iso) => pad.left + (summary.days === 1 ? plot.width / 2 : (daysBetween(summary.from, iso) / lastIndex) * plot.width);
+    // Time runs from the first midnight of the period to the last: a day is a
+    // stretch of the axis, and a report sits in it at the time it was made.
+    const pxPerDay = plot.width / summary.days;
+    const xDay = (iso) => pad.left + daysBetween(summary.from, iso) * pxPerDay;
+    const x = (point) => xDay(point.date) + point.dayPart * pxPerDay;
     const y = (value) => pad.top + (1 - value / top) * plot.height;
     const baseline = pad.top + plot.height;
-    const scale = Scales.build(summary.scale);
+    const marks = episodes.map((episode) => marksOf(episode, points, summary.threshold));
 
     const svg = make("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "timeline-chart", role: "group", tabindex: "0" });
     const label = summary.measures.find((measure) => measure.key === state.measure).label;
     svg.setAttribute("aria-label", I18n.t(
-      "{label} on {days} between {span}; {episodes}. Use the left and right arrow keys to read a day. " +
-      "The same days are in the table under the chart.",
-      { label, days: daysText(points.length), span: formatSpan(summary.from, summary.to), episodes: episodesText(episodes.length) }));
+      "{label}: {reports}, {span}; {episodes}. Use the left and right arrow keys to read a report. " +
+      "The same reports are in the table under the chart.",
+      { label, reports: I18n.tn("{n} report", "{n} reports", points.length), span: formatSpan(summary.from, summary.to),
+        episodes: episodesText(episodes.length) }));
 
-    // The classes of the reports map, as a wash behind everything.
-    const bounds = [0, ...scale.edges, top];
-    scale.colours.forEach((colour, index) => {
-      svg.appendChild(make("rect", {
-        x: pad.left, width: plot.width, y: y(bounds[index + 1]), height: y(bounds[index]) - y(bounds[index + 1]),
-        fill: colour, "fill-opacity": CHART.bandOpacity, class: "timeline-band",
-      }));
-    });
-    // The scale: a hairline and a number at every class edge.
-    bounds.forEach((value) => {
+    // The scale: a hairline and a number every few points. It has no classes.
+    for (let value = 0; value <= top; value += CHART.scoreStep) {
       if (value !== summary.threshold) {
         svg.appendChild(make("line", { x1: pad.left, x2: pad.left + plot.width, y1: y(value), y2: y(value), class: "chart-grid" }));
       }
       const tick = make("text", { x: pad.left - 7, y: y(value) + 4, class: "timeline-tick", "text-anchor": "end" });
       tick.textContent = String(value);
       svg.appendChild(tick);
-    });
-    // The dates.
+    }
+    // The dates, each at the start of its day.
     dateTicks(summary, pxPerDay).forEach((tick) => {
-      const at = x(tick.iso);
+      const at = xDay(tick.iso);
       svg.appendChild(make("line", { x1: at, x2: at, y1: baseline, y2: baseline + 4, class: "chart-grid" }));
       const anchor = at > width - pad.right - CHART.edgeGuard ? "end" : at < pad.left + CHART.edgeGuard ? "start" : "middle";
       const text = make("text", { x: at, y: baseline + 20, class: "timeline-tick", "text-anchor": anchor });
@@ -513,13 +531,12 @@
     });
 
     // The episodes: a light span over their days and a bar on the time axis.
-    const half = Math.min(pxPerDay / 2, 14);
     episodes.forEach((episode) => {
-      const from = Math.max(pad.left, x(episode.start) - half);
-      const to = Math.min(pad.left + plot.width, x(episode.last) + half);
-      svg.appendChild(make("rect", { x: from, width: Math.max(2, to - from), y: pad.top, height: plot.height, class: "timeline-episode" }));
+      const from = xDay(episode.start);
+      const span = Math.max(2, xDay(episode.last) + pxPerDay - from);
+      svg.appendChild(make("rect", { x: from, width: span, y: pad.top, height: plot.height, class: "timeline-episode" }));
       svg.appendChild(make("rect", {
-        x: from, width: Math.max(2, to - from), y: baseline - CHART.episodeBar / 2, height: CHART.episodeBar,
+        x: from, width: span, y: baseline - CHART.episodeBar / 2, height: CHART.episodeBar,
         rx: CHART.episodeBar / 2, class: "timeline-episode-bar",
       }));
     });
@@ -528,12 +545,12 @@
       x1: pad.left, x2: pad.left + plot.width, y1: y(summary.threshold), y2: y(summary.threshold), class: "timeline-threshold",
     }));
 
-    // The line joins report days; it breaks where too many days passed without one.
+    // The line joins the reports; it breaks where too many days passed without one.
     let run = [];
     const flush = () => {
       if (run.length > 1) {
         svg.appendChild(make("polyline", {
-          points: run.map((point) => `${x(point.date).toFixed(1)},${y(point.value).toFixed(1)}`).join(" "), class: "timeline-line",
+          points: run.map((point) => `${x(point).toFixed(1)},${y(point.value).toFixed(1)}`).join(" "), class: "timeline-line",
         }));
       }
       run = [];
@@ -547,22 +564,23 @@
     const radius = Math.max(CHART.minDotRadius, Math.min(CHART.dotRadius, pxPerDay * 0.42));
     points.forEach((point) => {
       svg.appendChild(make("circle", {
-        cx: x(point.date).toFixed(1), cy: y(point.value).toFixed(1), r: radius,
+        cx: x(point).toFixed(1), cy: y(point.value).toFixed(1), r: radius,
         class: radius >= CHART.ringedFrom ? "timeline-dot is-ringed" : "timeline-dot",
       }));
     });
-    // The highest day of each episode: a ring, and its score written above it.
-    episodes.forEach((episode) => {
-      const cx = x(episode.peak.date);
-      const cy = y(episode.peak.score);
+    // The highest report of each episode: a ring, and its score written above it.
+    marks.forEach(({ peak }) => {
+      if (!peak) return;
+      const cx = x(peak);
+      const cy = y(peak.value);
       svg.appendChild(make("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: radius + CHART.peakRing, class: "timeline-peak" }));
       const anchor = cx > width - pad.right - CHART.edgeGuard ? "end" : cx < pad.left + CHART.edgeGuard ? "start" : "middle";
       const text = make("text", { x: cx, y: cy - radius - CHART.peakRing - 5, class: "timeline-label", "text-anchor": anchor });
-      text.textContent = formatScore(episode.peak.score);
+      text.textContent = formatScore(peak.value);
       svg.appendChild(text);
     });
 
-    // Reading one day: a hairline at the nearest report day, and a note.
+    // Reading one report: a hairline at the nearest one, and a note.
     const cross = make("line", { y1: pad.top, y2: baseline, class: "timeline-cross" });
     const focus = make("circle", { r: radius + 3, class: "timeline-focus" });
     cross.style.display = "none";
@@ -577,22 +595,21 @@
     function show(index, announce = false) {
       current = index;
       const point = points[index];
-      const cx = x(point.date);
+      const cx = x(point);
       cross.setAttribute("x1", cx);
       cross.setAttribute("x2", cx);
       focus.setAttribute("cx", cx);
       focus.setAttribute("cy", y(point.value));
       cross.style.display = "";
       focus.style.display = "";
-      const role = roleOf(point.date, episodes);
+      const role = roleOf(point, episodes, marks, summary.threshold);
       note.textContent = "";
       note.append(
         el("span", "timeline-readout-value", `${formatScore(point.value)} / ${top}`),
-        el("span", "timeline-readout-day", format("weekdayDay", point.date)),
-        el("span", "timeline-readout-note", point.reports === 1 ? I18n.t("1 report") : I18n.t("mean of {n} reports", { n: whole.format(point.reports) })));
+        el("span", "timeline-readout-day", whenOf(point)));
       if (role) note.appendChild(el("span", "timeline-readout-note", role));
       note.hidden = false;
-      // Beside the day, on the side that has room; never over its dot.
+      // Beside the report, on the side that has room; never over its dot.
       const onLeft = cx > width / 2;
       note.style.left = onLeft ? "" : `${Math.round(cx + 14)}px`;
       note.style.right = onLeft ? `${Math.round(width - cx + 14)}px` : "";
@@ -605,16 +622,18 @@
       focus.style.display = "none";
       note.hidden = true;
     }
-    function nearest(clientX) {
-      const at = clientX - svg.getBoundingClientRect().left;
+    /** The report nearest the pointer: two of one day can share a place on the time axis. */
+    function nearest(clientX, clientY) {
+      const frame = svg.getBoundingClientRect();
+      const distance = (point) => Math.hypot(x(point) - (clientX - frame.left), y(point.value) - (clientY - frame.top));
       let best = 0;
       points.forEach((point, index) => {
-        if (Math.abs(x(point.date) - at) < Math.abs(x(points[best].date) - at)) best = index;
+        if (distance(point) < distance(points[best])) best = index;
       });
       return best;
     }
-    svg.addEventListener("pointermove", (event) => show(nearest(event.clientX)));
-    svg.addEventListener("pointerdown", (event) => show(nearest(event.clientX)));
+    svg.addEventListener("pointermove", (event) => show(nearest(event.clientX, event.clientY)));
+    svg.addEventListener("pointerdown", (event) => show(nearest(event.clientX, event.clientY)));
     svg.addEventListener("pointerleave", () => { if (document.activeElement !== svg) hide(); });
     svg.addEventListener("blur", hide);
     svg.addEventListener("keydown", (event) => {
@@ -630,26 +649,21 @@
   }
 
   function renderLegend(summary) {
-    const scale = Scales.build(summary.scale);
-    const bounds = [0, ...scale.edges, summary.scale_max];
     const list = $("timelineLegend");
     list.textContent = "";
-    const item = (keyClass, text, colour) => {
+    const item = (keyClass, text) => {
       const row = el("li");
       const key = el("span", `legend-key ${keyClass}`);
       key.setAttribute("aria-hidden", "true");
-      if (colour) key.style.background = colour;
       row.append(key, el("span", null, text));
       list.appendChild(row);
     };
-    item("is-line", I18n.t("Your score on a day with a report (the mean, when there are several)"));
+    item("is-line", I18n.t("Your score in each report"));
     item("is-threshold", I18n.t("{threshold} or more: a day with symptoms", { threshold: summary.threshold }));
     item("is-episode", I18n.t("An episode"));
-    item("is-peak", I18n.t("Its highest day"));
-    scale.colours.forEach((colour, index) => item("is-band", I18n.t("{from} to {to}", { from: bounds[index], to: bounds[index + 1] }), colour));
-    $("legendNote").textContent = I18n.t("The four bands are the classes of the symptom reports map, with its colours.") + " " +
-      I18n.tn("The line breaks where more than {n} day passed without a report.",
-        "The line breaks where more than {n} days passed without a report.", summary.episode_gap_days);
+    item("is-peak", I18n.t("Its highest score"));
+    $("legendNote").textContent = I18n.tn("The line breaks where more than {n} day passed without a report.",
+      "The line breaks where more than {n} days passed without a report.", summary.episode_gap_days);
   }
 
   // ── The map: where the reports of the period were made ───────────────────
@@ -737,11 +751,6 @@
   }
 
   async function init() {
-    const user = await Session.current();
-    if (!user) {
-      showGate(I18n.t("Sign in to see your symptoms over time: when they started, peaked and dropped, how strong they were, and how each question and symptom scored."), true);
-      return;
-    }
     readUrl();
     renderControls();
     await load();

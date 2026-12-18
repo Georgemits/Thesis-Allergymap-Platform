@@ -7,6 +7,10 @@ markup, a link must be a web address, and a picture must come from Bluesky's
 own servers. These tests keep the parts of that which the files themselves
 can show; how the page deals with real and with hostile posts can be seen
 only in a browser.
+
+The frontend is found the way the app finds it (`frontend_dir`): beside the
+backend in the repository, inside it in the Docker image. The tests are
+skipped where there is no frontend.
 """
 
 import re
@@ -17,7 +21,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
+from app.routes.site import frontend_dir  # noqa: E402
+
+FRONTEND = frontend_dir()
 
 #: Hosts of X and of Bluesky: their sites, widgets, services and media.
 OUTSIDE_HOSTS = re.compile(r"(?:^|[/.])(?:x\.com|twitter\.com|twimg\.com|bsky\.app|bsky\.social)(?:[/:]|$)")
@@ -60,6 +66,7 @@ def read(path: Path) -> Markup:
     return reader
 
 
+@unittest.skipIf(FRONTEND is None, "the frontend is not beside the backend here")
 class TestNewsPage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

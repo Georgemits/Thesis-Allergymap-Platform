@@ -116,11 +116,12 @@ th-allergymap/
 ├── frontend/                  ← The website (plain HTML + JavaScript)
 │   ├── index.html             ← Main page: the map of Greece by prefecture, grid cell or contours; allergens,
 │   │                            humidity and temperature, dust and particles; hour by hour or day by day
-│   ├── myhealth.html          ← myHealth, five sections under tabs: Today (health status of a city as a lab
-│   │                            report, plus your own risk), My symptoms (your reports over time: when they
-│   │                            started, peaked and dropped, and a map of where), Symptoms and environment (personal
-│   │                            forecast, correlations), Environment (charts, date-range picker), My allergy
-│   │                            data (allergy profile and account settings)
+│   ├── myhealth.html          ← myHealth, a participant's own page (a visitor sees only the way to sign up),
+│   │                            five sections under tabs: Today (health status of a city as a lab report,
+│   │                            plus your own risk), My symptoms (every report at its own score over time:
+│   │                            when they started, peaked and dropped, and a map of where), Symptoms and
+│   │                            environment (personal forecast, correlations), Environment (charts,
+│   │                            date-range picker), My allergy data (allergy profile and account settings)
 │   ├── report.html            ← Form where signed-in users submit their symptoms (VAS tool, 0-12) at an exact position
 │   ├── login.html             ← Sign in, create an account, reset a password
 │   ├── news.html              ← News: the latest posts of Copernicus (CAMS) and the journal Allergy (EAACI) on Bluesky, like a blog
@@ -139,7 +140,7 @@ th-allergymap/
 │       ├── mapstyle.js        ← The basemap: the MapLibre style (vector tiles, or coastlines when offline)
 │       ├── maplayers.js       ← The data layers: a frame by prefecture, by grid cell or as contours
 │       ├── map.js             ← The map page: categories, views, time, legend, details, ranking
-│       ├── myhealth.js        ← The sections (tabs) of myHealth; a section loads when first opened
+│       ├── myhealth.js        ← The sections (tabs) of myHealth, for a signed-in participant; a section loads when first opened
 │       ├── moved.js           ← Sends the three old addresses on to myhealth.html
 │       ├── news.js            ← The News page: reads the posts from Bluesky and writes them into the page
 │       ├── health.js          ← myHealth, "Today" (the health status)
@@ -553,10 +554,10 @@ docker compose run --rm backend python scripts/seed_crowd_reports.py --remove   
 
 ## Accounts and sign-in
 
-The map and the public sections of myHealth (today's health status, the
-correlations over all participants, the environment charts) are open to
-everyone. Reporting symptoms and keeping an allergy
-profile need an **account: an email address and a password.**
+The map and the news are open to everyone. myHealth is a participant's own
+page: without an account it shows no data, only what the page is and a
+*Sign up* button. Reporting symptoms needs an account too. An **account is
+an email address and a password.**
 
 - **Sign-up** checks the address and the password, then emails a 6-digit code.
   The account is created only when the code comes back, together with the

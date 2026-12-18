@@ -103,7 +103,7 @@ class DiseaseQuestionTests(unittest.TestCase):
         self.assertEqual(summary["vas"]["rhinitis"], {"n": 2, "mean": 8.0, "max": 10.0})
         self.assertEqual(summary["vas"]["work_impact"], {"n": 1, "mean": 4.0, "max": 4.0})
         self.assertEqual(summary["vas"]["asthma"], {"n": 0, "mean": None, "max": None})
-        self.assertEqual(summary["overall"]["mean"], 5.0)
+        self.assertEqual([reading["rhinitis"] for reading in summary["readings"]], [None, 6.0, 10.0])
 
 
 @requires_mongomock

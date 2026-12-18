@@ -120,7 +120,11 @@ ordinary accounts.
 
 **An account is an email address and a password** (`app/models/user.py`).
 Reporting symptoms, keeping an allergy profile and the personal correlation
-view require one; the map, the public sections of myHealth and every public data route do not.
+view require one; the map and every public data route do not. The myHealth
+page opens only for a signed-in participant (`frontend/README.md`,
+"myHealth"); the public routes it also reads (a city's status, the
+environment series, the correlations over all participants) stay public,
+because they hold nobody's own data.
 
 ### Signing up
 
@@ -754,20 +758,21 @@ arithmetic on that participant's reports only; days are Europe/Athens days.
 | `days` | The period: so many days back from today, today included (default 30, at most 365) |
 | `from`, `to` | Instead of `days`, a range of whole days, `YYYY-MM-DD`, both included; at most 366 days, not after today; one of the two alone is that single day |
 
-The answer gives the number of reports and report days in the period, the
-mean and highest overall severity, the last 7 days of the period against the
-7 before (`change`; left out for a period shorter than two weeks), each
+The answer gives the number of reports and report days in the period, each
 symptom's and each question's mean and highest score, the symptom with the
-highest mean, and `series`: one entry per day with a report, holding the mean
-of that day's reports for each of the four questions of the reports map
-(`measures`: the overall score, rhinitis, asthma, conjunctivitis), null where
-no report of the day answers one.
+highest mean, and `readings`: one entry per report, oldest first, holding
+the local day and time it was made at (`date`, `time`) and the score that
+report gave each of the four questions of the reports map (`measures`: the
+overall score, rhinitis, asthma, conjunctivitis), null where it does not
+answer one. The chart of "My symptoms" draws these scores as they were
+reported: two reports of one day are two readings, not their mean.
 
 **Episodes** (`episodes`, per question) say when symptoms started, peaked and
 dropped:
 
-- A day is a day with symptoms when its score is at or above `threshold`
-  (6 of 12, the score from which the personal model counts a bad day).
+- A day's score is the highest score reported on it. A day is a day with
+  symptoms when that score is at or above `threshold` (6 of 12, the score
+  from which the personal model counts a bad day).
 - An episode is a run of such days. `start` is its first day, `peak` its
   highest day (the first, when several tie), `last` its last day at or above
   the threshold, and `dropped` the first later day with a report below it.
@@ -780,11 +785,11 @@ dropped:
 - Episodes are found among the reports of the period asked for. One that the
   edge of the period cuts shows only its part inside.
 
-`symptom_days` counts the days at or above the threshold per question, and
-`scale` is the four classes of the reports map (edges 3, 6, 9), which the
-chart draws behind the scores. The threshold and the three-day rule are
-choices of this project, not published cut-offs: the Allergymap papers name
-mild, moderate and severe symptoms on their 0-12 scale without giving limits.
+`symptom_days` counts the days at or above the threshold per question. The
+threshold and the three-day rule are choices of this project, not published
+cut-offs: the Allergymap papers name mild, moderate and severe symptoms on
+their 0-12 scale without giving limits, which is also why the chart draws
+the scores on a plain 0-12 scale, with no coloured classes behind them.
 
 ### Where: the participant's own map
 

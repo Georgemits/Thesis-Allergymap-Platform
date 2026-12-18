@@ -4,10 +4,15 @@
  * myHealth gathers what used to be three pages (Health status, Dashboard,
  * My profile) into one, as the Allergymap papers describe their "myHealth
  * platform": the participant's health status, their own symptoms and their
- * allergy data in one place. The page has five sections, shown one at a time:
+ * allergy data in one place. It is a participant's own page: it opens only
+ * for someone who is signed in. A visitor is told what the page is and shown
+ * the way to an account (Sign up, Sign in), and nothing else: no section is
+ * opened, so no data is asked for.
+ *
+ * The page has five sections, shown one at a time:
  *
  *   today        the environmental health status of a city      (js/health.js)
- *   symptoms     the participant's own symptom reports           (js/health.js)
+ *   symptoms     the participant's own symptom reports           (js/symptoms.js)
  *   causes       the personal forecast and the correlations      (js/forecast.js, js/correlations.js)
  *   environment  a city's pollen, air and weather over time      (js/dashboard.js)
  *   profile      the allergy profile and the account             (js/profile.js)
@@ -25,7 +30,7 @@
  * The markup follows the WAI-ARIA tabs pattern: a tablist of buttons, arrow
  * keys to move between them, and tab panels labelled by their button.
  *
- * Load after session.js and before the sections' scripts.
+ * Uses session.js. Load after it and before the sections' scripts.
  */
 const MyHealth = (() => {
   const DEFAULT_TAB = "today";
@@ -42,6 +47,8 @@ const MyHealth = (() => {
   const starters = {};
   const started = new Set();
   let active = null;
+  //: Whether the sections are open to the reader: set once the sign-in is known.
+  let signedIn = false;
 
   function start(name) {
     if (started.has(name)) return;
@@ -124,6 +131,18 @@ const MyHealth = (() => {
     setTimeout(() => scrollTo(target, tries - 1), SCROLL_RETRY_MS);
   }
 
+  /**
+   * For a visitor: what the page is, and the way to an account. Both links
+   * come back to the section that was asked for.
+   */
+  function showVisitor() {
+    const here = Session.currentPage();
+    document.getElementById("gateSignUp").href = Session.signInUrl(here, "register");
+    document.getElementById("gateSignIn").href = Session.signInUrl(here);
+    document.getElementById("myhealthChecking").hidden = true;
+    document.getElementById("myhealthVisitor").hidden = false;
+  }
+
   function follow(hash, options) {
     const wanted = read(hash);
     if (!wanted) return false;
@@ -152,13 +171,27 @@ const MyHealth = (() => {
     // Such a link can sit far down a section: the section it opens is shown
     // from its top, not from wherever the page happened to be scrolled to.
     window.addEventListener("hashchange", () => {
+      if (!signedIn) {
+        // A visitor's links come back to the section the address now names.
+        if (!document.getElementById("myhealthVisitor").hidden) showVisitor();
+        return;
+      }
       const wanted = read(window.location.hash);
       if (!follow(window.location.hash) || wanted.target) return;
       if (list.getBoundingClientRect().top < 0) window.scrollTo({ top: 0 });
     });
-    // The sections' scripts come after this one: open the first section once
-    // they have all handed in their functions.
-    document.addEventListener("DOMContentLoaded", () => {
+    // The sections' scripts come after this one: once they have all handed
+    // in their functions and the sign-in is known, open the first section,
+    // or show a visitor the way to an account.
+    document.addEventListener("DOMContentLoaded", async () => {
+      const user = await Session.current();
+      if (!user) {
+        showVisitor();
+        return;
+      }
+      signedIn = true;
+      document.getElementById("myhealthGate").hidden = true;
+      list.hidden = false;
       if (!follow(window.location.hash)) show(DEFAULT_TAB, { remember: false });
     });
   }

@@ -132,10 +132,9 @@ class MySummaryTests(unittest.TestCase):
         self.plant("someone-else", 1, 10, sneezing=10)
         body = self.client.get(SUMMARY).get_json()
         self.assertEqual(body["reports"], 2)
-        self.assertEqual(body["overall"]["mean"], 4.0)
+        self.assertEqual([reading["overall"] for reading in body["readings"]], [2.0, 6.0])
         self.assertEqual(body["symptoms"]["sneezing"], {"mean": 5.0, "max": 8.0})
         self.assertEqual(body["top_symptom"], "sneezing")
-        self.assertEqual(len(body["series"]), 2)
         self.assertTrue(body["last_report_at"].endswith("+00:00"))
 
     def test_the_window_can_be_chosen_and_is_capped(self):
@@ -165,7 +164,10 @@ class MySummaryTests(unittest.TestCase):
         body = self.client.get(f"{SUMMARY}?from={monday.isoformat()}&to={wednesday.isoformat()}").get_json()
         self.assertEqual((body["from"], body["to"], body["days"], body["reports"]),
                          (monday.isoformat(), wednesday.isoformat(), 3, 3))
-        self.assertEqual([point["overall"] for point in body["series"]], [8.0, 10.0, 3.0])
+        self.assertEqual([(reading["date"], reading["overall"]) for reading in body["readings"]],
+                         [(monday.isoformat(), 8.0), ((monday + timedelta(days=1)).isoformat(), 10.0),
+                          (wednesday.isoformat(), 3.0)])
+        self.assertEqual(body["readings"][0]["time"], "00:30")
         self.assertEqual(body["episodes"]["overall"], [{
             "start": monday.isoformat(), "last": (monday + timedelta(days=1)).isoformat(),
             "peak": {"date": (monday + timedelta(days=1)).isoformat(), "score": 10.0},

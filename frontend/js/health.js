@@ -20,9 +20,8 @@
  * 3. the "environmental panel": one line per factor with its result, its
  *    reference bands drawn as a bar with the result marked on it, its level,
  *    the current hour, the change since yesterday and the outlook;
- * 4. for a signed-in participant, their own day: the personal risk score
+ * 4. the participant's own day: the personal risk score
  *    (GET /api/profiles/me/risk, shared with the banner through session.js);
- *    for a visitor, an invitation to sign in;
  * 5. general precautions that follow from today's levels;
  * 6. how the figures are worked out, and their sources.
  *
@@ -562,26 +561,9 @@
     return block;
   }
 
-  /** For a visitor: what signing in adds to a section, and the way in. */
-  function invitation(box, message, section) {
-    box.textContent = "";
-    box.appendChild(el("p", "personal-text", message));
-    const buttons = el("div", "button-row");
-    const signIn = el("a", "btn-primary", I18n.t("Sign in"));
-    signIn.href = Session.signInUrl(`myhealth.html#${section}`);
-    const register = el("a", "btn-secondary", I18n.t("Create an account"));
-    register.href = Session.signInUrl(`myhealth.html#${section}`, "register");
-    buttons.append(signIn, register);
-    box.appendChild(buttons);
-  }
-
   /** "Today": the participant's own risk, under the status of the city. */
-  async function loadPersonal(user) {
+  async function loadPersonal() {
     const box = $("personalBody");
-    if (!user) {
-      invitation(box, I18n.t("Sign in to add your own day to this page: your personal risk for today and the next days, worked out from the allergens you declared."), "today");
-      return;
-    }
     const risk = await Session.risk();
     box.textContent = "";
     box.appendChild(riskBlock(risk));
@@ -629,15 +611,16 @@
 
   async function init() {
     const params = new URLSearchParams(window.location.search);
-    const [catalogue, user] = await Promise.all([API.getAllergens().catch(() => null), Session.current()]);
-    if (user) {
-      state.profile = await API.getProfile().then((body) => body.profile).catch(() => null);
-    }
+    const [catalogue, profile] = await Promise.all([
+      API.getAllergens().catch(() => null),
+      API.getProfile().then((body) => body.profile).catch(() => null),
+    ]);
+    state.profile = profile;
     setCities(catalogue?.cities);
     state.city = chooseCity(params.get("city"));
     syncCity();
-    // The status is public and the personal part is not: neither waits for the other.
-    loadPersonal(user).catch((err) => {
+    // The status of the city and the participant's own risk: neither waits for the other.
+    loadPersonal().catch((err) => {
       console.error("Health page, personal section:", err);
       $("personalBody").textContent = I18n.t("Your own day could not be loaded. Reload the page to try again.");
     });

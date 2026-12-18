@@ -178,12 +178,6 @@
   }
 
   async function load() {
-    const user = await Session.current();
-    if (!user) {
-      notice(I18n.t("Sign in and fill in your allergy profile to see your own risk for the next days."),
-        Session.signInUrl("myhealth.html#causes"), I18n.t("Sign in"));
-      return;
-    }
     const body = await Session.risk();
     if (!body) {
       notice(I18n.t("Your forecast could not be loaded right now. Try again in a moment."));

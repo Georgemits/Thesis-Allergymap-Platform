@@ -1522,7 +1522,7 @@ form[aria-busy="true"] { cursor: progress; }
 .chart-grid { stroke: var(--border); stroke-width: 1; }
 .timeline-tick { font-family: var(--font-mono); font-size: 11px; fill: var(--text-secondary); }
 .timeline-label { font-family: var(--font-mono); font-size: 12px; font-weight: 600; fill: var(--accent-dark); }
-.timeline-band, .timeline-episode, .timeline-episode-bar, .legend-key { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.timeline-episode, .timeline-episode-bar, .legend-key { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .timeline-episode { fill: var(--accent); fill-opacity: .07; }
 .timeline-episode-bar { fill: var(--accent); }
 .timeline-threshold { stroke: #1f2a33; stroke-width: 1.25; stroke-dasharray: 5 4; }
@@ -1553,8 +1553,6 @@ form[aria-busy="true"] { cursor: progress; }
 .legend-key.is-threshold { height: 0; border-top: 2px dashed #1f2a33; }
 .legend-key.is-episode { height: 4px; border-radius: 2px; background: var(--accent); }
 .legend-key.is-peak { width: .85rem; height: .85rem; border: 2px solid var(--accent); border-radius: 50%; }
-/* The bands are a wash on the chart: their keys are as light, so that key and band look alike. */
-.legend-key.is-band { width: .85rem; height: .85rem; border-radius: 2px; opacity: .45; outline: 1px solid rgba(31, 42, 51, .35); }
 .episode-list { list-style: none; display: grid; gap: .4rem; margin-top: .4rem; }
 .episode {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .25rem 1rem;

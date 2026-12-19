@@ -1,7 +1,9 @@
 """The crowdsensing map: cells, intensity and density (service, routes, simulated crowd)."""
 
+import random
 import sys
 import unittest
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -17,6 +19,8 @@ from app.models.report import PUBLIC_REPORT_FILTER  # noqa: E402
 from app.services import crowd_map as cm  # noqa: E402
 
 NOW = datetime.now(timezone.utc)
+#: For the filling of a crowd: the moment a crowd was made (17:35 in Athens).
+MADE = datetime(2026, 12, 1, 15, 35, tzinfo=timezone.utc)
 MELISSIA = (38.0530, 23.8330)
 VRILISSIA = (38.0340, 23.8300)
 PATRAS = (38.2466, 21.7346)
@@ -181,6 +185,68 @@ class SimulatedCrowdTests(unittest.TestCase):
         self.assertEqual(first, again)
         self.assertNotEqual(first, other)
 
+    def test_the_empty_stretches_are_the_long_gaps_up_to_now(self):
+        since = datetime(2026, 12, 10, 22, 0, tzinfo=timezone.utc)
+        now = since + timedelta(days=5)
+
+        def at(hours):
+            return since + timedelta(hours=hours)
+
+        # A day and a half of reports and one more a day later; in any order,
+        # one without its zone, as the database gives them.
+        stamps = [at(30), at(1), at(5).replace(tzinfo=None), at(9), at(14), at(19), at(24), at(36), at(60)]
+        # Six hours without a report are a quiet night; more than six are empty.
+        self.assertEqual(seeder.empty_stretches(stamps, since, now), [(at(36), at(60)), (at(60), now)])
+        self.assertEqual(seeder.empty_stretches([], since, now), [(since, now)])
+        outside = [since - timedelta(days=1), now + timedelta(hours=1)]
+        self.assertEqual(seeder.empty_stretches(outside, since, now), [(since, now)])
+
+    def test_a_fill_writes_only_into_its_stretch_a_day_at_a_time(self):
+        end = datetime(2026, 12, 4, 23, 10, tzinfo=timezone.utc)        # 5 December, 01:10 in Athens
+        fill = seeder.simulate_fill([(MADE, end)], per_day=400, seed=3, land=None)
+        for report in fill:
+            self.assertTrue(MADE <= report["timestamp"] <= end)
+            self.assertIs(report["synthetic"], True)
+            self.assertIs(report["simulated_crowd"], True)
+            self.assertNotIn("user_id", report)
+            scores = [report["overall_severity"], *report["vas"].values(), *report["symptoms"].values()]
+            self.assertTrue(all(isinstance(s, int) and 0 <= s <= 12 for s in scores))
+        self.assertEqual(fill, sorted(fill, key=lambda report: report["timestamp"]))
+        days = Counter((report["timestamp"] + timedelta(hours=2)).day for report in fill)
+        # Whole days get what was asked, give or take 15 %.
+        for day in (2, 3, 4):
+            self.assertTrue(340 <= days[day] <= 460, days)
+        # The evening of the 1st is a third of a day's reports; the first
+        # hour of the 5th, one of the quietest, a handful.
+        self.assertTrue(110 <= days[1] <= 165, days)
+        self.assertLess(days[5], 12)
+        self.assertEqual(set(days), {1, 2, 3, 4, 5})
+
+    def test_a_fill_is_the_same_for_the_same_seed_and_is_not_the_crowd_again(self):
+        stretch = [(MADE, MADE + timedelta(days=1))]
+        fill = seeder.simulate_fill(stretch, per_day=300, seed=3, land=None)
+        self.assertEqual(fill, seeder.simulate_fill(stretch, per_day=300, seed=3, land=None))
+        self.assertNotEqual(fill, seeder.simulate_fill(stretch, per_day=300, seed=4, land=None))
+        # The crowd of the same seed has other positions: the fill does not
+        # draw the crowd's own reports a second time.
+        crowd = seeder.simulate_crowd(300, 30, seed=3, now=MADE, land=None)
+
+        def positions(reports):
+            return {tuple(report["location"]["coordinates"]) for report in reports}
+
+        self.assertFalse(positions(crowd) & positions(fill))
+
+    def test_a_seed_gives_the_same_country_whatever_the_days(self):
+        # What lets a fill go on with the areas of a crowd made over any number of days.
+        month, month_offsets = seeder.make_country(random.Random(5), 30)
+        week, week_offsets = seeder.make_country(random.Random(5), 7)
+
+        def where(areas):
+            return [(area["lat"], area["lon"], area["radius_km"], area["peak"]) for area in areas]
+
+        self.assertEqual(where(month), where(week))
+        self.assertEqual(month_offsets, week_offsets)
+
 
 @requires_mongomock
 class CrowdRouteTests(unittest.TestCase):
@@ -330,6 +396,52 @@ class CrowdRouteTests(unittest.TestCase):
                          {"total": 81, "real": 1, "simulated": 80})
         self.assertEqual(seeder.remove_crowd(self.db), 80)
         self.assertEqual(self.db.reports.count_documents({}), 2)
+
+    def test_filling_adds_reports_where_the_crowd_has_none_and_deletes_nothing(self):
+        now = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)          # 11:00 in Athens, four days on
+        seeder.seed_crowd(self.db, count=3000, days=5, seed=4, now=MADE, land=None)
+        real = {**stored(PATRAS, 6), "timestamp": MADE + timedelta(days=2)}
+        self.db.reports.insert_one(real)
+        there = [report["_id"] for report in self.db.reports.find({}, {"_id": 1})]
+
+        summary = seeder.fill_crowd(self.db, days=7, seed=4, now=now, land=None)
+        # One stretch: from the crowd's last report to now. The real report
+        # in the middle of it does not make its day any less empty.
+        (start, end), = summary["stretches"]
+        self.assertTrue(MADE - timedelta(hours=1) <= start <= MADE)
+        self.assertEqual(end, now)
+        # About as many a day as the crowd has on an average day (600), for
+        # the evening of the 1st, three whole days and the morning of the 5th.
+        self.assertEqual(summary["per_day"], 600)
+        self.assertTrue(1900 <= summary["inserted"] <= 2600, summary["inserted"])
+        self.assertEqual(summary["crowd"], 3000 + summary["inserted"])
+        self.assertEqual(self.db.reports.count_documents({}), len(there) + summary["inserted"])
+        self.assertEqual(self.db.reports.count_documents({"_id": {"$in": there}}), len(there))
+        added = list(self.db.reports.find({"_id": {"$nin": there}}))
+        for report in added:
+            self.assertTrue(start.replace(tzinfo=None) <= report["timestamp"] <= now.replace(tzinfo=None))
+            self.assertIs(report["simulated_crowd"], True)
+        self.assertEqual(self.db.reports.count_documents(PUBLIC_REPORT_FILTER), 1)
+
+        # Again at once: the crowd has no empty stretch left.
+        again = seeder.fill_crowd(self.db, days=7, seed=4, now=now, land=None)
+        self.assertEqual((again["inserted"], again["stretches"]), (0, []))
+        # Two days later it goes on from where it stopped: the 5th is completed.
+        later = seeder.fill_crowd(self.db, days=7, seed=4, now=now + timedelta(days=2), land=None)
+        (start, end), = later["stretches"]
+        self.assertTrue(now - timedelta(hours=1) <= start <= now)
+        fifth = self.db.reports.count_documents({
+            "simulated_crowd": True,
+            "timestamp": {"$gte": datetime(2026, 12, 4, 22, 0), "$lt": datetime(2026, 12, 5, 22, 0)}})
+        self.assertTrue(480 <= fifth <= 720, fifth)
+
+    def test_filling_without_a_crowd_fills_the_days_asked_for(self):
+        now = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
+        summary = seeder.fill_crowd(self.db, days=2, per_day=300, seed=4, now=now, land=None)
+        # From the midnight that began yesterday in Athens, up to now.
+        self.assertEqual(summary["stretches"], [(datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc), now)])
+        self.assertTrue(330 <= summary["inserted"] <= 480, summary["inserted"])
+        self.assertEqual(self.db.reports.count_documents(seeder.CROWD_FILTER), summary["inserted"])
 
 
 if __name__ == "__main__":

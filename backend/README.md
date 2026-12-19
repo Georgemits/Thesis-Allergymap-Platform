@@ -366,9 +366,22 @@ and only this map, draw them when asked with `simulated=1`. No report is
 linked to an account. Running it again replaces the crowd; `--remove`
 deletes it.
 
+A crowd stops at the moment it was made, and the days after it are empty on
+the map. `--fill` keeps the crowd and adds reports only where it has none:
+it looks at the last `--days` days, takes every stretch of more than six
+hours without a report of the crowd (the days since it was made, a day that
+stops early, a day missing in between) and writes reports into those
+stretches, up to now. A day gets about as many as the crowd has on an
+average day (`--per-day` for another number), spread over the hours like the
+rest. The places and the stronger areas are the crowd's own, at the strength
+they had reached when it was made, as long as `--seed` is the one the crowd
+was made with. Nothing is deleted, and running it again at once adds nothing.
+
 ```bash
 python scripts/seed_crowd_reports.py                        # 100 000 reports, 30 days
 python scripts/seed_crowd_reports.py --count 300000 --days 60
+python scripts/seed_crowd_reports.py --fill                 # add reports where the crowd has none
+python scripts/seed_crowd_reports.py --fill --per-day 5000 --days 60
 python scripts/seed_crowd_reports.py --remove
 ```
 

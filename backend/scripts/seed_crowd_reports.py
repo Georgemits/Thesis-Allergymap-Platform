@@ -39,15 +39,31 @@ the map.
 Running it again replaces the simulated crowd (the old one is deleted
 first); real reports and the demo account's are never touched.
 
+**Filling what is empty (``--fill``).** A crowd stops at the moment it was
+made, and the days after it are empty on the map. With ``--fill`` nothing is
+deleted and nothing is replaced: the script looks at the last ``--days``
+days, finds every stretch of more than `EMPTY_AFTER_HOURS` hours in which
+the crowd has no report (the days since it was made, a day that stops early,
+a day missing in between), and writes reports into those stretches only, up
+to now. A day gets about as many reports as the crowd has on an average day
+(or ``--per-day``), spread over its hours like the rest. The places and the
+stronger areas are those of the crowd, at the strength they had reached when
+it was made, so the map goes on from where it stopped; this holds when
+``--seed`` is the one the crowd was made with (the default, unless another
+was given). Running ``--fill`` again right away adds nothing.
+
 Usage (from backend/)::
 
     python scripts/seed_crowd_reports.py                       # 100 000 reports, 30 days
     python scripts/seed_crowd_reports.py --count 300000 --days 60
+    python scripts/seed_crowd_reports.py --fill                # add reports where the crowd has none
+    python scripts/seed_crowd_reports.py --fill --per-day 5000 --days 60
     python scripts/seed_crowd_reports.py --remove              # delete the simulated crowd
 
 With Docker (from the docker/ directory)::
 
     docker compose run --rm backend python scripts/seed_crowd_reports.py
+    docker compose run --rm backend python scripts/seed_crowd_reports.py --fill
 """
 
 from __future__ import annotations
@@ -93,6 +109,11 @@ LAND_TRIES = 12
 BATCH = 5000
 KM_PER_DEGREE = 111.2
 ATHENS_UTC_OFFSET_HOURS = 2
+#: With --fill: a stretch without a report of the crowd is empty when it is
+#: longer than this. Shorter ones are the crowd's own quiet hours of the night.
+EMPTY_AFTER_HOURS = 6
+#: With --fill: a day gets up to this share more or fewer reports than asked.
+DAY_VARIATION = 0.15
 
 #: Places the crowd lives in: name, latitude, longitude, population in
 #: thousands (rounded, only their proportions matter).
@@ -306,12 +327,20 @@ def draw_timestamp(rng: random.Random, now: datetime, days: int) -> datetime:
     return stamp
 
 
-def make_report(rng: random.Random, areas, offsets, land, cumulative, total,
-                now: datetime, days: int) -> dict:
-    """One simulated report, shaped like `app.models.report.build_report` output."""
+def make_report(rng: random.Random, areas, offsets, land, cumulative, total, draw_when) -> dict:
+    """One simulated report, shaped like `app.models.report.build_report` output.
+
+    Args:
+        rng: The random generator the report is drawn from.
+        areas, offsets: The field (`make_field`) and each place's own difference.
+        land, cumulative, total: As for `draw_position`.
+        draw_when: Called with `rng` once the position is drawn. Returns
+            ``(timestamp, age_days)``: when the report is made, and how many
+            days before the crowd's "today" that is, which sets how far the
+            stronger areas have built up.
+    """
     lat, lon, place = draw_position(rng, land, cumulative, total)
-    stamp = draw_timestamp(rng, now, days)
-    age_days = (now - stamp).total_seconds() / 86400
+    stamp, age_days = draw_when(rng)
 
     expected = field_level(areas, lat, lon, age_days) + (offsets[place] if place is not None else 0.0)
     overall = _clamp(rng.gauss(expected, 1.8))
@@ -367,23 +396,197 @@ def simulate_crowd(count: int, days: int, seed: int, now: datetime = None, land=
     now = now or datetime.now(timezone.utc)
     if land == "load":
         land = load_land()
-    areas = make_field(rng, days)
-    # A place is a little better or worse off than the field around it, so
-    # that neighbouring suburbs differ when the map is zoomed in.
-    offsets = [rng.uniform(-1.2, 1.2) for _ in PLACES]
-    cumulative, total = [], 0.0
-    for _, _, _, population in PLACES:
-        total += population
-        cumulative.append(total)
-    reports = [make_report(rng, areas, offsets, land, cumulative, total, now, days)
+    areas, offsets = make_country(rng, days)
+    cumulative, total = place_weights()
+
+    def draw_when(rng):
+        stamp = draw_timestamp(rng, now, days)
+        return stamp, (now - stamp).total_seconds() / 86400
+
+    reports = [make_report(rng, areas, offsets, land, cumulative, total, draw_when)
                for _ in range(count)]
     reports.sort(key=lambda report: report["timestamp"])
     return reports
 
 
+def make_country(rng: random.Random, days: int) -> tuple:
+    """Draw what a seed fixes about the simulated country.
+
+    Returns:
+        ``(areas, offsets)``: the stronger areas (`make_field`), and for each
+        of `PLACES` how much better or worse off it is than the field around
+        it, so that neighbouring suburbs differ when the map is zoomed in.
+        Where the areas are and how strong does not depend on `days`; only
+        when they began to build up does.
+    """
+    areas = make_field(rng, days)
+    offsets = [rng.uniform(-1.2, 1.2) for _ in PLACES]
+    return areas, offsets
+
+
+def place_weights() -> tuple:
+    """The running total of the places' populations, for drawing a place by its size."""
+    cumulative, total = [], 0.0
+    for _, _, _, population in PLACES:
+        total += population
+        cumulative.append(total)
+    return cumulative, total
+
+
+# ── Filling the stretches without reports ───────────────────────────────────
+def _aware(stamp: datetime) -> datetime:
+    """A timestamp as the database gives it (UTC, without its zone), with it."""
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+
+
+def _local(stamp: datetime) -> datetime:
+    """An instant on the Athens clock the script counts days and hours by."""
+    return stamp + timedelta(hours=ATHENS_UTC_OFFSET_HOURS)
+
+
+def empty_stretches(stamps, since: datetime, now: datetime,
+                    longer_than_hours: float = EMPTY_AFTER_HOURS) -> list:
+    """Find where the simulated crowd has no reports.
+
+    Args:
+        stamps: The timestamps of the crowd's reports, in any order.
+        since: Where to start looking.
+        now: Where to stop.
+        longer_than_hours: A stretch without a report is empty when it is
+            longer than this.
+
+    Returns:
+        ``[(start, end), ...]``, oldest first: the stretches between `since`
+        and `now` in which the crowd has no report.
+    """
+    inside = sorted(stamp for stamp in map(_aware, stamps) if since < stamp < now)
+    marks = [since, *inside, now]
+    limit = timedelta(hours=longer_than_hours)
+    return [(start, end) for start, end in zip(marks, marks[1:]) if end - start > limit]
+
+
+def day_pieces(start: datetime, end: datetime) -> list:
+    """Cut a stretch of time at the midnights of the Athens clock.
+
+    Returns:
+        ``[(start, end), ...]``: the part of the stretch on each day, in order.
+    """
+    pieces = []
+    while start < end:
+        midnight = _local(start).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        stop = min(end, midnight - timedelta(hours=ATHENS_UTC_OFFSET_HOURS))
+        pieces.append((start, stop))
+        start = stop
+    return pieces
+
+
+def hour_slices(start: datetime, end: datetime) -> list:
+    """The hours of the day a piece of time covers, each with its weight.
+
+    Returns:
+        ``[(start, seconds, weight), ...]``: the part of each clock hour
+        inside the piece, and the hour's share of a day's reports
+        (`HOUR_WEIGHTS`) times the part of the hour that is covered.
+    """
+    slices = []
+    while start < end:
+        local = _local(start)
+        next_hour = start + timedelta(hours=1) - timedelta(minutes=local.minute, seconds=local.second,
+                                                           microseconds=local.microsecond)
+        stop = min(end, next_hour)
+        seconds = (stop - start).total_seconds()
+        slices.append((start, seconds, HOUR_WEIGHTS[local.hour] * seconds / 3600))
+        start = stop
+    return slices
+
+
+def simulate_fill(stretches: list, per_day: float, seed: int, land="load") -> list:
+    """Make reports for the stretches in which the crowd has none.
+
+    Args:
+        stretches: ``[(start, end), ...]`` from `empty_stretches`.
+        per_day: How many reports a whole day gets, give or take
+            `DAY_VARIATION`; a part of a day gets its share by the hours it
+            covers.
+        seed: The seed the crowd was made with: it gives the same places and
+            stronger areas. The same seed and stretches give the same reports.
+        land: As for `simulate_crowd`.
+
+    Returns:
+        The report documents, oldest first.
+    """
+    if land == "load":
+        land = load_land()
+    # The country of the crowd already there, with its areas fully built up:
+    # every report here is later than the crowd's own "today".
+    areas, offsets = make_country(random.Random(seed), DEFAULT_DAYS)
+    cumulative, total = place_weights()
+    reports = []
+    for start, end in stretches:
+        # A generator of its own: the next draws of the crowd's generator are
+        # the positions of the reports that are already there.
+        rng = random.Random(f"{seed}/{start.isoformat()}")
+        for piece_start, piece_end in day_pieces(start, end):
+            slices = hour_slices(piece_start, piece_end)
+            weights = [weight for _, _, weight in slices]
+            share_of_day = sum(weights) / sum(HOUR_WEIGHTS)
+            wanted = round(per_day * share_of_day * rng.uniform(1 - DAY_VARIATION, 1 + DAY_VARIATION))
+
+            def draw_when(rng):
+                slice_start, seconds, _ = rng.choices(slices, weights=weights)[0]
+                return slice_start + timedelta(seconds=rng.random() * seconds), 0.0
+
+            reports += [make_report(rng, areas, offsets, land, cumulative, total, draw_when)
+                        for _ in range(wanted)]
+    reports.sort(key=lambda report: report["timestamp"])
+    return reports
+
+
+def crowd_days(stamps) -> int:
+    """On how many days (Athens clock) the crowd has a report."""
+    return len({_local(_aware(stamp)).date() for stamp in stamps})
+
+
+def _insert(db, reports: list) -> None:
+    for start in range(0, len(reports), BATCH):
+        db.reports.insert_many(reports[start:start + BATCH], ordered=False)
+
+
 def remove_crowd(db) -> int:
     """Delete the simulated crowd. Returns how many reports were deleted."""
     return db.reports.delete_many(CROWD_FILTER).deleted_count
+
+
+def fill_crowd(db, days: int = DEFAULT_DAYS, per_day: float = None,
+               seed: int = DEFAULT_SEED, now: datetime = None, land="load") -> dict:
+    """Add simulated reports where the crowd has none, and delete nothing.
+
+    Args:
+        db: A pymongo (or mongomock) database.
+        days: How many days back to look, today included (Athens clock).
+        per_day: Reports for a whole empty day. Default: what the crowd has
+            on an average day, or `DEFAULT_COUNT` over `DEFAULT_DAYS` when
+            there is no crowd yet.
+        seed: The seed the crowd was made with (see `simulate_fill`).
+        now: The latest moment a report may carry (default: this moment).
+        land: As for `simulate_crowd`.
+
+    Returns:
+        ``{"inserted", "stretches", "per_day", "seed", "crowd"}``:
+        `stretches` are the ``(start, end)`` that were filled and `crowd`
+        how many simulated reports there are afterwards.
+    """
+    now = now or datetime.now(timezone.utc)
+    first_day = _local(now).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
+    since = first_day - timedelta(hours=ATHENS_UTC_OFFSET_HOURS)
+    stamps = [report["timestamp"] for report in db.reports.find(CROWD_FILTER, {"_id": 0, "timestamp": 1})]
+    if per_day is None:
+        per_day = len(stamps) / crowd_days(stamps) if stamps else DEFAULT_COUNT / DEFAULT_DAYS
+    stretches = empty_stretches(stamps, since, now)
+    reports = simulate_fill(stretches, per_day, seed, land)
+    _insert(db, reports)
+    return {"inserted": len(reports), "stretches": stretches, "per_day": per_day, "seed": seed,
+            "crowd": len(stamps) + len(reports)}
 
 
 def seed_crowd(db, count: int = DEFAULT_COUNT, days: int = DEFAULT_DAYS,
@@ -399,25 +602,37 @@ def seed_crowd(db, count: int = DEFAULT_COUNT, days: int = DEFAULT_DAYS,
     """
     reports = simulate_crowd(count, days, seed, now, land)
     removed = remove_crowd(db)
-    for start in range(0, len(reports), BATCH):
-        db.reports.insert_many(reports[start:start + BATCH], ordered=False)
+    _insert(db, reports)
     return {"removed": removed, "inserted": len(reports), "days": days, "seed": seed}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--count", type=int, default=DEFAULT_COUNT,
-                        help=f"how many simulated reports (default {DEFAULT_COUNT})")
+    parser.add_argument("--count", type=int,
+                        help=f"how many simulated reports in a new crowd (default {DEFAULT_COUNT})")
     parser.add_argument("--days", type=int, default=DEFAULT_DAYS,
-                        help=f"over how many days back from now (default {DEFAULT_DAYS})")
+                        help=f"over how many days back from now; with --fill, how many days back "
+                             f"to look for empty ones (default {DEFAULT_DAYS})")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument("--fill", action="store_true",
+                        help="keep the crowd and add reports only where it has none, up to now")
+    parser.add_argument("--per-day", type=int,
+                        help="with --fill: reports for a whole empty day "
+                             "(default: what the crowd has on an average day)")
     parser.add_argument("--remove", action="store_true",
                         help="delete the simulated crowd and write nothing")
     parser.add_argument("--mongo-uri",
                         default=os.getenv("MONGO_URI", "mongodb://localhost:27017/allergymap"))
     args = parser.parse_args()
-    if args.count < 1 or args.days < 1:
-        raise SystemExit("--count and --days must be at least 1.")
+    if args.fill and args.remove:
+        raise SystemExit("--fill and --remove do not go together.")
+    if args.fill and args.count is not None:
+        raise SystemExit("--count is for a new crowd; with --fill use --per-day.")
+    if args.per_day is not None and not args.fill:
+        raise SystemExit("--per-day goes with --fill.")
+    count = DEFAULT_COUNT if args.count is None else args.count
+    if count < 1 or args.days < 1 or (args.per_day is not None and args.per_day < 1):
+        raise SystemExit("--count, --days and --per-day must be at least 1.")
 
     client = MongoClient(args.mongo_uri, serverSelectionTimeoutMS=5000)
     db = client[parse_uri(args.mongo_uri).get("database") or "allergymap"]
@@ -429,7 +644,24 @@ def main() -> None:
     if load_land() is None:
         print("Note: frontend/data/greece.geojson was not found, so positions are not "
               "checked against the coastline.")
-    summary = seed_crowd(db, args.count, args.days, args.seed)
+
+    if args.fill:
+        summary = fill_crowd(db, args.days, args.per_day, args.seed)
+        if not summary["stretches"]:
+            print(f"The simulated crowd has no empty stretch in the last {args.days} days: nothing was added.")
+            return
+        print("=" * 72)
+        print("SIMULATED CROWD FILLED -- these reports are NOT real (labelled on the map)")
+        print("=" * 72)
+        print(f"Added {summary['inserted']} simulated reports, about {round(summary['per_day'])} a day "
+              f"(seed {summary['seed']}), where the crowd had none (Athens time):")
+        for start, end in summary["stretches"]:
+            print(f"  {_local(start):%d %b %Y %H:%M} to {_local(end):%d %b %Y %H:%M}")
+        print(f"Nothing was deleted. The crowd now has {summary['crowd']} simulated reports.")
+        print("The newest reports are from now: run this again later to fill the days in between.")
+        return
+
+    summary = seed_crowd(db, count, args.days, args.seed)
     print("=" * 72)
     print("SIMULATED CROWD READY -- these reports are NOT real (labelled on the map)")
     print("=" * 72)

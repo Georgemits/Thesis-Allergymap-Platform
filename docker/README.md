@@ -150,9 +150,18 @@ as simulated on the map and kept out of every analysis of real reports
 (`backend/README.md`, *The symptom reports map*). Running it again replaces
 the crowd, with the newest reports dated now.
 
+A crowd stops at the moment it was made, so some days later the map's last
+24 hours and last days are empty. `--fill` keeps the crowd and adds reports
+only where it has none: the days since it was made, up to now, with about as
+many reports a day as the crowd has on an average day (`--per-day` for
+another number). It looks at the last 30 days (`--days` for more) and
+deletes nothing; run again at once, it adds nothing.
+
 ```bash
 docker compose run --rm backend python scripts/seed_crowd_reports.py
 docker compose run --rm backend python scripts/seed_crowd_reports.py --count 300000 --days 60
+docker compose run --rm backend python scripts/seed_crowd_reports.py --fill
+docker compose run --rm backend python scripts/seed_crowd_reports.py --fill --per-day 5000 --days 60
 docker compose run --rm backend python scripts/seed_crowd_reports.py --remove
 ```
 

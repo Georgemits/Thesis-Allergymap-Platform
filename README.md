@@ -547,6 +547,7 @@ see it working before there are participants, write a simulated crowd
 ```bash
 cd docker
 docker compose run --rm backend python scripts/seed_crowd_reports.py            # 100 000 simulated reports
+docker compose run --rm backend python scripts/seed_crowd_reports.py --fill     # later: add reports to the days since, keep the rest
 docker compose run --rm backend python scripts/seed_crowd_reports.py --remove   # delete them
 ```
 

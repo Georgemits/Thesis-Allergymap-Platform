@@ -21,49 +21,59 @@
     <header class="news-head">
       <h1 data-i18n>News</h1>
       <p class="hint" data-i18n>What two organisations post on Bluesky about the air, the climate and
-        allergy research: the Copernicus services that give AllergyMap its pollen and dust estimates, and
-        the journal of the European allergy academy. The posts are theirs: AllergyMap does not write,
-        choose or check them.</p>
+        allergy research. The posts are theirs: AllergyMap does not write, choose or check them.</p>
     </header>
 
-    <!-- One card for each account. js/news.js asks Bluesky for the account's latest posts
-         and writes them into .news-posts; .news-status says what is happening meanwhile. -->
-    <div class="news-grid" id="newsGrid">
-      <section class="card news-source" data-account="copernicusecmwf.bsky.social" data-language="en" aria-labelledby="newsCamsTitle">
-        <h2 id="newsCamsTitle" data-i18n-skip>Copernicus (CAMS)</h2>
-        <p class="card-intro" data-i18n>The Copernicus Atmosphere Monitoring Service and the Copernicus
+    <div class="news-layout">
+      <!-- The accounts of the feed: js/news.js reads them from data-account. Beside the feed on a wide
+           screen; above it and closed on a narrow one (below it nobody would reach them: the feed goes on). -->
+      <details class="card news-origins" id="newsOrigins" open>
+        <summary><h2 data-i18n>Who posts here</h2></summary>
+        <section class="news-origin news-source" data-account="copernicusecmwf.bsky.social" data-language="en">
+          <h3 class="news-source-name" data-i18n-skip>Copernicus (CAMS)</h3>
+          <p><a class="text-link" href="https://bsky.app/profile/copernicusecmwf.bsky.social" target="_blank" rel="noopener noreferrer" data-i18n>Open Copernicus ECMWF on Bluesky</a></p>
+          <details class="table-view">
+            <summary data-i18n>What it is</summary>
+            <p class="card-intro" data-i18n>The Copernicus Atmosphere Monitoring Service and the Copernicus
           Climate Change Service of the European Union: pollen, Saharan dust, air quality and climate. The
           pollen, dust and particle estimates of AllergyMap come from the model of the first. Posts in
           English.</p>
-        <p><a class="text-link" href="https://bsky.app/profile/copernicusecmwf.bsky.social" target="_blank" rel="noopener noreferrer" data-i18n>Open Copernicus ECMWF on Bluesky</a></p>
-        <p class="hint news-status" role="status" data-i18n>Loading the posts…</p>
-        <div class="news-posts"></div>
-      </section>
-
-      <section class="card news-source" data-account="allergy-eaaci.bsky.social" data-language="en" aria-labelledby="newsAllergyTitle">
-        <h2 id="newsAllergyTitle" data-i18n-skip>Allergy (EAACI)</h2>
-        <p class="card-intro" data-i18n>Allergy, the scientific journal of the European Academy of Allergy
+          </details>
+        </section>
+        <section class="news-origin news-source" data-account="allergy-eaaci.bsky.social" data-language="en">
+          <h3 class="news-source-name" data-i18n-skip>Allergy (EAACI)</h3>
+          <p><a class="text-link" href="https://bsky.app/profile/allergy-eaaci.bsky.social" target="_blank" rel="noopener noreferrer" data-i18n>Open Allergy EAACI on Bluesky</a></p>
+          <details class="table-view">
+            <summary data-i18n>What it is</summary>
+            <p class="card-intro" data-i18n>Allergy, the scientific journal of the European Academy of Allergy
           and Clinical Immunology: new research on allergy, asthma and immunology. Written for researchers
           and doctors, not as advice for patients. Posts in English.</p>
-        <p><a class="text-link" href="https://bsky.app/profile/allergy-eaaci.bsky.social" target="_blank" rel="noopener noreferrer" data-i18n>Open Allergy EAACI on Bluesky</a></p>
-        <p class="hint news-status" role="status" data-i18n>Loading the posts…</p>
-        <div class="news-posts"></div>
-      </section>
-    </div>
-
-    <!-- meteo.gr posts on X only, and X's posts cannot be shown here (see the README): a link instead. -->
-    <section class="card news-elsewhere" aria-labelledby="newsMeteoTitle">
-      <h2 id="newsMeteoTitle" data-i18n-skip>meteo.gr</h2>
-      <p class="card-intro" data-i18n>The weather service of the National Observatory of Athens: forecasts,
+          </details>
+        </section>
+        <!-- meteo.gr posts on X only, and X's posts cannot be shown here (see the README): a link instead. -->
+        <section class="news-origin">
+          <h3 class="news-source-name" data-i18n-skip>meteo.gr</h3>
+          <p><a class="text-link" href="https://x.com/meteogr" target="_blank" rel="noopener noreferrer" data-i18n>Open @meteogr on X</a></p>
+          <details class="table-view">
+            <summary data-i18n>What it is</summary>
+            <p class="card-intro" data-i18n>The weather service of the National Observatory of Athens: forecasts,
         warnings and the transport of African dust over Greece, in Greek. The measuring stations on the map
         of AllergyMap are its stations. It posts on X, which does not reliably let other sites show its
         posts, so they are one link away.</p>
-      <p><a class="text-link" href="https://x.com/meteogr" target="_blank" rel="noopener noreferrer" data-i18n>Open @meteogr on X</a></p>
-    </section>
-
-    <p class="fine-print news-about" data-i18n>Your browser asks Bluesky's public service for the posts when
+          </details>
+        </section>
+        <p class="fine-print" data-i18n>Your browser asks Bluesky's public service for the posts when
       this page opens, and loads their pictures from Bluesky's servers. No sign-in is needed, and AllergyMap
       sends Bluesky nothing about you.</p>
+      </details>
+
+      <!-- js/news.js writes the posts into #newsFeed, ten at a time, as the visitor nears the end. -->
+      <div class="news-column">
+        <div id="newsFeed"></div>
+        <p class="hint news-status" id="newsStatus" role="status" data-i18n>Loading the posts…</p>
+        <button class="btn-secondary news-older hidden" id="newsOlder" type="button" data-i18n>Show older posts</button>
+      </div>
+    </div>
   </main>
 
   <!-- The page in the participant's language, before its scripts read it. -->

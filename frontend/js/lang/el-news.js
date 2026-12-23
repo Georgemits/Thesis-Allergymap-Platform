@@ -12,7 +12,10 @@
 // ── The page as it is written ───────────────────────────────────────────────
 I18n.add("el", {
   "AllergyMap — News": "AllergyMap — Νέα",
-  "What two organisations post on Bluesky about the air, the climate and allergy research: the Copernicus services that give AllergyMap its pollen and dust estimates, and the journal of the European allergy academy. The posts are theirs: AllergyMap does not write, choose or check them.": "Τι δημοσιεύουν στο Bluesky δύο οργανισμοί για τον αέρα, το κλίμα και την έρευνα στις αλλεργίες: οι υπηρεσίες Copernicus, από τις οποίες το AllergyMap παίρνει τις εκτιμήσεις του για γύρη και σκόνη, και το περιοδικό της ευρωπαϊκής ακαδημίας αλλεργιολογίας. Οι δημοσιεύσεις είναι δικές τους: το AllergyMap δεν τις γράφει, δεν τις επιλέγει και δεν τις ελέγχει.",
+  "What two organisations post on Bluesky about the air, the climate and allergy research. The posts are theirs: AllergyMap does not write, choose or check them.": "Τι δημοσιεύουν στο Bluesky δύο οργανισμοί για τον αέρα, το κλίμα και την έρευνα στις αλλεργίες. Οι δημοσιεύσεις είναι δικές τους: το AllergyMap δεν τις γράφει, δεν τις επιλέγει και δεν τις ελέγχει.",
+  "Who posts here": "Ποιοι δημοσιεύουν εδώ",
+  "What it is": "Τι είναι",
+  "Show older posts": "Εμφάνιση παλαιότερων δημοσιεύσεων",
   "The Copernicus Atmosphere Monitoring Service and the Copernicus Climate Change Service of the European Union: pollen, Saharan dust, air quality and climate. The pollen, dust and particle estimates of AllergyMap come from the model of the first. Posts in English.": "Η Υπηρεσία Παρακολούθησης της Ατμόσφαιρας και η Υπηρεσία Κλιματικής Αλλαγής του Copernicus, της Ευρωπαϊκής Ένωσης: γύρη, σκόνη Σαχάρας, ποιότητα αέρα και κλίμα. Οι εκτιμήσεις του AllergyMap για γύρη, σκόνη και σωματίδια προέρχονται από το μοντέλο της πρώτης. Δημοσιεύσεις στα αγγλικά.",
   "Open Copernicus ECMWF on Bluesky": "Άνοιγμα του Copernicus ECMWF στο Bluesky",
   "Allergy, the scientific journal of the European Academy of Allergy and Clinical Immunology: new research on allergy, asthma and immunology. Written for researchers and doctors, not as advice for patients. Posts in English.": "Το Allergy, το επιστημονικό περιοδικό της Ευρωπαϊκής Ακαδημίας Αλλεργιολογίας και Κλινικής Ανοσολογίας (EAACI): νέα έρευνα για τις αλλεργίες, το άσθμα και την ανοσολογία. Γράφεται για ερευνητές και γιατρούς, όχι ως συμβουλή προς ασθενείς. Δημοσιεύσεις στα αγγλικά.",
@@ -26,8 +29,12 @@ I18n.add("el", {
 // ── What js/news.js writes ──────────────────────────────────────────────────
 I18n.add("el", {
   "Try again": "Δοκιμή ξανά",
-  "This account has no posts of its own to show.": "Αυτός ο λογαριασμός δεν έχει δικές του δημοσιεύσεις για εμφάνιση.",
-  "The posts could not be loaded from Bluesky. The link above opens the account there.": "Οι δημοσιεύσεις δεν μπόρεσαν να φορτωθούν από το Bluesky. Ο σύνδεσμος παραπάνω ανοίγει τον λογαριασμό εκεί.",
+  "Show the whole text": "Εμφάνιση όλου του κειμένου",
+  "There are no older posts.": "Δεν υπάρχουν παλαιότερες δημοσιεύσεις.",
+  "The accounts have no posts of their own to show.": "Οι λογαριασμοί δεν έχουν δικές τους δημοσιεύσεις για εμφάνιση.",
+  "The posts could not be loaded from Bluesky. The links to the accounts open them there.": "Οι δημοσιεύσεις δεν μπόρεσαν να φορτωθούν από το Bluesky. Οι σύνδεσμοι των λογαριασμών τις ανοίγουν εκεί.",
+  "Older posts could not be loaded from Bluesky.": "Οι παλαιότερες δημοσιεύσεις δεν μπόρεσαν να φορτωθούν από το Bluesky.",
+  "Posts of {name} could not be loaded from Bluesky.": "Δημοσιεύσεις του {name} δεν μπόρεσαν να φορτωθούν από το Bluesky.",
   "Open the post on Bluesky": "Άνοιγμα της δημοσίευσης στο Bluesky",
   "Open the post on Bluesky, {when}": "Άνοιγμα της δημοσίευσης στο Bluesky, {when}",
   "Video: it plays in the post on Bluesky.": "Βίντεο: παίζει στη δημοσίευση στο Bluesky.",

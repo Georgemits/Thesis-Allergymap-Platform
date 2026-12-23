@@ -1,11 +1,12 @@
 /**
- * news.js — the News page: what two organisations post on Bluesky, like a blog.
+ * news.js — the News page: what two organisations post on Bluesky, as one feed.
  *
- * For each card of news.html the page asks Bluesky's public service for the
- * latest posts of the card's account and writes them out itself: when, the
- * text with its links, the pictures, the page a post points to, and a link to
- * the post. No sign-in and no key are needed, the backend is not involved,
- * and the page keeps no post.
+ * The page asks Bluesky's public service for the posts of the accounts that
+ * news.html names, puts them in one column, newest first whoever wrote them,
+ * and writes each one out as a box: who and when, the pictures, the text with
+ * its links, the page it points to, and a link to the post. Older posts are
+ * asked for as the visitor scrolls down. No sign-in and no key are needed,
+ * the backend is not involved, and the page keeps no post.
  *
  * Why Bluesky: the first version of this page (8 December 2026) used X's
  * embedded timeline. X hands the posts of an account to another site only for
@@ -26,12 +27,16 @@
   const HASHTAG_URL = "https://bsky.app/hashtag/";
   /** The servers Bluesky keeps pictures and video stills on; a picture from anywhere else is left out. */
   const MEDIA_HOSTS = ["cdn.bsky.app", "video.bsky.app"];
-  /** Posts shown for an account. More are asked for, because what an account reposts from others is left out. */
-  const POSTS_SHOWN = 6;
+  /** Boxes added to the feed at a time, and posts asked of Bluesky at a time (reposts are left out of them). */
+  const BOXES_ADDED = 10;
   const POSTS_ASKED = 30;
+  /** Answers in a row that may hold nothing to show before an account counts as finished. */
+  const EMPTY_ANSWERS = 5;
+  /** How near the end of the feed, in pixels, the visitor comes before older posts are asked for. */
+  const AHEAD_PX = 800;
   /** Pictures shown for one post; a post with more says how many are left. */
   const PICTURES_SHOWN = 4;
-  /** How long Bluesky may take to answer before the card says the posts did not load. */
+  /** How long Bluesky may take to answer before the page says the posts did not load. */
   const TIMEOUT_MS = 12000;
 
   const whenFormat = new Intl.DateTimeFormat(I18n.locale, {
@@ -132,7 +137,8 @@
     if (embed.$type === "app.bsky.embed.recordWithMedia#view") return pointsTo(embed.media);
     if (embed.$type !== "app.bsky.embed.external#view" || !embed.external) return null;
     const href = webAddress(embed.external.uri);
-    return href ? { href, title: String(embed.external.title || ""), site: new URL(href).hostname.replace(/^www\./, "") } : null;
+    return href ? { href, title: String(embed.external.title || ""), site: new URL(href).hostname.replace(/^www\./, ""),
+      picture: mediaAddress(embed.external.thumb) } : null;
   }
 
   // ── Writing a post into the page ────────────────────────────────────────────
@@ -163,43 +169,78 @@
     return image;
   }
 
+  /** Who wrote a post and when, over it: the account's picture (or its first letter), its name, the time. */
+  function headElement(post, source, posted) {
+    const head = document.createElement("header");
+    head.className = "news-post-head";
+    const face = document.createElement("span");
+    face.className = "news-post-face";
+    face.setAttribute("aria-hidden", "true");
+    const portrait = mediaAddress((post.author || {}).avatar);
+    face.append(portrait ? pictureElement({ src: portrait, alt: "" }) : source.name.charAt(0));
+    const who = document.createElement("div");
+    const name = document.createElement("h2");
+    name.className = "news-post-name";
+    name.textContent = source.name;
+    who.append(name);
+    if (!isNaN(posted)) {
+      const time = document.createElement("time");
+      time.className = "news-post-when";
+      time.dateTime = posted.toISOString();
+      time.textContent = whenFormat.format(posted);
+      who.append(time);
+    }
+    head.append(face, who);
+    return head;
+  }
+
+  /** The text of a post, cut after a few lines (css/style.css), and the button that shows the rest of it. */
+  function textElements(text, facets, language) {
+    const body = document.createElement("p");
+    body.className = "news-post-text is-cut";
+    if (language) body.lang = language;
+    stretches(text, facets).forEach((part) => {
+      body.append(part.href ? outsideLink(part.text, part.href) : part.text);
+    });
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "link-button news-post-more hidden";
+    more.textContent = I18n.t("Show the whole text");
+    const open = () => {
+      body.classList.remove("is-cut");
+      more.remove();
+    };
+    more.addEventListener("click", open);
+    body.addEventListener("focusin", open);      // the keyboard reached a link that may be in the hidden lines
+    return [body, more];
+  }
+
+  /** Offer "Show the whole text" on the posts whose text does not fit in its lines, and only on those. */
+  function markCutTexts() {
+    feed.querySelectorAll(".news-post-text.is-cut").forEach((body) => {
+      body.nextElementSibling.classList.toggle("hidden", body.scrollHeight <= body.clientHeight + 1);
+    });
+  }
+
   /**
-   * One post as an <article>.
+   * One post as an <article>, the box of the feed.
    *
-   * @param {Object} post - The post as Bluesky sends it (`uri`, `record`, `embed`).
-   * @param {string} account - The handle of the account whose card this is.
-   * @param {string} language - The language the account writes in, for the text's `lang`.
+   * @param {Object} post - The post as Bluesky sends it (`uri`, `author`, `record`, `embed`).
+   * @param {Object} source - The account it is from: `account`, `name`, `language`.
    * @returns {?HTMLElement} Null for a post with nothing this page shows (no text, picture or page).
    */
-  function postElement(post, account, language) {
+  function postElement(post, source) {
     const record = post.record || {};
-    const article = document.createElement("article");
-    article.className = "news-post";
-
-    const posted = new Date(record.createdAt);
-    const when = isNaN(posted) ? "" : whenFormat.format(posted);
-    if (when) {
-      const line = document.createElement("p");
-      line.className = "news-post-when";
-      const time = document.createElement("time");
-      time.dateTime = posted.toISOString();
-      time.textContent = when;
-      line.append(time);
-      article.append(line);
-    }
-
     const text = String(record.text || "");
-    if (text.trim()) {
-      const body = document.createElement("p");
-      body.className = "news-post-text";
-      if (language) body.lang = language;
-      stretches(text, record.facets).forEach((part) => {
-        body.append(part.href ? outsideLink(part.text, part.href) : part.text);
-      });
-      article.append(body);
-    }
-
     const all = pictures(post.embed);
+    const page = pointsTo(post.embed);
+    if (!text.trim() && !all.length && !page) return null;
+
+    const article = document.createElement("article");
+    article.className = "card news-post";
+    const posted = new Date(record.createdAt);
+    article.append(headElement(post, source, posted));
+
     if (all.length) {
       const shown = all.slice(0, PICTURES_SHOWN);
       const media = document.createElement("div");
@@ -220,7 +261,8 @@
       }
     }
 
-    const page = pointsTo(post.embed);
+    if (text.trim()) article.append(...textElements(text, record.facets, source.language));
+
     if (page) {
       const card = outsideLink("", page.href, "news-post-link");
       const title = document.createElement("span");
@@ -229,80 +271,162 @@
       const site = document.createElement("span");
       site.className = "news-post-link-site";
       site.textContent = page.site;
+      if (page.picture) card.append(pictureElement({ src: page.picture, alt: "" }));
       card.append(title, site);
       article.append(card);
     }
 
-    if (!article.querySelector(".news-post-text, .news-post-media, .news-post-link")) return null;
-
-    const address = postAddress(account, post.uri);
+    const address = postAddress(source.account, post.uri);
     if (address) {
       const open = document.createElement("p");
       open.className = "news-post-open";
       const link = outsideLink(I18n.t("Open the post on Bluesky"), address, "text-link");
       // Every post has this link; the date tells them apart for someone who hears the links read out.
-      if (when) link.setAttribute("aria-label", I18n.t("Open the post on Bluesky, {when}", { when }));
+      if (!isNaN(posted)) {
+        link.setAttribute("aria-label", I18n.t("Open the post on Bluesky, {when}", { when: whenFormat.format(posted) }));
+      }
       open.append(link);
       article.append(open);
     }
     return article;
   }
 
-  // ── Asking Bluesky ──────────────────────────────────────────────────────────
+  // ── Asking Bluesky, one account at a time ───────────────────────────────────
 
-  /** The posts an account wrote itself (no replies, nothing it reposted from others), newest first. */
-  async function latestPosts(account) {
+  /**
+   * The next posts of one account, older than those it already gave.
+   *
+   * They wait in `source.waiting`; `source.cursor` is Bluesky's mark of where
+   * to go on from, and `source.finished` says there is nothing older.
+   */
+  async function askFor(source) {
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), TIMEOUT_MS);
     try {
-      const query = new URLSearchParams({ actor: account, limit: String(POSTS_ASKED), filter: "posts_no_replies" });
+      const query = new URLSearchParams({ actor: source.account, limit: String(POSTS_ASKED), filter: "posts_no_replies" });
+      if (source.cursor) query.set("cursor", source.cursor);
       const response = await fetch(`${FEED_URL}?${query}`, {
         signal: stop.signal, credentials: "omit", referrerPolicy: "no-referrer", headers: { Accept: "application/json" },
       });
       if (!response.ok) throw new Error(`Bluesky answered ${response.status}`);
       const answer = await response.json();
-      return (Array.isArray(answer.feed) ? answer.feed : [])
-        .filter((item) => item && typeof item === "object" && item.post && !item.reason)
-        .map((item) => item.post);
+      const items = Array.isArray(answer.feed) ? answer.feed : [];
+      items.filter((item) => item && typeof item === "object" && item.post && !item.reason).forEach(({ post }) => {
+        const box = postElement(post, source);
+        if (!box) return;
+        const written = Date.parse((post.record || {}).createdAt);
+        source.waiting.push({ box, written: isNaN(written) ? 0 : written });
+      });
+      source.finished = !items.length || !answer.cursor || answer.cursor === source.cursor;
+      source.cursor = answer.cursor;
     } finally {
       clearTimeout(timer);
     }
   }
 
-  /** Fill one card: its posts, or a sentence that says why there are none, with a way to try again. */
+  /** Make sure a post of the account is waiting, unless it has no more. Throws when Bluesky does not answer. */
   async function fill(source) {
-    const account = source.dataset.account;
-    const status = source.querySelector(".news-status");
-    const list = source.querySelector(".news-posts");
-    const say = (text, retry) => {
-      status.replaceChildren(text);
-      status.classList.toggle("hidden", !text);
-      if (retry) {
-        const again = document.createElement("button");
-        again.type = "button";
-        again.className = "btn-secondary btn-small";
-        again.textContent = I18n.t("Try again");
-        again.addEventListener("click", () => fill(source));
-        status.append(" ", again);
-      }
-    };
-
-    say(I18n.t("Loading the posts…"));
-    list.replaceChildren();
-    list.setAttribute("aria-busy", "true");
-    try {
-      const posts = (await latestPosts(account))
-        .map((post) => postElement(post, account, source.dataset.language))
-        .filter(Boolean)
-        .slice(0, POSTS_SHOWN);
-      list.replaceChildren(...posts);
-      say(posts.length ? "" : I18n.t("This account has no posts of its own to show."));
-    } catch (err) {
-      say(I18n.t("The posts could not be loaded from Bluesky. The link above opens the account there."), true);
-    } finally {
-      list.removeAttribute("aria-busy");
+    for (let asked = 0; !source.waiting.length && !source.finished; asked += 1) {
+      if (asked === EMPTY_ANSWERS) source.finished = true;
+      else await askFor(source);
     }
   }
 
-  document.querySelectorAll(".news-source").forEach(fill);
+  // ── The feed: the accounts put together, newest first ───────────────────────
+
+  const feed = document.getElementById("newsFeed");
+  const status = document.getElementById("newsStatus");
+  const older = document.getElementById("newsOlder");
+  const sources = [...document.querySelectorAll(".news-source")].map((element) => ({
+    account: element.dataset.account, language: element.dataset.language,
+    name: element.querySelector(".news-source-name").textContent.trim(),
+    waiting: [], cursor: null, finished: false,
+  }));
+  let busy = false;
+
+  /**
+   * Add the next boxes to the feed.
+   *
+   * The next box is the newest of the posts waiting, so every account must
+   * have one waiting (or be finished) before it is chosen. An account that
+   * does not answer at the start is left out, and the page says whose posts
+   * are missing; "Try again" then starts the feed over, so that they come in
+   * at their own place. One that stops answering later stops the feed where
+   * it is, and "Try again" goes on from there.
+   */
+  async function addPosts() {
+    if (busy) return;
+    busy = true;
+    nearEnd.unobserve(older);
+    older.classList.add("hidden");
+    feed.setAttribute("aria-busy", "true");
+    say(I18n.t("Loading the posts…"));
+    const starting = !feed.childElementCount;
+    let stopped = false;
+    for (let added = 0; added < BOXES_ADDED; added += 1) {
+      await Promise.all(sources.map((source) => fill(source).catch(() => {
+        if (starting) Object.assign(source, { finished: true, failed: true });
+        else stopped = true;
+      })));
+      if (stopped) break;
+      const next = sources.filter((source) => source.waiting.length)
+        .sort((a, b) => b.waiting[0].written - a.waiting[0].written)[0];
+      if (!next) break;
+      feed.append(next.waiting.shift().box);
+    }
+    markCutTexts();
+    feed.removeAttribute("aria-busy");
+    busy = false;
+
+    if (stopped) {
+      say(I18n.t("Older posts could not be loaded from Bluesky."), addPosts);
+      return;
+    }
+    const more = sources.some((source) => source.waiting.length || !source.finished);
+    const missing = sources.filter((source) => source.failed).map((source) => source.name);
+    if (missing.length === sources.length && !more) {
+      say(I18n.t("The posts could not be loaded from Bluesky. The links to the accounts open them there."), startOver);
+    } else if (missing.length) {
+      say(I18n.t("Posts of {name} could not be loaded from Bluesky.", { name: missing.join(", ") }), startOver);
+    } else if (more) {
+      say("");
+    } else {
+      say(feed.childElementCount ? I18n.t("There are no older posts.") : I18n.t("The accounts have no posts of their own to show."));
+    }
+    if (more) {
+      older.classList.remove("hidden");
+      nearEnd.observe(older);        // looks again at once: the end may still be in sight
+    }
+  }
+
+  /** The line under the feed: what is happening, and "Try again" when something failed (`retry` is what it does). */
+  function say(text, retry) {
+    status.replaceChildren(text);
+    status.classList.toggle("hidden", !text);
+    if (!retry) return;
+    const again = document.createElement("button");
+    again.type = "button";
+    again.className = "btn-secondary btn-small";
+    again.textContent = I18n.t("Try again");
+    again.addEventListener("click", retry);
+    status.append(" ", again);
+  }
+
+  function startOver() {
+    if (busy) return;
+    sources.forEach((source) => Object.assign(source, { waiting: [], cursor: null, finished: false, failed: false }));
+    feed.replaceChildren();
+    addPosts();
+  }
+
+  const nearEnd = new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) addPosts();
+  }, { rootMargin: `${AHEAD_PX}px 0px` });
+
+  // On a narrow screen the accounts stand over the feed: closed, so that the posts come first.
+  if (window.matchMedia("(max-width: 820px)").matches) document.getElementById("newsOrigins").open = false;
+  older.addEventListener("click", addPosts);
+  window.addEventListener("resize", markCutTexts);
+  if (document.fonts) document.fonts.ready.then(markCutTexts);      // the page's own letters may need more lines
+  addPosts();
 })();

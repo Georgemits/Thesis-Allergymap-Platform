@@ -36,14 +36,14 @@ MARKUP_MAKERS = ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write
 
 
 class Markup(HTMLParser):
-    """What a page loads by itself, its links, and the cards of the News page."""
+    """What a page loads by itself, its links, and the accounts of the News page."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.loaded = []        # (tag, address) of everything fetched without a click
         self.links = []         # the attributes of every <a>
         self.cards = []         # the attributes of every element that names an account
-        self.classes = []       # the classes of every element, in order
+        self.ids = []           # the id of every element that has one
         self.fields = 0         # <form> and <input>: the page must have neither
 
     def handle_starttag(self, tag, attrs):
@@ -54,7 +54,8 @@ class Markup(HTMLParser):
             self.links.append(attrs)
         if "data-account" in attrs:
             self.cards.append(attrs)
-        self.classes.append((attrs.get("class") or "").split())
+        if attrs.get("id"):
+            self.ids.append(attrs["id"])
         if tag in ("form", "input"):
             self.fields += 1
 
@@ -102,6 +103,9 @@ class TestNewsPage(unittest.TestCase):
         self.assertIn('return url.protocol === "https:" && MEDIA_HOSTS.includes(url.hostname) ? url.href : null;', self.script)
         self.assertIn('const MEDIA_HOSTS = ["cdn.bsky.app", "video.bsky.app"];', self.script)
         self.assertIn("return found.filter((picture) => picture.src);", self.script)
+        # The account's own picture and that of the page a post points to are checked too.
+        self.assertIn("mediaAddress((post.author || {}).avatar)", self.script)
+        self.assertIn("picture: mediaAddress(embed.external.thumb)", self.script)
         # The three kinds of link the script writes, each with an address that was checked.
         calls = re.findall(r"outsideLink\(([^)]*)\)", self.script)
         self.assertEqual(calls, ["text, href, className", "part.text, part.href",
@@ -116,7 +120,7 @@ class TestNewsPage(unittest.TestCase):
         self.assertIn('referrerPolicy: "no-referrer"', self.script)
         self.assertIn('image.referrerPolicy = "no-referrer";', self.script)
 
-    def test_each_card_names_an_account_and_keeps_a_plain_link_to_it(self):
+    def test_the_page_names_its_accounts_and_keeps_a_plain_link_to_each(self):
         self.assertEqual([card["data-account"] for card in self.page.cards],
                          ["copernicusecmwf.bsky.social", "allergy-eaaci.bsky.social"])
         for card in self.page.cards:
@@ -125,9 +129,13 @@ class TestNewsPage(unittest.TestCase):
             self.assertEqual(len(links), 1, card["data-account"])
             # The language the account writes in, for the `lang` of its posts.
             self.assertRegex(card.get("data-language", ""), r"^[a-z]{2}$")
-        # Each card has the place for its posts and the line that says what is happening.
-        self.assertEqual(sum("news-posts" in classes for classes in self.page.classes), len(self.page.cards))
-        self.assertEqual(sum("news-status" in classes for classes in self.page.classes), len(self.page.cards))
+            self.assertIn("news-source", card["class"].split())
+
+    def test_the_page_has_one_feed_with_its_status_line_and_a_button_for_older_posts(self):
+        # The button is there for whoever does not scroll (a keyboard, a screen reader).
+        for name in ("newsFeed", "newsStatus", "newsOlder"):
+            self.assertEqual(self.page.ids.count(name), 1, name)
+            self.assertIn(f'document.getElementById("{name}")', self.script)
 
     def test_every_link_that_leaves_the_site_opens_beside_it(self):
         outside = [link for link in self.page.links if (link.get("href") or "").startswith("http")]

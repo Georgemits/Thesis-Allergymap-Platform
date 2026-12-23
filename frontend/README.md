@@ -15,7 +15,7 @@ session cookie, which the browser only sends to the address that set it.
 | `report.html`       | Symptom report form: the daily questions of the Allergymap VAS tool and six single symptoms, all on 0-12 sliders, placed at an exact position (the browser's, shown as a pin that can be moved). Needs sign-in |
 | `health.html`, `dashboard.html`, `profile.html` | The addresses of the three pages that became myHealth (1 December 2026). Each only sends an old link on to its section (`js/moved.js`) |
 | `login.html`         | Sign in, create an account (emailed code), reset a forgotten password |
-| `news.html`          | News: the latest posts of two organisations on Bluesky, written out like a blog: Copernicus (CAMS and the climate service) and the journal *Allergy* of EAACI; and a link to meteo.gr on X |
+| `news.html`          | News: the posts of two organisations on Bluesky in one feed, a box for each, older ones as one scrolls: Copernicus (CAMS and the climate service) and the journal *Allergy* of EAACI; and a link to meteo.gr on X |
 
 ## JS (`js/`)
 
@@ -31,7 +31,7 @@ session cookie, which the browser only sends to the address that set it.
 | `maplayers.js`      | The data layers (ES module): one frame drawn by prefecture, by grid cell or as filled contours, the grid lines, hover and selection outlines, and reading the value at a point |
 | `map.js`           | The map page (ES module; MapLibre GL JS + the two modules above): categories and variables, views, time controls, legend, readout under the pointer, details of a prefecture, cell, city or station, ranking, markers, URL state |
 | `myhealth.js`       | The sections (tabs) of myHealth: asking who is signed in and showing a visitor the way to an account instead of the sections; then switching, the arrow keys, the open section in the page's #fragment, and starting a section's script the first time the section is opened |
-| `news.js`           | The News page: asks Bluesky's public service for each account's latest posts and writes them into the page as text, links and pictures that are checked first. See *News* below |
+| `news.js`           | The News page: asks Bluesky's public service for the accounts' posts, puts them in one feed, newest first, and writes them into the page as text, links and pictures that are checked first. See *News* below |
 | `moved.js`          | Sends the old addresses (`health.html`, `dashboard.html`, `profile.html`) on to `myhealth.html`, keeping the query string and the #fragment |
 | `health.js`         | myHealth, *Today*: level of the day, outlook, the panel of factors, the participant's own risk, precautions. Draws its bars itself (no Chart.js) |
 | `symptoms.js`       | myHealth, *My symptoms*: the participant's own reports over a chosen period: figures, a chart of every report at its own score with the episodes marked (when symptoms started, peaked and dropped), the same reports as a table, the map of where they were made (`ownmap.js`), and a bar per question and symptom. Draws the chart itself as inline SVG (no Chart.js) |
@@ -715,15 +715,18 @@ apart and labelled as theirs.
 ## News (`news.html`, `js/news.js`)
 
 The advisor asked (1 December 2026) for a feed of news in the menu: the
-updates of an organisation from Twitter, shown like a blog. The page shows
-the latest posts of two accounts, as the page itself writes them out:
+updates of an organisation from Twitter, shown like a blog; and then (10
+December 2026) for it to look like the feed of Instagram: boxes, with more of
+them as one scrolls down. The page shows the posts of two accounts in one
+column, newest first, as the page itself writes them out:
 
 | Account | Who | What it posts |
 |---|---|---|
 | [Copernicus ECMWF](https://bsky.app/profile/copernicusecmwf.bsky.social) on Bluesky | The Copernicus Atmosphere Monitoring Service (CAMS), whose model gives AllergyMap its pollen, dust and particle estimates, and the Copernicus Climate Change Service, both run by ECMWF for the European Union | Pollen seasons, Saharan dust, air quality, climate. In English |
 | [Allergy EAACI](https://bsky.app/profile/allergy-eaaci.bsky.social) on Bluesky | *Allergy*, the scientific journal of the European Academy of Allergy and Clinical Immunology | New research on allergy, asthma and immunology, for researchers and doctors. In English |
 
-A third card only links to [@meteogr](https://x.com/meteogr) on X: meteo.gr,
+The box *Who posts here* names the accounts and says what each is. Its third
+entry only links to [@meteogr](https://x.com/meteogr) on X: meteo.gr,
 the weather service of the National Observatory of Athens whose stations are
 on the map, posts there and has no posts on Bluesky.
 
@@ -737,17 +740,27 @@ the next day:
 | The organisations' own sites | meteo.gr's RSS feed carries only the day's forecast, and the news page of CAMS offers no feed. Not taken |
 | Bluesky's public service (taken) | Gives the posts of a public account to anyone who asks: no sign-in, no key, no charge, and it allows a page of another site to ask (`getAuthorFeed`, https://docs.bsky.app/docs/api/app-bsky-feed-get-author-feed). Tried from `localhost:8090` on 9 December 2026 |
 
-**How it works.** `js/news.js` runs once for each card. It asks
-`public.api.bsky.app` for the account's 30 latest posts without replies,
-leaves out what the account reposted from others and posts with nothing to
-show, and writes the first 6 as entries of a blog: when (Athens time, in the
-page's language), the text in the lines its author gave it with its links,
-up to 4 pictures (a video is shown as its still picture, with a note that it
-plays on Bluesky), the web page a post points to as a small card, and a link
-to the post on Bluesky. While it waits the card says so; if Bluesky does not
-answer within 12 seconds or answers with an error, the card says that and
-offers *Try again*; the plain link to the account is always there. The
-backend is not involved and no post is stored.
+**How it works.** `js/news.js` reads the accounts from the page
+(`data-account`) and asks `public.api.bsky.app` for 30 posts of each, without
+replies. It leaves out what an account reposted from others and posts with
+nothing to show, and adds 10 boxes to the feed: each time the newest of the
+posts that wait, whoever wrote it. When the visitor comes within 800 pixels of
+the end the next 10 are added, and Bluesky is asked again (from its `cursor`)
+only when an account has no post waiting. A button, *Show older posts*, does
+the same for whoever does not scroll.
+
+A box has the account's picture and name, the time (Athens, in the page's
+language), up to 4 pictures (a video is its still picture, with a note that it
+plays on Bluesky), the text with its links, cut after 4 lines with *Show the
+whole text*, the web page the post points to with its picture, and a link to
+the post on Bluesky.
+
+If an account does not answer within 12 seconds or answers with an error when
+the page opens, the feed goes on with the other, the page says whose posts are
+missing, and *Try again* starts the feed over so that they come in at their
+own place. If Bluesky stops answering later, the feed stops where it is and
+*Try again* goes on from there. The plain links to the accounts are always
+there. The backend is not involved and no post is stored.
 
 **The posts are other people's writing**, so the page treats them as text
 and never as markup:
@@ -763,7 +776,7 @@ and never as markup:
   link opens in a tab of its own with `rel="noopener noreferrer"`.
 - A picture is kept only when it comes from Bluesky's own servers
   (`cdn.bsky.app`, `video.bsky.app`, `mediaAddress()`).
-- The language of a post's text is set from the card (`data-language`), not
+- The language of a post's text is set from the account's entry (`data-language`), not
   from the post: the accounts' own language marks were wrong in the trial.
 
 **What the visitor's browser sends.** The request to Bluesky carries no
@@ -785,7 +798,8 @@ of the organisations are set aside from translation (`data-i18n-skip`).
 show of this: no page brings in a script, frame or picture from X or Bluesky
 by itself, Bluesky's service is named only in `js/news.js`, the script has
 no way of turning text into markup, addresses and pictures are checked
-where they are used, each card keeps its plain link, every link that leaves
+where they are used, each account keeps its plain link, the page has one
+feed with a button for older posts, every link that leaves
 the site opens beside it and tells the other site nothing, and the menu
 leads to pages that exist. How the page deals with real and with hostile
 posts can be seen only in a browser.

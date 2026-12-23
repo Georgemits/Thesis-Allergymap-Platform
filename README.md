@@ -124,7 +124,7 @@ th-allergymap/
 │   │                            date-range picker), My allergy data (allergy profile and account settings)
 │   ├── report.html            ← Form where signed-in users submit their symptoms (VAS tool, 0-12) at an exact position
 │   ├── login.html             ← Sign in, create an account, reset a password
-│   ├── news.html              ← News: the latest posts of Copernicus (CAMS) and the journal Allergy (EAACI) on Bluesky, like a blog
+│   ├── news.html              ← News: the posts of Copernicus (CAMS) and the journal Allergy (EAACI) on Bluesky, as one scrolling feed
 │   ├── health.html, dashboard.html, profile.html ← Old addresses; each sends on to its section of myHealth
 │   ├── css/style.css          ← Light clinical theme (WCAG AA contrast-checked, see frontend/README.md)
 │   ├── data/                  ← The prefecture layer the map draws (regions, borders, outline, land;

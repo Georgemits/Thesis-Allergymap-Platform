@@ -230,7 +230,7 @@ them on land) and one per prefecture, written by the collector
 | `GET /api/env/grid/daily?variable=&date=&stat=mean|max` (and `&to=` for a range of days) | One frame per day, or one for a whole range of days |
 | `GET /api/env/grid/region?id=&at=` or `&date=` (and `&to=`) | On selecting a prefecture: every variable's mean over it and its highest cell |
 | `GET /api/env/grid/point?lat=&lon=&at=` | On selecting a cell: every variable in it, with its level, its prefecture, the nearest collected city and the nearest station |
-| `GET /api/env/map?offset_hours=` | The ten cities' own snapshots (markers, Google's pollen index in the details) |
+| `GET /api/env/map?offset_hours=` | The ten cities' own snapshots (the bar's *Where*, the ranking, Google's pollen index in the details) |
 | `GET /api/env/stations?variable=&at=` | With "Measuring stations" on: every station measuring the variable, its hourly mean at the slider's hour and the model's value for its cell |
 | `GET /api/env/stations/<id>?variable=&hours=48` | On selecting a station: its last 48 h, summarised in one line of the details |
 
@@ -353,11 +353,14 @@ class, the cell centre and the prefecture it lies in. Nothing is read over
 the sea. A click selects what was under it: the prefecture is outlined and
 the panel lists every factor's mean and highest cell there
 (`/api/env/grid/region`); a cell is outlined and the panel lists every factor
-in it (`/api/env/grid/point`); a city marker does the same for the city's
-cell and adds Google's pollen index where there is one. A popup on the map
+in it (`/api/env/grid/point`); a city, chosen in the bar or in the
+ranking, does the same for its cell and adds Google's pollen index where there
+is one. (The cities had dots on the map until 24 December 2026; they kept one
+size at every zoom and hid what was under them, and the basemap names the
+cities already.) A popup on the map
 repeats the value on the map. When days are shown as a whole, a prefecture's panel
 gives every factor's daily mean, or its mean over the chosen range of days
-(with the maximum, only the chosen variables, from the frame itself) and a cell's panel only the chosen variables. Escape, the close button or a click on the sea deselects. Markers are real
+(with the maximum, only the chosen variables, from the frame itself) and a cell's panel only the chosen variables. Escape, the close button or a click on the sea deselects. The stations' markers are real
 buttons (Tab reaches them, Enter or Space opens them), and the ranking list
 ("Highest first", by prefecture or by city) reaches every value without the
 map at all.
@@ -383,8 +386,7 @@ within 3 hours of that hour — the hourly means of the Greek national
 air-quality network (ΕΔΠΑΡ, Ministry of Environment), as redistributed by
 OpenAQ from the EEA feed. A square is filled with the class colour of the
 *measured* value, with a dark border and a white halo, so it reads on any
-colour and is a different shape from the round city dots, which shrink
-while squares are on; where squares overlap at the national zoom the higher
+colour; where squares overlap at the national zoom the higher
 value is on top. A click, or Enter on a focused square, opens a popup —
 "Measured 31.0 µg/m³ at 14:00 · Model (cell) 24.0 µg/m³ · Difference +7.0"
 — and the details panel (measured, model and difference rows, the network,

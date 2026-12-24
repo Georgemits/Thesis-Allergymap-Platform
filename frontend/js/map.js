@@ -20,8 +20,7 @@
  * - the legend, with how many prefectures (or how much of the land) fall in
  *   each class; the readout under the pointer; the details of a selected
  *   prefecture (/region), grid cell (/point), city or measuring station;
- *   the ranking; and the ten collected cities and the measuring stations
- *   as markers.
+ *   the ranking; and the measuring stations as markers.
  *
  * Honesty rules the page keeps:
  * - One flat colour per class, with a hard edge at every threshold
@@ -229,7 +228,6 @@ let bar = null;           // MapBar: where, what, when
 //: The panel and the controls out of the map's way.
 const fold = new MapFold({ map: () => map, isHome: () => state.atHome, fitHome });
 let crowd = null;         // CrowdMap: the symptom reports, once there is a page to draw on
-const cityMarkers = {};   // city name -> {marker, element}
 const stationMarkers = {};  // station id -> {marker, element}
 let locationMarker = null;
 
@@ -1048,7 +1046,7 @@ function updateHover() {
   showReadout(point, nodes);
 }
 
-// ── Markers: the ten collected cities ──────────────────────────────────────
+// ── The ten collected cities ───────────────────────────────────────────────
 /** Hours from now to the frame on screen, clamped to what /api/env/map serves. */
 function cityOffset() {
   if (state.mode !== "hourly" || !state.frame) return 0;
@@ -1066,14 +1064,8 @@ async function loadCities() {
     }
   }
   // The cities themselves do not move: when this hour's readings could not
-  // be loaded, the last ones still say where the markers go.
+  // be loaded, the last ones still say where they are.
   state.cityPayload = state.cities[offset] || state.cityPayload;
-}
-
-/** Which of several variables sets the level of a city's cell. */
-function cityDriver(city) {
-  const cell = layers?.cellAt(city.lat, city.lon);
-  return cell ? state.frame?.drivers?.[cell.index] : null;
 }
 
 function cityValue(city) {
@@ -1111,38 +1103,10 @@ function makeMarker(className, innerClass, lngLat, { open, describe }) {
   return { marker, element: button };
 }
 
-function renderCityMarkers() {
-  if (!map) return;
-  const meta = variableMeta();
-  const selected = state.selection?.kind === "cell" ? state.selection.city?.city : null;
-  (state.cityPayload?.cities || []).forEach((city) => {
-    const value = cityValue(city);
-    let entry = cityMarkers[city.city];
-    if (!entry) {
-      entry = makeMarker("city-marker", "city-dot", [city.lon, city.lat], {
-        open: () => openCell({ lng: city.lon, lat: city.lat }, { city: entry.city }),
-        describe: () => {
-          const line = el("span", "hover-value");
-          line.append(...valueNodes(state.variable, cityValue(entry.city), { driver: cityDriver(entry.city) }));
-          return [el("span", "hover-label", I18n.t("Collected city")), el("span", "hover-title", cityName(entry.city.city)), line];
-        },
-      });
-      cityMarkers[city.city] = entry;
-    }
-    entry.city = city;
-    const label = `${cityName(city.city)}: ${value === null ? I18n.t("no data") : `${formatValue(value)} ${meta.unit}`}`;
-    entry.element.setAttribute("aria-label", I18n.t("{label}. Show details.", { label }));
-    entry.element.classList.toggle("no-data", value === null);
-    entry.element.classList.toggle("is-selected", selected === city.city);
-  });
-  reserveMarkerSpace();
-}
-
 /** Tell the label placement where the markers are, so no name lands under one. */
 function reserveMarkerSpace() {
   if (!layers) return;
-  const points = Object.values(cityMarkers).map((entry) => [entry.city.lon, entry.city.lat]);
-  Object.values(stationMarkers).forEach((entry) => points.push([entry.station.lon, entry.station.lat]));
+  const points = Object.values(stationMarkers).map((entry) => [entry.station.lon, entry.station.lat]);
   const signature = points.map((point) => point.join(",")).join(";");
   if (signature === reserveMarkerSpace.signature) return;
   reserveMarkerSpace.signature = signature;
@@ -1448,9 +1412,7 @@ function renderStations() {
   reserveMarkerSpace();
 
   $("legendStations").hidden = !(visible && items.length);
-  // While squares are on, the city dots recede (css: smaller), so the
-  // measured values carry the map, and the map credits their source.
-  $("mapStage").classList.toggle("stations-on", visible && items.length > 0);
+  // While squares are on, the map credits their source.
   setCredits(visible && items.length > 0);
 
   // The open station follows the frame: its square may have a new value, or
@@ -2077,7 +2039,6 @@ function goToPlace(key) {
 
 function afterSelecting() {
   renderRanking();
-  renderCityMarkers();
   markSelectedStation();
 }
 
@@ -2216,7 +2177,6 @@ function renderAll() {
   renderLegend();
   renderStatus();
   renderRanking();
-  renderCityMarkers();
   renderStationsControl();
   refreshSelection();
   if (pointer && !hoverPending) { hoverPending = true; requestAnimationFrame(updateHover); }

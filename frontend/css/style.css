@@ -1150,8 +1150,7 @@ form[aria-busy="true"] { cursor: progress; }
    of them carries data-for and is out of the page while the other is on. */
 .map-layout[data-source="env"] [data-for="crowd"],
 .map-layout[data-source="crowd"] [data-for="env"] { display: none !important; }
-/* The collected cities and the measuring stations belong to the environment. */
-.map-layout[data-source="crowd"] .city-marker,
+/* The measuring stations belong to the environment. */
 .map-layout[data-source="crowd"] .station-marker { display: none; }
 .source-switch { grid-template-columns: repeat(2, auto); }
 .source-switch button { padding-left: .9rem; padding-right: .9rem; }
@@ -1303,33 +1302,14 @@ form[aria-busy="true"] { cursor: progress; }
 .maplibregl-ctrl-attrib a { color: var(--accent-dark); }
 .maplibregl-ctrl-scale { font-family: var(--font-mono); border-color: var(--text-primary); color: var(--text-primary); }
 
-/* The ten collected cities: round brand-blue dots (a place, not a value).
-   Each marker is a button; MapLibre positions it with its own transform, so
-   every effect here is on the dot inside it. */
-.city-marker { width: 26px; height: 26px; padding: 0; background: none; border: 0; cursor: pointer; }
-.city-marker:focus-visible { outline: none; }
-.city-dot {
-  position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; transform: translate(-50%, -50%);
-  border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #ffffff, 0 1px 4px rgba(0, 0, 0, .35);
-  transition: transform .12s;
-}
-.city-marker:hover .city-dot,
-.city-marker.is-selected .city-dot { transform: translate(-50%, -50%) scale(1.35); }
-.city-marker.is-selected .city-dot,
-.city-marker:focus-visible .city-dot { box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px var(--accent); }
-.city-marker.no-data .city-dot { background: #ffffff; box-shadow: 0 0 0 2px var(--text-secondary); }
-/* While station squares are on the map, the dots recede to 8 px (a place
-   marker beside a value marker), so a square and the dot of its city stay
-   apart where they do not coincide, and the squares carry the map. */
-.stations-on .city-dot { width: 8px; height: 8px; }
-
-/* Measuring stations: 12 px squares (a measured value, as against the round
-   city dots). The fill is the measured value's class colour; the dark ink
+/* Measuring stations: 12 px squares (a measured value). Each marker is a
+   button; MapLibre positions it with its own transform, so every effect here
+   is on the square inside it. The fill is the value's class colour; the dark ink
    border separates the fill from the square's surroundings (14.6:1 on white,
    10.1:1 on the scale's yellow, 3.2:1 on its red) and the white halo outside
    the border separates the square from the map whatever colour it has there.
-   The focus ring and the selected state are the brand blue, as on the city
-   dots. `--station-fill` is set per marker by map.js. */
+   The focus ring and the selected state are the brand blue.
+   `--station-fill` is set per marker by map.js. */
 .station-marker { width: 12px; height: 12px; padding: 0; background: none; border: 0; cursor: pointer; }
 .station-marker:focus-visible { outline: none; }
 /* A 24 px pointer target around a 12 px square, without changing its size. */
@@ -1787,7 +1767,7 @@ form[aria-busy="true"] { cursor: progress; }
 
 @media (prefers-reduced-motion: reduce) {
   .skeleton-row { animation: none; }
-  .city-dot, .station-square, .legend-caret, .nav-links a, .nav-cta, .nav-account,
+  .station-square, .legend-caret, .nav-links a, .nav-cta, .nav-account,
   .variable-chip, .health-page .card, .tab-list [role="tab"] { transition: none; }
 }
 

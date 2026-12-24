@@ -8,12 +8,15 @@
  * gives a value for every 0.1° cell and for every prefecture. This file is
  * the page around those frames:
  *
- * - what is shown: a category (allergens, humidity and temperature, dust
- *   and particles) and one variable of it;
+ * - where, what and when, chosen in the bar over the map (js/mapbar.js):
+ *   the country, a prefecture or a city; one variable, or several allergens
+ *   together as the highest level any of them has (js/mixedframe.js); one
+ *   day or a range of days;
  * - how: by prefecture, by grid cell or as filled contours, with the cell
  *   grid drawn on top on request (js/maplayers.js draws, js/mapstyle.js is
  *   the basemap, the map engine is MapLibre GL JS in vendor/maplibre-gl);
- * - when: hour by hour with a slider, or day by day (mean or maximum);
+ * - how the days are read, under the map: one day hour by hour with a
+ *   slider, or as its mean or maximum; a range as its mean or maximum;
  * - the legend, with how many prefectures (or how much of the land) fall in
  *   each class; the readout under the pointer; the details of a selected
  *   prefecture (/region), grid cell (/point), city or measuring station;
@@ -42,7 +45,7 @@
  * The page also has to work against a backend that is one step behind (the
  * frontend is served straight from the folder, the backend is an image that
  * has to be rebuilt): without prefecture values the prefecture view is
- * switched off and said to be, and a category without stored frames says so
+ * switched off and said to be, and a variable without stored frames says so
  * instead of showing an empty map without a reason.
  *
  * The same map has a second source, switched to with "Symptom reports" in
@@ -60,6 +63,9 @@ import * as maplibregl from "../vendor/maplibre-gl/maplibre-gl.esm.js";
 import { buildStyle, probeBasemap, PLACE_LABEL_ZOOMS } from "./mapstyle.js";
 import { DataLayers, dataLayers, dataSources } from "./maplayers.js";
 import { CrowdMap, crowdLayers, crowdSources } from "./crowdmap.js";
+import { MapBar } from "./mapbar.js";
+import { MapFold } from "./mapfold.js";
+import { KEY_SEPARATOR, mixFrames } from "./mixedframe.js";
 
 maplibregl.setWorkerUrl(new URL("../vendor/maplibre-gl/maplibre-gl-worker.esm.js", import.meta.url).href);
 
@@ -89,8 +95,10 @@ const STALE_AFTER_MS = 60 * 60 * 1000;
 //: A frame with a smaller share of valued cells than this is called incomplete.
 const INCOMPLETE_BELOW = 0.75;
 const FRAME_CACHE_LIMIT = 240;
-//: The longest range of days "Past days" may cover (the backend's limit).
+//: The longest range of days the map may cover (the backend's limit).
 const MAX_RANGE_DAYS = 186;
+//: How close the reports' map goes to a city chosen in the bar.
+const CITY_ZOOM = 11;
 //: Rows the ranking shows before "Show all".
 const RANKING_TOP = 10;
 //: Stations: wait this long after the slider stops before asking for the hour.
@@ -101,6 +109,7 @@ const NO_STATIONS_NOTES = {
   pollen: I18n.t("No stations measure this allergen in real time; pollen is not measured hourly anywhere in Greece."),
   weather: I18n.t("The measuring stations collected here report particulates, not the weather."),
   particles: I18n.t("No stations measure this variable in real time."),
+  mix: I18n.t("Stations measure one kind of particle each: choose one alone to see them."),
 };
 
 //: The categories of a backend that does not send them yet, by variable group.
@@ -109,6 +118,13 @@ const CATEGORY_FALLBACK = [
   { key: "weather", label: I18n.t("Humidity and temperature"), groups: ["weather"] },
   { key: "particles", label: I18n.t("Dust and particles"), groups: ["particles"] },
 ];
+//: The chip of all the allergens together.
+const ALL_ALLERGENS = "all-allergens";
+//: What several variables together are read on: the published levels, by number.
+const LEVEL_NAMES = ["none", "low", "moderate", "high", "very high"];
+const LEVEL_EDGES = [1, 2, 3, 4];
+//: Names written out in the bar before "+2".
+const NAMES_SHOWN = 2;
 const SHORT_LABELS = {
   temperature_2m: I18n.t("Temperature"), relative_humidity_2m: I18n.t("Humidity"),
   dust: I18n.t("Saharan dust"), pm10: "PM10", pm2_5: "PM2.5",
@@ -159,16 +175,21 @@ const state = {
   def: null,
   scales: {},             // variable -> Scales.build(...)
   categories: [],         // [{key, label, description, variables: [keys]}]
-  category: null,
-  lastVariable: {},       // category -> the variable last looked at in it
-  variable: null,
+  variables: [],          // the chosen variables, in the definition's order
+  variable: null,         // their key: the one variable, or several joined ("olive_pollen.birch_pollen")
+  mixes: {},              // key of several variables -> what variableMeta gives for them
+  opening: false,         // the variables are the page's own choice: the visitor's first one replaces them
+  place: "",              // the bar's "Where": "" (all of Greece), "region:<code>" or "city:<name>"
   view: "regions",        // "regions" | "cells" | "smooth"
   gridLines: false,
-  mode: "hourly",         // "hourly" | "daily"
+  detail: "hours",        // how one day is read: "hours" | "day" (its mean or maximum)
+  mode: "hourly",         // what is on screen, from the days and `detail`: "hourly" | "daily"
   stat: "mean",
   times: { hourly: {}, daily: {} },   // kind -> variable -> items
-  hourIndex: 0,
-  date: null,             // "Past days": the day, or the first day of a range
+  hourIndex: 0,           // position in the hours of `date`
+  hour: null,             // the hour last looked at, to stay on it from day to day
+  daysPicked: false,      // the days were chosen by the visitor: the other map follows them
+  date: null,             // the day, or the first day of a range
   dateTo: null,           // the last day of a range; null for a single day
   frames: new Map(),      // key -> frame payload
   frame: null,            // the frame on screen
@@ -204,6 +225,9 @@ const state = {
 
 let map = null;           // the MapLibre map, or null when it could not be created
 let layers = null;        // DataLayers, once the grid is known
+let bar = null;           // MapBar: where, what, when
+//: The panel and the controls out of the map's way.
+const fold = new MapFold({ map: () => map, isHome: () => state.atHome, fitHome });
 let crowd = null;         // CrowdMap: the symptom reports, once there is a page to draw on
 const cityMarkers = {};   // city name -> {marker, element}
 const stationMarkers = {};  // station id -> {marker, element}
@@ -239,12 +263,25 @@ function formatSpan(first, last = null) {
   const start = first.slice(0, 4) === last.slice(0, 4) ? shortDateFormat.format(noon(first)) : plainDayFormat.format(noon(first));
   return fixSept(I18n.t("{from} to {to}", { from: start, to: plainDayFormat.format(noon(last)) }));
 }
+const weekdayFormat = new Intl.DateTimeFormat(I18n.locale, { timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short" });
+/** The same in fewer words, for the bar and the dock: the year only when it is not this one. */
+function shortSpan(first, last = null) {
+  const year = athensDay(Date.now()).slice(0, 4);
+  if (first.slice(0, 4) !== year || (last || first).slice(0, 4) !== year) return formatSpan(first, last);
+  const text = (day, format) => fixSept(format.format(new Date(`${day}T12:00:00Z`)));
+  if (!last || last === first) return text(first, weekdayFormat);
+  return `${text(first, shortDateFormat)} – ${text(last, shortDateFormat)}`;
+}
+/** The calendar day of an instant in Athens, "YYYY-MM-DD". */
+const athensDayFormat = new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE });
+const athensDay = (instant) => athensDayFormat.format(new Date(instant));
 const wholeFormat = new Intl.NumberFormat(I18n.locale, { maximumFractionDigits: 0 });
 const tenthFormat = new Intl.NumberFormat(I18n.locale, { maximumFractionDigits: 1 });
 const percentFormat = new Intl.NumberFormat(I18n.locale, { style: "percent", maximumFractionDigits: 0 });
 /** A value as text: one decimal below 10 and for temperatures, none above. */
 function formatValue(value, key = state.variable) {
   if (value === null || value === undefined) return "—";
+  if (state.mixes[key]) return Scales.levelTitle(scaleOf(key).levelOf(value).name);   // a level, not an amount
   return (key === "temperature_2m" || Math.abs(value) < 10 ? tenthFormat : wholeFormat).format(value);
 }
 // Measurements keep one decimal, the monitors' own precision, so that a
@@ -305,9 +342,12 @@ function revealDetails() {
 }
 
 // ── Data helpers ───────────────────────────────────────────────────────────
-const variableMeta = (key = state.variable) => (state.def?.variables || []).find((v) => v.key === key);
+const variableMeta = (key = state.variable) => (state.def?.variables || []).find((v) => v.key === key) || state.mixes[key];
+/** Whether several variables are on the map together. */
+const isMix = () => state.variables.length > 1;
 const scaleOf = (key = state.variable) => state.scales[key];
-const hourlyItems = () => state.times.hourly[state.variable] || [];
+/** The stored hours of the chosen day. */
+const hourlyItems = () => (state.times.hourly[state.variable] || []).filter((item) => item.day === state.date);
 const dailyItems = () => state.times.daily[state.variable] || [];
 const currentHour = () => hourlyItems()[state.hourIndex] || null;
 /** The name on a variable's chip: "Olive" for "Olive pollen" (set by translateDefinition). */
@@ -329,7 +369,6 @@ function regionNames(properties) {
     regionOther: greek ? "" : properties.region_el || "",
   };
 }
-const categoryOf = (key) => state.categories.find((category) => category.variables.includes(key)) || null;
 
 function levelOf(value, key = state.variable) {
   const scale = scaleOf(key);
@@ -338,6 +377,7 @@ function levelOf(value, key = state.variable) {
 
 /** Whether any frame is stored for a variable (the definition's availability). */
 function hasFrames(key) {
+  if (state.mixes[key]) return key.split(KEY_SEPARATOR).some(hasFrames);
   const availability = state.def?.availability?.[key];
   if (!availability) return false;
   return ((availability.hourly?.frames || 0) + (availability.daily?.frames || 0)) > 0;
@@ -361,10 +401,20 @@ function classChip(key, value, level = null) {
   return chip;
 }
 
-/** "385 grains/m³ [High]" as nodes, or "no data". */
-function valueNodes(key, value, { numberClass = null } = {}) {
+/** "Olive": which of several variables sets the level of a place; "" when none is in the air. */
+function driverText(value, driver) {
+  const meta = driver && value >= LEVEL_EDGES[0] ? variableMeta(driver) : null;
+  return meta ? shortLabel(meta) : "";
+}
+
+/**
+ * "385 grains/m³ [High]" as nodes, or "no data"; "[High] Olive" when the map
+ * is of several variables and `driver` is the one that sets the level.
+ */
+function valueNodes(key, value, { numberClass = null, driver = null } = {}) {
   const meta = variableMeta(key);
   if (value === null || value === undefined) return [el("span", "is-missing", I18n.t("no data"))];
+  if (state.mixes[key]) return [classChip(key, value), " ", el("strong", null, driverText(value, driver))];
   const nodes = [el(numberClass ? "span" : "strong", numberClass, formatValue(value, key)), ` ${meta.unit}`];
   const chip = classChip(key, value);
   if (chip) nodes.push(" ", chip);
@@ -387,7 +437,7 @@ function frameKey(kind = state.mode) {
   return state.date ? `d|${state.variable}|${state.date}|${state.stat}|${rangeEnd() || ""}` : null;
 }
 
-/** The last day of the range chosen in "Past days", or null for a single day. */
+/** The last day of the chosen range, or null for a single day. */
 function rangeEnd() {
   return state.date && state.dateTo && state.dateTo > state.date ? state.dateTo : null;
 }
@@ -401,6 +451,17 @@ function statName(stat = state.stat, ranged = Boolean(rangeEnd())) {
 async function fetchFrame(key) {
   if (state.frames.has(key)) return state.frames.get(key);
   const [kind, variable, when, stat, to] = key.split("|");
+  if (state.mixes[variable]) {
+    // One frame per variable, kept on their own; a variable without one is left out and said to be.
+    const parts = await Promise.all(variable.split(KEY_SEPARATOR).map(async (part) => ({
+      key: part, scale: scaleOf(part),
+      frame: await fetchFrame(key.replace(variable, part)).catch((err) => {
+        if (err.status === 404) return null;
+        throw err;
+      }),
+    })));
+    return mixFrames(parts);
+  }
   const payload = kind === "h"
     ? await API.getGridHourly(variable, when)
     : await API.getGridDaily(variable, when, stat, to || null);
@@ -416,17 +477,17 @@ function prefetch(count = PREFETCH_FRAMES) {
   for (let step = 1; step <= count; step += 1) {
     const item = items[state.hourIndex + step];
     if (!item) break;
-    const key = `h|${state.variable}|${item.timestamp}`;
-    if (!state.frames.has(key)) fetchFrame(key).catch(() => {});
+    fetchFrame(`h|${state.variable}|${item.timestamp}`).catch(() => {});
   }
 }
 
 /**
- * The variable to open the map on: the pollen that is most pronounced in
- * the cities right now, relative to its published scale, or, out of pollen
- * season, whichever allergen or particle is.
+ * What to open the map on: all the allergens together while there is pollen
+ * in the cities; out of pollen season, the allergen or particle that is most
+ * pronounced there right now, relative to its published scale.
+ * @returns {string[]} the variables' keys
  */
-function mostPronouncedVariable(cityPayload) {
+function openingVariables(cityPayload) {
   const levelled = state.def.variables.filter((v) => scaleOf(v.key).kind === "levels" && v.allergen);
   const best = (variables) => {
     let key = null;
@@ -443,8 +504,8 @@ function mostPronouncedVariable(cityPayload) {
     return { key, score };
   };
   const pollen = best(levelled.filter((v) => v.group === "pollen"));
-  if (pollen.key && pollen.score >= 0.1) return pollen.key;
-  return best(levelled).key || state.def.variables[0].key;
+  if (pollen.key && pollen.score >= 0.1) return allergenKeys();
+  return [best(levelled).key || state.def.variables[0].key];
 }
 
 /**
@@ -505,157 +566,205 @@ function alignRegions(geojson, def) {
 }
 
 // ── Rendering: what and when ───────────────────────────────────────────────
+const allergenKeys = () => state.def.variables.filter((v) => v.group === "pollen").map((v) => v.key);
+/** Whether every pollen is chosen (whatever else is chosen with them). */
+const allAllergensChosen = () => allergenKeys().length > 1 && allergenKeys().every((key) => state.variables.includes(key));
+
 /**
- * The category tabs and, under them, the variables of the chosen category.
- * The buttons are built once and then only updated, so the one that was
- * just pressed keeps the keyboard focus.
+ * Choose the variables of the map: `state.variables`, and `state.variable`
+ * as the one key everything is stored under. Several variables get a scale
+ * of their own (the published levels) and a name made of theirs.
  */
-function renderCategories() {
-  const tabs = $("categoryTabs");
-  if (tabs.dataset.built !== "yes") {
-    tabs.textContent = "";
-    state.categories.forEach((category) => {
-      const button = el("button", "category-tab", category.label);
-      button.type = "button";
-      button.dataset.category = category.key;
-      if (!category.variables.length) {
-        button.disabled = true;
-        button.title = I18n.t("Not served by this backend yet: rebuild the backend and the collector.");
-      } else if (category.description) {
-        button.title = category.description;
-      }
-      tabs.appendChild(button);
-    });
-    tabs.dataset.built = "yes";
-  }
-  setPressed(tabs, "category", state.category);
+function setVariables(keys) {
+  state.variables = state.def.variables.map((v) => v.key).filter((key) => keys.includes(key));
+  state.variable = state.variables.join(KEY_SEPARATOR);
+  if (!isMix() || state.mixes[state.variable]) return;
+  const chosen = state.variables.map((key) => variableMeta(key));
+  const all = allAllergensChosen();
+  const names = all ? [I18n.t("All allergens"), ...chosen.filter((v) => v.group !== "pollen").map(shortLabel)] : chosen.map(shortLabel);
+  const rest = names.length - NAMES_SHOWN;
+  const label = names.slice(0, NAMES_SHOWN).join(", ") + (rest > 0 ? ` +${rest}` : "");
+  state.mixes[state.variable] = { key: state.variable, label, short: label, names: names.join(", "), unit: "", group: "mix" };
+  const scale = Scales.build({ edges: LEVEL_EDGES, levels: LEVEL_NAMES });
+  scale.ranges.fill("");            // each variable has its own thresholds
+  state.scales[state.variable] = scale;
+}
 
-  const chips = $("variableChips");
-  const category = state.categories.find((c) => c.key === state.category);
-  const keys = category?.variables || [];
-  const signature = [state.category, Object.keys(state.profile).sort().join(","),
-    keys.map((key) => (hasFrames(key) ? 1 : 0)).join("")].join("|");
-  if (chips.dataset.signature !== signature) {
-    chips.textContent = "";
-    keys.forEach((key) => {
+/** A chip of "What" was pressed: add the variable, take it away, or start over with it. */
+function chooseVariable(key) {
+  const pollen = allergenKeys();
+  if (state.opening) {
+    state.opening = false;
+    if (key !== ALL_ALLERGENS || !allAllergensChosen()) state.variables = [];
+  }
+  const others = state.variables.filter((k) => !pollen.includes(k) && scaleOf(k).kind === "levels");
+  let next;
+  if (key === ALL_ALLERGENS) next = allAllergensChosen() ? others : [...pollen, ...others];
+  else if (scaleOf(key).kind !== "levels" || (state.variables.length && scaleOf(state.variables[0]).kind !== "levels")) {
+    next = [key];                   // the weather has no levels to compare: it is shown alone
+  } else if (pollen.includes(key) && allAllergensChosen()) next = [key, ...others];
+  else next = state.variables.includes(key) ? state.variables.filter((k) => k !== key) : [...state.variables, key];
+  if (!next.length) return;         // the map always shows something
+  setVariables(next);
+  stopPlaying();
+  // The squares of the previous variable come off at once (they were
+  // coloured on its scale); the new variable's arrive with its frame.
+  renderStations();
+  renderStationsControl();
+  renderBar();
+  settle();
+}
+
+/** The groups of "What": the allergens with "All" first, the particles, the weather. */
+function variableChoices() {
+  const all = allAllergensChosen();
+  return state.categories.filter((category) => category.variables.length).map((category) => {
+    const chips = category.variables.map((key) => {
       const meta = variableMeta(key);
-      if (!meta) return;
-      const button = el("button", "variable-chip", shortLabel(meta));
-      button.type = "button";
-      button.dataset.variable = key;
-      button.title = `${meta.label} (${meta.unit})`;
-      if (state.profile[meta.allergen]) button.title += I18n.t(" · in your allergy profile");
-      if (!hasFrames(key)) {
-        button.classList.add("is-empty");
-        button.title += I18n.t(" · no frames stored yet");
-      }
-      chips.appendChild(button);
+      const pollen = meta.group === "pollen";
+      return {
+        key, label: shortLabel(meta), empty: !hasFrames(key),
+        pressed: state.variables.includes(key) && !(pollen && all),
+        title: `${meta.label} (${meta.unit})` + (state.profile[meta.allergen] ? I18n.t(" · in your allergy profile") : "")
+          + (hasFrames(key) ? "" : I18n.t(" · no frames stored yet")),
+      };
     });
-    chips.dataset.signature = signature;
-  }
-  setPressed(chips, "variable", state.variable);
+    const levels = category.variables.every((key) => scaleOf(key).kind === "levels");
+    if (category.variables.includes(allergenKeys()[0]) && chips.length > 1) {
+      chips.unshift({ key: ALL_ALLERGENS, label: I18n.t("All allergens"), empty: false, pressed: all,
+        title: I18n.t("Every allergen together: each place shows the highest level any of them has there") });
+    }
+    return { title: category.label, chips, note: levels ? "" : I18n.t("Shown one at a time: the weather has no allergy levels to compare.") };
+  });
+}
 
+function placeText() {
+  const place = places().find((item) => item.key === state.place);
+  return place ? place.name : I18n.t("All of Greece");
+}
+
+/** Bring the bar over the map up to date, with the map that is on screen. */
+function renderBar() {
+  if (!bar) return;
+  bar.setPlaces(places());
+  const common = { where: placeText(), place: state.place, choices: variableChoices() };
+  if (state.source === "crowd") {
+    const { min, max } = crowd.dayLimits();
+    const ranged = crowd.period === "range";
+    bar.update({
+      ...common, what: crowd.measureName(), when: ranged ? shortSpan(crowd.from, crowd.to) : sentenceStart(crowd.periodText()),
+      days: { from: ranged ? crowd.from : null, to: ranged ? crowd.to : null, min, max, signature: "crowd", has: (day) => day >= min && day <= max },
+    });
+    return;
+  }
+  const stored = storedDays();
+  bar.update({
+    ...common, what: isMix() ? variableMeta().label : shortLabel(variableMeta()),
+    when: state.date ? shortSpan(state.date, rangeEnd()) : I18n.t("No days stored"),
+    days: { from: state.date, to: rangeEnd(), min: stored[0] || null, max: stored[stored.length - 1] || null,
+      signature: `${state.variable}|${stored.length}`, has: (day) => stored.includes(day) },
+  });
+}
+const sentenceStart = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** How the values are read: the variable, its unit and whose levels they are. */
+function renderReadingNote() {
   const meta = variableMeta();
   const note = $("categoryNote");
-  if (!meta) { note.textContent = ""; return; }
-  const scale = scaleOf();
-  note.textContent = scale.kind === "levels"
+  if (isMix()) {
+    note.textContent = I18n.t("{names}: each place shows the highest level any of them has there. Concentrations are not added up, because each has its own thresholds: choose one alone to see them.",
+      { names: meta.names });
+    return;
+  }
+  note.textContent = scaleOf().kind === "levels"
     ? I18n.t("{label}, in {unit}. Levels: {source}.", { label: meta.label, unit: meta.unit, source: meta.scale.source })
     : I18n.t("{label}, in {unit}. {source}", { label: meta.label, unit: meta.unit, source: meta.scale.source });
 }
 
-function renderModeControls() {
-  setPressed($("modeControl"), "mode", state.mode);
-  $("hourlyControls").hidden = state.mode !== "hourly";
-  $("dailyControls").hidden = state.mode !== "daily";
-  setPressed($("statControl"), "stat", state.stat);
+// ── The dock under the map: the chosen days, and how they are read ─────────
+function renderDock() {
+  const stored = storedDays();
+  const last = rangeEnd() || state.date;
+  const ranged = Boolean(rangeEnd());
+  const days = ranged ? daysBetween(state.date, last) + 1 : 1;
+  $("dockDays").textContent = state.date ? shortSpan(state.date, rangeEnd()) : I18n.t("No days stored");
+  $("dayPrev").disabled = !state.date || state.date <= stored[0];
+  $("dayNext").disabled = !state.date || last >= stored[stored.length - 1];
+  $("dayPrev").setAttribute("aria-label", ranged ? I18n.t("Previous {days} days", { days }) : I18n.t("Previous day"));
+  $("dayNext").setAttribute("aria-label", ranged ? I18n.t("Next {days} days", { days }) : I18n.t("Next day"));
+
+  const detail = $("detailControl");
+  setPressed(detail, "detail", state.mode === "hourly" ? "hours" : state.stat);
+  const daily = ranged || dailyStored(state.date);
+  detail.querySelectorAll("button[data-detail]").forEach((button) => {
+    const hours = button.dataset.detail === "hours";
+    button.disabled = hours ? ranged || !hourlyItems().length : !daily;
+    button.title = !hours ? statName(button.dataset.detail)
+      : ranged ? I18n.t("Hours are shown for one day: choose a single day")
+        : button.disabled ? I18n.t("No hours are stored for this day, only its mean and maximum") : I18n.t("Hour by hour");
+  });
+  renderSlider();
 }
 
 function renderSlider() {
   const items = hourlyItems();
   const slider = $("hourSlider");
+  $("hourlyControls").hidden = state.mode !== "hourly";
   slider.max = String(Math.max(0, items.length - 1));
   slider.value = String(state.hourIndex);
   slider.disabled = items.length < 2;
   $("playBtn").disabled = items.length < 2;
-  $("nowBtn").disabled = items.length < 2;
-  $("sliderStart").textContent = items.length ? formatShortDate(items[0].timestamp) : "";
-  $("sliderEnd").textContent = items.length ? formatShortDate(items[items.length - 1].timestamp) : "";
+  $("nowBtn").disabled = !storedDays().includes(athensDay(Date.now()));
   const item = currentHour();
   const readout = $("timeReadout");
-  readout.textContent = "";
-  if (item) {
-    readout.append(formatTime(item.timestamp));
-    if (item.is_forecast) readout.append(" ", badge(I18n.t("forecast"), "neutral"));
-  } else {
-    readout.textContent = I18n.t("no hours stored");
-  }
+  readout.textContent = item ? formatClock(item.timestamp) : "—";
+  if (item) slider.setAttribute("aria-valuetext", formatTime(item.timestamp));
+  if (item?.is_forecast) readout.append(" ", badge(I18n.t("forecast"), "neutral"));
 }
 
-function renderDayControls() {
-  const items = dailyItems();
-  const input = $("dayInput");
-  const inputTo = $("dayToInput");
-  const last = rangeEnd() || state.date;
-  // Either end may be moved past the other; the other then follows it.
-  [input, inputTo].forEach((field) => {
-    if (items.length) {
-      field.min = items[0].date;
-      field.max = items[items.length - 1].date;
-    }
-    field.disabled = !items.length;
-  });
-  input.value = state.date || "";
-  inputTo.value = last || "";
-  const days = state.date ? daysBetween(state.date, last) + 1 : 0;
-  const ranged = days > 1;
-  $("dayRangeNote").textContent = !days ? "" : ranged ? I18n.t("{n} days, Athens time", { n: wholeFormat.format(days) }) : I18n.t("One day, Athens time");
-  $("dayPrev").disabled = !items.length || !state.date || state.date <= input.min;
-  $("dayNext").disabled = !items.length || !state.date || last >= input.max;
-  $("dayPrev").setAttribute("aria-label", ranged ? I18n.t("Previous {days} days", { days }) : I18n.t("Previous day"));
-  $("dayNext").setAttribute("aria-label", ranged ? I18n.t("Next {days} days", { days }) : I18n.t("Next day"));
-  // The statistic is named after what it is of: a day, or a period.
-  $("statControl").querySelectorAll("button[data-stat]").forEach((button) => {
-    button.textContent = statName(button.dataset.stat);
-  });
+const dailyStored = (day) => dailyItems().some((item) => item.date === day);
+
+/** The days the map can show, oldest first: those with hours and those with a daily frame. */
+function storedDays() {
+  const hourly = state.times.hourly[state.variable] || [];
+  const daily = dailyItems();
+  const cache = storedDays.cache;
+  if (cache.hourly !== hourly || cache.daily !== daily) {
+    storedDays.cache = { hourly, daily, days: [...new Set([...hourly.map((item) => item.day), ...daily.map((item) => item.date)])].sort() };
+  }
+  return storedDays.cache.days;
 }
+storedDays.cache = {};
 
 /** Move the day, or the whole range keeping its length, inside the stored days. */
 function shiftDays(direction) {
-  const items = dailyItems();
-  if (!items.length || !state.date) return;
-  const ranged = Boolean(rangeEnd());
-  const last = rangeEnd() || state.date;
-  const length = daysBetween(state.date, last) + 1;
-  const room = direction > 0 ? daysBetween(last, items[items.length - 1].date) : daysBetween(items[0].date, state.date);
-  const step = direction * Math.min(length, Math.max(0, room));
-  if (!step) return;
-  state.date = shiftDay(state.date, step);
-  state.dateTo = ranged ? shiftDay(last, step) : null;
-  renderDayControls();
-  showFrame();
+  const stored = storedDays();
+  if (!stored.length || !state.date) return;
+  const last = rangeEnd();
+  if (last) {
+    const length = daysBetween(state.date, last) + 1;
+    const room = direction > 0 ? daysBetween(last, stored[stored.length - 1]) : daysBetween(stored[0], state.date);
+    const step = direction * Math.min(length, Math.max(0, room));
+    if (step) showDays(shiftDay(state.date, step), shiftDay(last, step));
+    return;
+  }
+  const next = direction > 0 ? stored.find((day) => day > state.date) : stored.filter((day) => day < state.date).pop();
+  if (next) showDays(next);
 }
 
-/**
- * Keep the chosen days a range the backend serves, after one end was
- * picked: in order and not too long. The end that was not touched gives way.
- * @param {"from"|"to"} edited
- */
-function keepRangeValid(edited) {
-  if (!state.date) { state.dateTo = null; return; }
-  if (state.dateTo && state.dateTo < state.date) {
-    if (edited === "from") state.dateTo = null; else { state.date = state.dateTo; state.dateTo = null; }
-  }
-  if (state.dateTo === state.date) state.dateTo = null;
-  if (state.dateTo && daysBetween(state.date, state.dateTo) + 1 > MAX_RANGE_DAYS) {
-    if (edited === "from") state.dateTo = shiftDay(state.date, MAX_RANGE_DAYS - 1);
-    else state.date = shiftDay(state.dateTo, -(MAX_RANGE_DAYS - 1));
-  }
+/** Show the days chosen by the visitor: one, or a range not longer than the backend serves. */
+function showDays(from, to = null) {
+  stopPlaying();
+  state.date = from;
+  state.dateTo = to && to > from ? to : null;
+  if (state.dateTo && daysBetween(from, to) + 1 > MAX_RANGE_DAYS) state.dateTo = shiftDay(from, MAX_RANGE_DAYS - 1);
+  state.daysPicked = true;
+  settle();
 }
 
 function renderHeader() {
   const meta = variableMeta();
-  $("panelTitle").textContent = meta ? meta.label : I18n.t("Allergens and air");
+  $("panelTitle").textContent = meta.label;
   const frame = state.frame;
   const target = $("dataAsOf");
   target.textContent = "";
@@ -707,7 +816,7 @@ function renderLegend() {
   strip.textContent = "";
   if (!meta || !scale) return;
   $("legendTitle").textContent = meta.label;
-  $("legendUnit").textContent = meta.unit;
+  $("legendUnit").textContent = isMix() ? I18n.t("highest level of those chosen") : meta.unit;
 
   const counts = layers ? layers.classCounts() : { regions: [], cells: [], regionsWithValue: 0, cellsWithValue: 0 };
   const byRegion = state.view === "regions";
@@ -722,7 +831,7 @@ function renderLegend() {
   const head = el("li", "legend-row legend-head");
   head.setAttribute("aria-hidden", "true");
   head.append(el("span"), el("span", null, scale.names ? I18n.t("Level") : I18n.t("Class")),
-    el("span", null, scale.names ? I18n.t("Range") : ""), el("span", null, byRegion ? I18n.t("Pref.") : I18n.t("Land")));
+    el("span", null, scale.names && !isMix() ? I18n.t("Range") : ""), el("span", null, byRegion ? I18n.t("Pref.") : I18n.t("Land")));
   list.appendChild(head);
 
   for (let index = scale.count - 1; index >= 0; index -= 1) {
@@ -739,7 +848,7 @@ function renderLegend() {
       el("span", "legend-range", scale.names ? scale.ranges[index] : ""), count);
     list.appendChild(row);
   }
-  list.setAttribute("aria-label", byRegion
+  list.setAttribute("aria-label", isMix() ? I18n.t("Levels of {names}, highest first", { names: meta.names }) : byRegion
     ? I18n.t("Colour classes of {label} in {unit}, highest first, with the number of prefectures in each",
       { label: meta.label, unit: meta.unit })
     : I18n.t("Colour classes of {label} in {unit}, highest first, with the share of the land in each",
@@ -771,7 +880,7 @@ function renderLegend() {
  */
 function staleNotice() {
   if (state.mode !== "hourly") return "";
-  const items = hourlyItems();
+  const items = state.times.hourly[state.variable] || [];
   const newest = items[items.length - 1];
   if (!newest || Date.now() - new Date(newest.timestamp).getTime() < STALE_AFTER_MS) return "";
   return I18n.t("Not up to date: nothing is stored for the present hour. The newest {label} " +
@@ -794,6 +903,10 @@ function renderStatus() {
   } else if (meta) {
     const stale = staleNotice();
     if (stale) notes.push(stale);
+    if (state.frame.absent?.length) {
+      notes.push(I18n.t("Nothing is stored for {names} at this time; the map is of the others.",
+        { names: state.frame.absent.map((key) => shortLabel(variableMeta(key))).join(", ") }));
+    }
     const days = state.mode === "daily" ? state.frame.days : null;
     if (state.mode === "daily" && rangeEnd() && !state.frame.to) {
       // A backend from before ranges of days ignores `to`.
@@ -816,6 +929,8 @@ function renderStatus() {
     } else if (share < INCOMPLETE_BELOW) {
       // The last hours of a forecast, or a pass that lost part of its requests.
       notes.push(I18n.t("This frame is incomplete: {share} of the grid cells have an estimate in it.", { share: percentFormat.format(share) }));
+    } else if (isMix()) {
+      if (Math.max(...values) < scale.edges[0]) notes.push(I18n.t("None of the chosen reaches the \"low\" level anywhere at this time."));
     } else if (scale.kind === "levels" && values.every((v) => v === 0)) {
       notes.push(I18n.t("The model estimates 0 {unit} of {label} everywhere at this time, so the whole country is in the \"none\" class.", { unit: meta.unit, label: midSentence(meta.label) }));
     } else if (scale.kind === "levels" && Math.max(...values) < scale.edges[0]) {
@@ -907,7 +1022,7 @@ function updateHover() {
     const title = el("span", "hover-title", names.name);
     if (names.other) title.append(" ", el("span", "hover-native", names.other));
     const line = el("span", "hover-value");
-    line.append(...valueNodes(state.variable, value));
+    line.append(...valueNodes(state.variable, value, { driver: state.frame.region_drivers?.[region] }));
     const nodes = [el("span", "hover-label", I18n.t("Prefecture")), title, line];
     if (peak !== null && peak !== undefined && value !== null) {
       nodes.push(el("span", "hover-note", I18n.t("mean of its cells · highest cell {value} {unit}", { value: formatValue(peak), unit: meta.unit })));
@@ -924,7 +1039,7 @@ function updateHover() {
     return;
   }
   const line = el("span", "hover-value");
-  line.append(...valueNodes(state.variable, cell.value));
+  line.append(...valueNodes(state.variable, cell.value, { driver: state.frame.drivers?.[cell.index] }));
   const nodes = [
     el("span", "hover-label", I18n.t("Grid cell · centre {centre}", { centre: formatCoord(cell.centre.lat, cell.centre.lng) })),
     line,
@@ -953,6 +1068,12 @@ async function loadCities() {
   // The cities themselves do not move: when this hour's readings could not
   // be loaded, the last ones still say where the markers go.
   state.cityPayload = state.cities[offset] || state.cityPayload;
+}
+
+/** Which of several variables sets the level of a city's cell. */
+function cityDriver(city) {
+  const cell = layers?.cellAt(city.lat, city.lon);
+  return cell ? state.frame?.drivers?.[cell.index] : null;
 }
 
 function cityValue(city) {
@@ -1002,7 +1123,7 @@ function renderCityMarkers() {
         open: () => openCell({ lng: city.lon, lat: city.lat }, { city: entry.city }),
         describe: () => {
           const line = el("span", "hover-value");
-          line.append(...valueNodes(state.variable, cityValue(entry.city)));
+          line.append(...valueNodes(state.variable, cityValue(entry.city), { driver: cityDriver(entry.city) }));
           return [el("span", "hover-label", I18n.t("Collected city")), el("span", "hover-title", cityName(entry.city.city)), line];
         },
       });
@@ -1159,7 +1280,7 @@ function renderStationsControl() {
   if (state.mode !== "hourly") {
     box.disabled = true;
     box.checked = s.wanted;
-    note.textContent = I18n.t("Stations report hourly means: switch to \"Hour by hour\" to see them.");
+    note.textContent = I18n.t("Stations report hourly means: choose one day and \"Hours\" to see them.");
     return;
   }
   if (s.supported[state.variable] === false) {
@@ -1456,7 +1577,7 @@ function eachVariableByCategory(tbody, span, makeRow) {
     tbody.appendChild(heading);
     variables.forEach((variable) => {
       const row = makeRow(variable, !shared);
-      if (variable.key === state.variable) row.classList.add("is-selected");
+      if (state.variables.includes(variable.key)) row.classList.add("is-selected");
       tbody.appendChild(row);
     });
   });
@@ -1477,10 +1598,12 @@ function actionButton(label, onClick) {
   return button;
 }
 
+/** The frame on screen of one of the chosen variables. */
+const frameOf = (key) => (isMix() ? state.frame?.parts[key] : state.frame);
+
 function renderRegionDetails(selection) {
   const properties = layers.regionProperties(selection.index);
   const item = state.def.regions?.items?.[selection.index] || {};
-  const meta = variableMeta();
   const names = regionNames(properties);
   const sameAsRegion = properties.region === properties.name;
   setDetailsTitle(I18n.t("Prefecture"), names.name,
@@ -1493,12 +1616,15 @@ function renderRegionDetails(selection) {
   detailsHead(I18n.t("Factor"), I18n.t("Mean"), I18n.t("Highest cell"), I18n.t("Level"));
 
   const frame = state.frame;
-  const frameRow = () => {
+  // Several variables with one unit name it once, over them.
+  const units = new Set(state.variables.map((key) => variableMeta(key).unit));
+  const unit = isMix() && units.size === 1 ? variableMeta(state.variables[0]).unit : null;
+  const frameRow = (key) => {
     const row = el("tr", "is-selected");
-    const value = layers.regionValue(selection.index);
-    row.append(factorHeader(meta), numberCell(meta.key, value),
-      numberCell(meta.key, frame?.region_values?.max?.[selection.index] ?? null),
-      chipCell(meta.key, value));
+    const values = frameOf(key)?.region_values;
+    const value = values?.mean?.[selection.index] ?? null;
+    row.append(factorHeader(variableMeta(key), !unit), numberCell(key, value),
+      numberCell(key, values?.max?.[selection.index] ?? null), chipCell(key, value));
     return row;
   };
   const payload = selection.payload;
@@ -1532,14 +1658,19 @@ function renderRegionDetails(selection) {
       $("detailsTime").textContent = I18n.t("No frame is stored for this time.");
     } else if (state.mode === "daily" && state.stat === "max") {
       $("detailsTime").textContent = frame.to
-        ? I18n.t("Period maximum, {days}: each cell's highest hour of these days, averaged over the prefecture's land. Choose \"Period mean\" or \"Hour by hour\" for every factor.", { days: formatSpan(frame.date, frame.to) })
-        : I18n.t("Daily maximum for {day}: each cell's highest hour of the day, averaged over the prefecture's land. Choose \"Daily mean\" or \"Hour by hour\" for every factor.", { day: formatDay(frame.date) });
+        ? I18n.t("Period maximum, {days}: each cell's highest hour of these days, averaged over the prefecture's land. Choose \"Mean\", or one day and \"Hours\", for every factor.", { days: formatSpan(frame.date, frame.to) })
+        : I18n.t("Daily maximum for {day}: each cell's highest hour of the day, averaged over the prefecture's land. Choose \"Mean\" or \"Hours\" for every factor.", { day: formatDay(frame.date) });
     } else if (selection.error) {
       $("detailsTime").textContent = I18n.t("Could not load the other factors: {error}", { error: selection.error });
     } else {
       $("detailsTime").textContent = I18n.t("Loading the other factors…");
     }
-    if (frame && meta) tbody.appendChild(frameRow());
+    if (frame && unit) {
+      const heading = groupRow("", 4);
+      heading.firstChild.append(el("small", "group-unit", unit));
+      tbody.appendChild(heading);
+    }
+    if (frame) state.variables.forEach((key) => tbody.appendChild(frameRow(key)));
   }
 
   if (!sameAsRegion) add(I18n.t("Region"), `${names.region}${names.regionOther ? ` (${names.regionOther})` : ""}`);
@@ -1593,15 +1724,18 @@ function renderCellDetails(selection) {
     return tr;
   };
 
+  // What the frame on screen says of the chosen variables, without asking for more.
+  const chosenRows = () => state.variables.forEach((key) => {
+    const tr = row(variableMeta(key), { value: frameOf(key)?.values[cell.index] ?? null });
+    tr.classList.add("is-selected");
+    tbody.appendChild(tr);
+  });
+
   if (state.mode === "hourly") {
     const payload = selection.payload;
     if (!payload) {
       $("detailsTime").textContent = selection.error ? I18n.t("Could not load the readings: {error}", { error: selection.error }) : I18n.t("Loading…");
-      if (meta && state.frame) {
-        const tr = row(meta, { value: cell.value });
-        tr.classList.add("is-selected");
-        tbody.appendChild(tr);
-      }
+      if (state.frame) chosenRows();
     } else {
       const stamps = Object.values(payload.readings).map((r) => r.timestamp).filter(Boolean);
       const when = stamps[0] ? formatTime(stamps[0]) : (currentHour() ? formatTime(currentHour().timestamp) : "");
@@ -1626,16 +1760,12 @@ function renderCellDetails(selection) {
     const frame = state.frame;
     $("detailsTime").textContent = frame
       ? (frame.to
-        ? I18n.t('{stat} of {days}, for the grid cell containing this point. Switch to "Hour by hour" for every factor at one hour.',
+        ? I18n.t('{stat} of {days}, for the grid cell containing this point. Choose one day and "Hours" for every factor.',
           { stat: statName(frame.stat, true), days: formatSpan(frame.date, frame.to) })
-        : I18n.t('{stat} for {day}, for the grid cell containing this point. Switch to "Hour by hour" for every factor at one hour.',
+        : I18n.t('{stat} for {day}, for the grid cell containing this point. Choose one day and "Hours" for every factor.',
           { stat: statName(frame.stat, false), day: formatDay(frame.date) }))
       : I18n.t("No frame is stored for this day.");
-    if (meta) {
-      const tr = row(meta, cell.value === null ? null : { value: cell.value });
-      tr.classList.add("is-selected");
-      tbody.appendChild(tr);
-    }
+    chosenRows();
   }
 
   // Google's pollen index for a collected city (daily, per plant).
@@ -1749,16 +1879,27 @@ function popupValue(box, key, value, missingText) {
   if (value === null || value === undefined) {
     line.textContent = missingText;
     line.classList.add("is-missing");
+  } else if (state.mixes[key]) {
+    line.append(classChip(key, value));
   } else {
     line.append(el("span", "popup-number", formatValue(value, key)), " ", el("span", "popup-unit", meta.unit));
   }
   box.appendChild(line);
 }
 
+/** Of several variables, the one that sets the level: "because of: Olive". */
+function popupDriver(box, value, driver) {
+  const name = driverText(value, driver);
+  if (name) box.appendChild(el("p", "popup-driver", I18n.t("because of: {name}", { name })));
+}
+
 function popupMore(box, label) {
   const more = el("button", "popup-more", label);
   more.type = "button";
-  more.addEventListener("click", revealDetails);
+  more.addEventListener("click", async () => {
+    await fold.open();                // the details are in the panel
+    revealDetails();
+  });
   box.appendChild(more);
 }
 
@@ -1804,8 +1945,9 @@ function popupContent(selection) {
     const value = layers.regionValue(selection.index);
     const box = popupShell(I18n.t("Prefecture"), regionNames(properties).name);
     popupValue(box, meta.key, value, I18n.t("No data"));
+    popupDriver(box, value, state.frame?.region_drivers?.[selection.index]);
     box.appendChild(el("p", "popup-label", I18n.t("{label} · mean of its cells · {caption}", { label: meta.label, caption: frameCaption() })));
-    const chip = classChip(meta.key, value);
+    const chip = isMix() ? null : classChip(meta.key, value);
     if (chip) box.appendChild(chip);
     popupMore(box, I18n.t("All factors here"));
     return box;
@@ -1817,8 +1959,9 @@ function popupContent(selection) {
     selection.city ? I18n.t("Collected city") : (cell && !cell.land ? I18n.t("Coastal sea cell") : I18n.t("Grid cell")),
     selection.city ? cityName(selection.city.city) : formatCoord(lat, lng));
   popupValue(box, meta.key, cell ? cell.value : null, cell ? I18n.t("No data") : I18n.t("Outside the grid"));
+  if (cell) popupDriver(box, cell.value, state.frame?.drivers?.[cell.index]);
   box.appendChild(el("p", "popup-label", `${meta.label} · ${frameCaption()}`));
-  const chip = cell ? classChip(meta.key, cell.value) : null;
+  const chip = cell && !isMix() ? classChip(meta.key, cell.value) : null;
   if (chip) box.appendChild(chip);
   popupMore(box, I18n.t("All factors here"));
   return box;
@@ -1856,14 +1999,24 @@ function hideHint() {
 }
 
 /**
- * Room to leave around what the map is fitted to: for the toolbar above,
- * the controls on the right and, on a wide map, the legend in the bottom
+ * Room to leave around what the map (`width` pixels wide) is fitted to: for
+ * the bar and the toolbar above, the time dock below, the controls on the right and, on a wide map, the legend in the bottom
  * left corner, so that the country opens beside the legend and not under it.
+ * `controls`: whether the bar and the toolbar are on the map.
  */
-function fitPadding() {
-  const width = $("mapStage").clientWidth;
-  if (width < 560) return { top: 64, right: 24, bottom: 56, left: 24 };
-  return { top: 72, right: 64, bottom: 48, left: Math.round(Math.min(280, Math.max(48, width * 0.24))) };
+function fitPadding(width = $("mapStage").clientWidth, controls = !fold.folded) {
+  if (width < 560) return { top: 80, right: 24, bottom: 40, left: 24 };
+  return { top: controls ? 124 : 40, right: 64, bottom: wideScreen.matches ? 148 : 48, left: Math.round(Math.min(280, Math.max(48, width * 0.24))) };
+}
+
+/**
+ * Fit the country to the map's box, or to what will be left of it when its
+ * first `left` pixels are covered. Not a move of the visitor's.
+ */
+function fitHome({ duration = 0, left = 0, controls } = {}) {
+  const padding = fitPadding($("mapStage").clientWidth - left, controls);
+  padding.left += left;
+  map?.fitBounds(GREECE_BOUNDS, { padding, duration }, { refit: true });
 }
 
 function fitRegion(index) {
@@ -1878,6 +2031,48 @@ function flyTo(lngLat, minimumZoom) {
     center: [lngLat.lng, lngLat.lat], zoom: Math.max(map.getZoom(), minimumZoom),
     duration: reduceMotion ? 0 : 700,
   });
+}
+
+// ── Where: the places of the bar ───────────────────────────────────────────
+/** All of Greece, the prefectures and the collected cities, as the bar lists them. */
+function places() {
+  if (!places.list) {
+    const byName = (a, b) => a.name.localeCompare(b.name, I18n.locale);
+    const regions = (layers?.regions || []).map(({ properties }) => ({
+      key: `region:${properties.code}`, name: regionNames(properties).name,
+      other: I18n.pageLang() === "el" ? "" : properties.name_el || "", group: I18n.t("Prefectures"),
+    })).sort(byName);
+    const cities = (state.cityPayload?.cities || []).map(({ city }) => ({
+      key: `city:${city}`, name: cityName(city), other: "", group: I18n.t("Cities"),
+    })).sort(byName);
+    const list = [{ key: "", name: I18n.t("All of Greece"), other: "", group: "" }, ...cities, ...regions];
+    if (!cities.length) return list;      // the cities have not arrived yet: ask again later
+    places.list = list;
+  }
+  return places.list;
+}
+
+/** Take the map to a place of the bar and open what is known there; "" is the whole country. */
+function goToPlace(key) {
+  const [kind, ...rest] = key.split(":");
+  const name = rest.join(":");
+  const index = kind === "region" ? layers.regions.findIndex((region) => region.properties.code === name) : -1;
+  const city = kind === "city" ? (state.cityPayload?.cities || []).find((item) => item.city === name) : null;
+  if (index < 0 && !city) {
+    state.place = "";
+    closeDetails();
+    crowd.closeSelection();
+    state.atHome = true;
+    fitHome({ duration: reduceMotion ? 0 : 700 });
+  } else if (state.source === "crowd") {
+    // The reports have no details of a place as a whole: the map goes there.
+    state.place = key;
+    crowd.closeSelection();
+    if (city) flyTo({ lng: city.lon, lat: city.lat }, CITY_ZOOM); else fitRegion(index);
+  } else if (city) openCell({ lng: city.lon, lat: city.lat }, { city, fly: true });
+  else openRegion(index, { fly: true });
+  renderBar();
+  syncUrl();
 }
 
 function afterSelecting() {
@@ -1943,10 +2138,13 @@ function openRegion(index, options = {}) {
   const anchor = options.lngLat
     || (Array.isArray(properties.label) ? { lng: properties.label[0], lat: properties.label[1] } : null);
   state.selection = { kind: "region", index, lngLat: anchor, payload: null, error: null };
+  state.place = `region:${properties.code}`;
   layers.select({ region: index });
   if (options.fly) fitRegion(index);
   updatePopup({ open: true });
   afterSelecting();
+  renderBar();
+  syncUrl();
   refreshSelection();
 }
 
@@ -1960,11 +2158,14 @@ function openCell(lngLat, options = {}) {
   hideHint();
   const point = { lng: lngLat.lng, lat: lngLat.lat };
   state.selection = { kind: "cell", lngLat: point, city: options.city || null, payload: null, error: null };
+  if (options.city) state.place = `city:${options.city.city}`;
   const cell = layers ? layers.cellAt(point.lat, point.lng) : null;
   layers?.select({ cell: cell ? cell.index : null });
   if (options.fly) flyTo(point, 8);
   updatePopup({ open: true });
   afterSelecting();
+  renderBar();
+  syncUrl();
   refreshSelection();
 }
 
@@ -1996,6 +2197,7 @@ function closeDetails() {
 function setError(message) {
   $("mapError").hidden = !message;
   $("mapErrorText").textContent = message || "";
+  if (message) fold.open();          // it is said in the panel
 }
 
 function paintFrame() {
@@ -2006,10 +2208,9 @@ function paintFrame() {
 }
 
 function renderAll() {
-  renderCategories();
-  renderModeControls();
-  renderSlider();
-  renderDayControls();
+  renderBar();
+  renderReadingNote();
+  renderDock();
   renderHeader();
   renderViewControls();
   renderLegend();
@@ -2057,62 +2258,77 @@ async function showFrame() {
   }
 }
 
+/**
+ * The stored hours or days of a variable, oldest first; for several, every
+ * time any of them has. None is an empty list, not an error.
+ */
 async function loadTimes(kind, variable) {
-  if (!state.times[kind][variable]) {
-    const body = await API.getGridTimes(variable, kind);
-    state.times[kind][variable] = body.items || [];
+  if (state.times[kind][variable]) return state.times[kind][variable];
+  let items;
+  if (state.mixes[variable]) {
+    const time = kind === "hourly" ? "timestamp" : "date";
+    const lists = await Promise.all(variable.split(KEY_SEPARATOR).map((part) => loadTimes(kind, part)));
+    items = [...new Map(lists.flat().map((item) => [item[time], item])).values()].sort((a, b) => (a[time] < b[time] ? -1 : 1));
+  } else {
+    items = await API.getGridTimes(variable, kind).then((body) => body.items || []).catch((err) => {
+      if (err.status === 404 || err.status === 400) return [];
+      throw err;
+    });
+    if (kind === "hourly") items.forEach((item) => { item.day = athensDay(item.timestamp); });
   }
-  return state.times[kind][variable];
+  state.times[kind][variable] = items;
+  return items;
 }
 
-/** After the variable or the mode changed: align the time axis, then show. */
-async function reposition({ keepTime = true } = {}) {
+/**
+ * After the variables or the days changed: keep the days inside what is
+ * stored, settle whether they are read by the hour or as a whole, and show.
+ */
+async function settle() {
+  const variable = state.variable;
   try {
-    if (state.mode === "hourly") {
-      const previous = keepTime ? state.frame?.timestamp || null : null;
-      const items = await loadTimes("hourly", state.variable);
-      let index = indexOfNow(items);
-      if (previous) {
-        const found = items.findIndex((item) => item.timestamp === previous);
-        if (found >= 0) index = found;
-      }
-      state.hourIndex = Math.max(0, Math.min(index, items.length - 1));
-    } else {
-      const items = await loadTimes("daily", state.variable);
-      const dates = items.map((item) => item.date);
-      const [oldest, newest] = [dates[0], dates[dates.length - 1]];
-      // A range only has to lie inside the stored days; a single day has to be one of them.
-      const ranged = Boolean(rangeEnd()) && state.date >= oldest && state.date <= newest;
-      if (!dates.length) { state.date = null; state.dateTo = null; }
-      else if (ranged) {
-        if (state.dateTo > newest) state.dateTo = newest;
-        keepRangeValid("from");
-      } else if (!state.date || !dates.includes(state.date)) {
-        // The last day that is not a forecast, else the last day there is.
-        const past = items.filter((item) => !item.is_forecast);
-        state.date = (past.length ? past[past.length - 1] : items[items.length - 1]).date;
-        state.dateTo = null;
-      } else {
-        state.dateTo = null;
-      }
-    }
+    await Promise.all([loadTimes("hourly", variable), loadTimes("daily", variable)]);
   } catch (err) {
-    // A variable without a single stored frame has no time axis: say that
-    // in the status line, not as an error.
-    if (err.status !== 404 && err.status !== 400) {
-      setError(I18n.t("Could not load the stored times: {message}", { message: err.message }));
-      return;
-    }
-    state.times[state.mode][state.variable] = [];
-    if (state.mode === "hourly") state.hourIndex = 0; else { state.date = null; state.dateTo = null; }
+    if (variable === state.variable) setError(I18n.t("Could not load the stored times: {message}", { message: err.message }));
+    return;
   }
+  if (variable !== state.variable) return;      // another choice was made meanwhile
+  const stored = storedDays();
+  const newest = stored[stored.length - 1];
+  // A range only has to overlap the stored days; a single day has to be one of them.
+  if (rangeEnd() && state.date <= newest && state.dateTo >= stored[0]) {
+    if (state.date < stored[0]) state.date = stored[0];
+    if (state.dateTo > newest) state.dateTo = newest;
+  } else {
+    state.dateTo = null;
+    if (!stored.includes(state.date)) {
+      // Today, else the last day that is not a forecast, else the last there is.
+      const today = athensDay(Date.now());
+      state.date = stored.includes(today) ? today : stored.filter((day) => day < today).pop() || newest || null;
+    }
+  }
+  const items = rangeEnd() ? [] : hourlyItems();
+  state.mode = items.length && (state.detail === "hours" || !dailyStored(state.date)) ? "hourly" : "daily";
+  if (state.mode === "hourly") {
+    // The same hour, else the same time of another day, else the present one.
+    const time = formatClock(state.hour || Date.now()).slice(0, 2);
+    let index = items.findIndex((item) => item.timestamp === state.hour);
+    if (index < 0) index = items.findIndex((item) => formatClock(item.timestamp).startsWith(time));
+    setHour(index >= 0 ? index : indexOfNow(items));
+  } else loadStations();                        // the squares are of one hour: off
   await showFrame();
+}
+
+function setHour(index) {
+  state.hourIndex = index;
+  state.hour = currentHour()?.timestamp || state.hour;
 }
 
 // ── Controls ───────────────────────────────────────────────────────────────
 function syncUrl() {
   const params = new URLSearchParams(window.location.search);
-  params.set("v", state.variable);
+  // What the page opened on by itself is not written: a reload chooses again.
+  if (state.opening) params.delete("v"); else params.set("v", state.variable);
   params.set("mode", state.mode);
   params.set("view", state.view);
   params.delete("t"); params.delete("d"); params.delete("d2"); params.delete("stat");
@@ -2124,6 +2340,7 @@ function syncUrl() {
   }
   if (state.gridLines) params.set("grid", "1"); else params.delete("grid");
   if (state.stations.wanted) params.set("st", "1"); else params.delete("st");
+  if (state.place) params.set("p", state.place); else params.delete("p");
   if (state.source === "crowd") params.set("src", "crowd"); else params.delete("src");
   crowd?.writeUrl(params);
   history.replaceState(null, "", `${window.location.pathname}?${params}`);
@@ -2132,9 +2349,12 @@ function syncUrl() {
 /**
  * Switch the map between its two sources: the environment (what models and
  * stations say is in the air) and the symptom reports (what participants
- * say they feel, js/crowdmap.js).
+ * say they feel, js/crowdmap.js). Days chosen by the visitor on one map
+ * are shown on the other too, so that the two can be compared.
+ * @param {"env"|"crowd"} source
+ * @param {{follow?: boolean}} [options] false when the address already says which days
  */
-function setSource(source) {
+function setSource(source, { follow = true } = {}) {
   if (!["env", "crowd"].includes(source) || source === state.source || !crowd) return;
   state.source = source;
   const toCrowd = source === "crowd";
@@ -2157,29 +2377,14 @@ function setSource(source) {
     map.setMaxZoom(MAX_ZOOM[source]);
     setCredits(toCrowd ? false : stationsVisible() && state.stations.items.length > 0);
   }
+  if (toCrowd && follow && state.daysPicked && state.date <= athensDay(Date.now())) crowd.setDays(state.date, rangeEnd() || state.date);
   crowd.setActive(toCrowd);
+  if (!toCrowd && follow && crowd.period === "range") showDays(crowd.from, crowd.to);
+  renderBar();
   document.title = toCrowd
     ? I18n.t("AllergyMap — Symptom reports across Greece")
     : I18n.t("AllergyMap — Environmental map of Greece");
   syncUrl();
-}
-
-/** Show another variable (and, with it, its category). */
-function selectVariable(key) {
-  if (!variableMeta(key) || key === state.variable) return;
-  state.variable = key;
-  const category = categoryOf(key);
-  if (category) {
-    state.category = category.key;
-    state.lastVariable[category.key] = key;
-  }
-  stopPlaying();
-  renderCategories();
-  // The squares of the previous variable come off at once (they were
-  // coloured on its scale); the new variable's arrive with its frame.
-  renderStations();
-  renderStationsControl();
-  reposition({ keepTime: true });
 }
 
 /**
@@ -2212,20 +2417,6 @@ function setView(view) {
 $("sourceControl").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-source]");
   if (button) setSource(button.dataset.source);
-});
-
-$("categoryTabs").addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-category]");
-  if (!button || button.dataset.category === state.category) return;
-  const category = state.categories.find((c) => c.key === button.dataset.category);
-  if (!category || !category.variables.length) return;
-  const remembered = state.lastVariable[category.key];
-  selectVariable(category.variables.includes(remembered) ? remembered : category.variables[0]);
-});
-
-$("variableChips").addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-variable]");
-  if (button) selectVariable(button.dataset.variable);
 });
 
 $("viewControl").addEventListener("click", (event) => {
@@ -2267,28 +2458,19 @@ $("stationsToggle").addEventListener("change", (event) => {
   loadStations();
 });
 
-$("modeControl").addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-mode]");
-  if (!button || button.dataset.mode === state.mode) return;
+$("detailControl").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-detail]");
+  if (!button || button.getAttribute("aria-pressed") === "true") return;
   stopPlaying();
-  state.mode = button.dataset.mode;
-  renderModeControls();
-  renderStationsControl();
-  if (state.mode !== "hourly") loadStations();   // squares off in "Past days"
-  reposition({ keepTime: true });
-});
-
-$("statControl").addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-stat]");
-  if (!button || button.dataset.stat === state.stat) return;
-  state.stat = button.dataset.stat;
-  renderModeControls();
-  showFrame();
+  const { detail } = button.dataset;
+  state.detail = detail === "hours" ? "hours" : "day";
+  if (detail !== "hours") state.stat = detail;
+  settle();
 });
 
 let sliderTimer = null;
 $("hourSlider").addEventListener("input", (event) => {
-  state.hourIndex = Number(event.target.value);
+  setHour(Number(event.target.value));
   renderSlider();
   clearTimeout(sliderTimer);
   sliderTimer = setTimeout(showFrame, 120);
@@ -2296,8 +2478,12 @@ $("hourSlider").addEventListener("input", (event) => {
 
 $("nowBtn").addEventListener("click", () => {
   stopPlaying();
-  state.hourIndex = indexOfNow(hourlyItems());
-  showFrame();
+  state.date = athensDay(Date.now());
+  state.dateTo = null;
+  state.daysPicked = false;
+  state.detail = "hours";
+  state.hour = null;
+  settle();
 });
 
 function stopPlaying() {
@@ -2318,10 +2504,10 @@ function startPlaying() {
   button.textContent = "❚❚";
   button.setAttribute("aria-pressed", "true");
   button.setAttribute("aria-label", I18n.t("Pause"));
-  if (state.hourIndex >= items.length - 1) state.hourIndex = 0;
+  if (state.hourIndex >= items.length - 1) setHour(0);
   state.timer = setInterval(async () => {
     if (state.hourIndex >= hourlyItems().length - 1) { stopPlaying(); return; }
-    state.hourIndex += 1;
+    setHour(state.hourIndex + 1);
     renderSlider();
     await showFrame();
   }, PLAY_INTERVAL_MS);
@@ -2329,20 +2515,6 @@ function startPlaying() {
 
 $("playBtn").addEventListener("click", () => (state.playing ? stopPlaying() : startPlaying()));
 
-$("dayInput").addEventListener("change", (event) => {
-  if (!event.target.value) return;
-  state.date = event.target.value;
-  keepRangeValid("from");
-  renderDayControls();
-  showFrame();
-});
-$("dayToInput").addEventListener("change", (event) => {
-  if (!event.target.value || !state.date) return;
-  state.dateTo = event.target.value;
-  keepRangeValid("to");
-  renderDayControls();
-  showFrame();
-});
 $("dayPrev").addEventListener("click", () => shiftDays(-1));
 $("dayNext").addEventListener("click", () => shiftDays(1));
 
@@ -2426,6 +2598,13 @@ function setCredits(withStations) {
   creditControls.forEach((control) => map.addControl(control, "bottom-right"));
 }
 
+/** The reports' map changed what it shows. */
+function crowdChanged() {
+  if (crowd.active && crowd.period === "hours") state.daysPicked = false;   // "7 days": no days to follow
+  renderBar();
+  syncUrl();
+}
+
 const fetchJson = (url) => fetch(url).then((response) => (response.ok ? response.json() : null)).catch(() => null);
 
 // Nothing here depends on the grid definition, so it all starts at once.
@@ -2490,12 +2669,13 @@ async function createMap(def) {
     // of a mouse wheel comes without.
     let resizing = false;
     map.on("movestart", (event) => { if (!event.refit) resizing = false; });
-    map.on("resize", () => {
+    map.on("resize", (event) => {
+      if (event.refit || fold.moving) return;      // js/mapfold.js places the camera itself
       resizing = true;
-      if (state.atHome) map.fitBounds(GREECE_BOUNDS, { padding: fitPadding(), duration: 0 }, { refit: true });
+      if (state.atHome) fitHome();
     });
     map.on("moveend", (event) => {
-      if (event.refit) return;          // the refit above: the resize's own end follows it
+      if (event.refit || fold.moving) return;      // the refit above: the resize's own end follows it
       if (!resizing) state.atHome = false;
       resizing = false;
     });
@@ -2536,7 +2716,7 @@ async function createMap(def) {
   }
 
   layers = new DataLayers(map, def, regions, { regionView });
-  crowd = new CrowdMap({ map, maplibregl, $, showReadout, hideReadout, onChange: syncUrl });
+  crowd = new CrowdMap({ map, maplibregl, $, showReadout, hideReadout, onChange: crowdChanged });
 }
 
 // ── Start ──────────────────────────────────────────────────────────────────
@@ -2566,7 +2746,6 @@ async function init() {
       : I18n.t("Could not load the grid: {message}", { message: err.message }));
     $("rankingList").removeAttribute("aria-busy");
     $("rankingList").textContent = "";
-    $("categoryTabs").textContent = "";
     $("dataAsOf").textContent = I18n.t("No data to show yet.");
     renderStationsControl();
     return;
@@ -2588,21 +2767,23 @@ async function init() {
   await createMap(def);
   $("mapStage").classList.remove("is-waiting");   // the overlays have a map under them now
 
-  // Which variable to open on: the URL, the profile, else what is most
-  // pronounced in the cities right now.
+  // What to open on: the URL, the profile, else what is in the cities' air now.
   state.cities[0] = await cities;
+  state.cityPayload = state.cities[0];
   await Promise.race([profile, delay(1500)]);
   const mine = Object.entries(state.profile).sort((a, b) => b[1] - a[1]).map(([key]) => PROFILE_TO_VARIABLE[key]).find(Boolean);
   const requested = params.get("v");
-  state.variable = (def.variables.some((v) => v.key === requested) && requested)
-    || (def.variables.some((v) => v.key === mine) && mine)
-    || mostPronouncedVariable(state.cities[0]);
-  state.category = categoryOf(state.variable)?.key || state.categories[0]?.key || null;
-  if (state.category) state.lastVariable[state.category] = state.variable;
-  state.mode = params.get("mode") === "daily" ? "daily" : "hourly";
+  const known = (requested || "").split(KEY_SEPARATOR).filter((key) => def.variables.some((v) => v.key === key));
+  // Several only when each has levels; the weather is shown alone.
+  const comparable = known.every((key) => scaleOf(key).kind === "levels");
+  setVariables(known.length ? (comparable ? known : known.slice(0, 1)) : mine ? [mine] : openingVariables(state.cities[0]));
+  state.opening = !known.length;
+  state.detail = params.get("mode") === "daily" ? "day" : "hours";
   state.stat = params.get("stat") === "max" ? "max" : "mean";
-  state.date = params.get("d") || null;
+  state.hour = isNaN(Date.parse(params.get("t"))) ? null : params.get("t");
+  state.date = params.get("d") || (state.hour ? athensDay(state.hour) : null);
   state.dateTo = params.get("d2") || null;
+  state.daysPicked = Boolean(params.get("d"));
   state.stations.wanted = params.get("st") === "1";
   state.gridLines = params.get("grid") === "1";
   const views = layers.availableViews();
@@ -2611,27 +2792,20 @@ async function init() {
   layers.setView(state.view);
   layers.setGridLines(state.gridLines);
   applyLabelZooms();
-  renderCategories();
-  renderModeControls();
+  bar = new MapBar({ $, onPlace: goToPlace, onVariable: chooseVariable,
+    onDays: (from, to) => (state.source === "crowd" ? crowd.setDays(from, to || from) : showDays(from, to)) });
+  renderBar();
   renderViewControls();
   renderStationsControl();
+  await settle();
 
-  if (state.mode === "hourly") {
-    const items = await loadTimes("hourly", state.variable).catch(() => []);
-    const wanted = params.get("t");
-    const found = wanted ? items.findIndex((item) => item.timestamp === wanted) : -1;
-    state.hourIndex = found >= 0 ? found : indexOfNow(items);
-    await showFrame();
-  } else {
-    await reposition({ keepTime: false });
-  }
-
-  // The address may ask for the symptom reports instead (…?src=crowd).
+  // The address may ask for the symptom reports instead (…?src=crowd), and for a place.
   crowd.readUrl(params);
-  if (params.get("src") === "crowd") setSource("crowd");
+  if (params.get("src") === "crowd") setSource("crowd", { follow: false });
+  if (params.get("p")) goToPlace(params.get("p"));
 
   await profile;
-  if (Object.keys(state.profile).length) { renderCategories(); renderDetails(); }
+  if (Object.keys(state.profile).length) { renderBar(); renderDetails(); }
 }
 
 init();

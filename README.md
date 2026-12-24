@@ -139,7 +139,10 @@ th-allergymap/
 │       ├── scales.js          ← The colour classes: one flat colour per published level or value class
 │       ├── mapstyle.js        ← The basemap: the MapLibre style (vector tiles, or coastlines when offline)
 │       ├── maplayers.js       ← The data layers: a frame by prefecture, by grid cell or as contours
-│       ├── map.js             ← The map page: categories, views, time, legend, details, ranking
+│       ├── map.js             ← The map page: views, time, legend, details, ranking
+│       ├── mapbar.js          ← The bar over the map: where, what, when (with the calendar)
+│       ├── mapfold.js         ← The arrow that hides the panel and the controls, for a wider map
+│       ├── mixedframe.js      ← Several allergens on one map: the highest level any of them has
 │       ├── myhealth.js        ← The sections (tabs) of myHealth, for a signed-in participant; a section loads when first opened
 │       ├── moved.js           ← Sends the three old addresses on to myhealth.html
 │       ├── news.js            ← The News page: reads the posts from Bluesky and writes them into the page

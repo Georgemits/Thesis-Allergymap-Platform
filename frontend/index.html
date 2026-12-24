@@ -39,32 +39,12 @@
 
       <!-- ── Symptom reports (js/crowdmap.js) ─────────────────────────── -->
       <section class="panel-card" data-for="crowd" aria-labelledby="crowdWhatTitle">
-        <h2 id="crowdWhatTitle" class="card-title" data-i18n>Shown on the map</h2>
-        <div class="variable-chips" id="crowdMeasures" role="group" aria-label="What the reports are read by" data-i18n-attr="aria-label"></div>
+        <h2 id="crowdWhatTitle" class="card-title" data-i18n>How to read it</h2>
         <p class="panel-note" data-i18n-html="crowd-colours">
           How participants say they feel, where they are. <strong>Colour</strong> is the mean score of
           the reports in an area (VAS 0–12). <strong>Opacity</strong> is how many reports the area has:
           one report is faint, a busy area is solid.
         </p>
-      </section>
-
-      <section class="panel-card" data-for="crowd" aria-labelledby="crowdWhenTitle">
-        <h2 id="crowdWhenTitle" class="card-title" data-i18n>Period</h2>
-        <div class="segmented segmented-4" role="group" aria-labelledby="crowdWhenTitle" id="crowdWindow">
-          <button type="button" data-hours="24" aria-pressed="false" data-i18n>24 hours</button>
-          <button type="button" data-hours="168" aria-pressed="true" data-i18n>7 days</button>
-          <button type="button" data-hours="720" aria-pressed="false" data-i18n>30 days</button>
-          <button type="button" data-period="range" aria-pressed="false" aria-controls="crowdDates" data-i18n>Dates</button>
-        </div>
-        <div class="control" id="crowdDates" hidden>
-          <div class="date-range">
-            <label class="date-field" for="crowdFrom"><span class="control-label" data-i18n>From</span>
-              <input type="date" id="crowdFrom" class="control-select" /></label>
-            <label class="date-field" for="crowdTo"><span class="control-label" data-i18n>To</span>
-              <input type="date" id="crowdTo" class="control-select" /></label>
-          </div>
-          <p class="panel-note" id="crowdDatesNote"></p>
-        </div>
         <div class="stations-control" id="crowdSimulatedRow" hidden>
           <label class="toggle-row" for="crowdSimulated">
             <input type="checkbox" id="crowdSimulated" aria-describedby="crowdSimNote" checked />
@@ -93,55 +73,8 @@
 
       <!-- ── Environment (js/map.js) ──────────────────────────────────── -->
       <section class="panel-card" data-for="env" aria-labelledby="whatTitle">
-        <h2 id="whatTitle" class="card-title" data-i18n>Shown on the map</h2>
-        <div class="category-tabs" id="categoryTabs" role="group" aria-label="Map category" data-i18n-attr="aria-label">
-          <button type="button" class="category-tab" disabled data-i18n>Loading…</button>
-        </div>
-        <div class="variable-chips" id="variableChips" role="group" aria-label="Variable" data-i18n-attr="aria-label"></div>
+        <h2 id="whatTitle" class="card-title" data-i18n>How to read it</h2>
         <p class="panel-note" id="categoryNote"></p>
-      </section>
-
-      <section class="panel-card" data-for="env" aria-labelledby="whenTitle">
-        <h2 id="whenTitle" class="card-title" data-i18n>Time</h2>
-        <div class="segmented segmented-2" role="group" aria-labelledby="whenTitle" id="modeControl">
-          <button type="button" data-mode="hourly" aria-pressed="true" data-i18n>Hour by hour</button>
-          <button type="button" data-mode="daily" aria-pressed="false" data-i18n>Past days</button>
-        </div>
-
-        <div class="control" id="hourlyControls">
-          <div class="time-head">
-            <span class="control-label" id="hourLabel" data-i18n>Hour</span>
-            <span class="time-readout" id="timeReadout" aria-live="polite">—</span>
-          </div>
-          <div class="slider-row">
-            <button type="button" id="playBtn" class="icon-button play-button" aria-label="Play through the hours" aria-pressed="false" disabled data-i18n-attr="aria-label">▶</button>
-            <input type="range" id="hourSlider" class="hour-slider" min="0" max="0" value="0" step="1"
-                   aria-labelledby="hourLabel" disabled />
-            <button type="button" id="nowBtn" class="btn-secondary btn-small" disabled data-i18n>Now</button>
-          </div>
-          <div class="slider-ends" aria-hidden="true">
-            <span id="sliderStart"></span><span id="sliderEnd"></span>
-          </div>
-        </div>
-
-        <div class="control" id="dailyControls" hidden>
-          <div class="date-range">
-            <label class="date-field" for="dayInput"><span class="control-label" data-i18n>From</span>
-              <input type="date" id="dayInput" class="control-select" /></label>
-            <label class="date-field" for="dayToInput"><span class="control-label" data-i18n>To</span>
-              <input type="date" id="dayToInput" class="control-select" /></label>
-          </div>
-          <div class="day-row">
-            <button type="button" id="dayPrev" class="icon-button" aria-label="Previous day" data-i18n-attr="aria-label">‹</button>
-            <p class="panel-note day-range-note" id="dayRangeNote" aria-live="polite"></p>
-            <button type="button" id="dayNext" class="icon-button" aria-label="Next day" data-i18n-attr="aria-label">›</button>
-          </div>
-          <div class="segmented segmented-2" role="group" aria-label="Statistic" id="statControl" data-i18n-attr="aria-label">
-            <button type="button" data-stat="mean" aria-pressed="true" data-i18n>Daily mean</button>
-            <button type="button" data-stat="max" aria-pressed="false" data-i18n>Daily maximum</button>
-          </div>
-        </div>
-
         <div class="stations-control" id="stationsControl">
           <label class="toggle-row" for="stationsToggle">
             <input type="checkbox" id="stationsToggle" aria-describedby="stationsNote" disabled />
@@ -199,10 +132,50 @@
         </ul>
       </footer>
     </aside>
+    <button type="button" class="panel-fold" id="panelFold" aria-controls="mapPanel" aria-expanded="true"><span aria-hidden="true"></span></button>
 
     <div class="map-stage is-waiting" id="mapStage">
       <div id="map" role="region"
            aria-label="Map of Greece. 'Environment' colours it by the selected variable; 'Symptom reports' shows where participants reported symptoms, coloured by the mean score and more opaque where there are more reports. Move over the map for values; select a place for details." data-i18n-attr="aria-label"></div>
+
+      <!-- A short line where the hidden controls come back from (js/mapfold.js). -->
+      <div class="controls-edge" id="controlsEdge" aria-hidden="true"></div>
+      <!-- Where, what, when: the one bar that says what the map shows (js/mapbar.js). -->
+      <div class="map-bar" id="mapBar" role="search" aria-label="Choose what the map shows" data-i18n-attr="aria-label">
+        <div class="bar-fields">
+          <button type="button" class="bar-field" data-field="where" aria-expanded="false" aria-controls="wherePanel">
+            <span class="bar-label" data-i18n>Where</span><span class="bar-value" id="barWhere" data-i18n>All of Greece</span></button>
+          <button type="button" class="bar-field" data-field="what" aria-expanded="false" aria-controls="whatPanel">
+            <span class="bar-label" data-i18n>What</span><span class="bar-value" id="barWhat">…</span></button>
+          <button type="button" class="bar-field" data-field="when" aria-expanded="false" aria-controls="whenPanel">
+            <span class="bar-label" data-i18n>When</span><span class="bar-value" id="barWhen">…</span></button>
+        </div>
+        <div class="bar-panel" id="wherePanel" role="group" aria-label="Where" data-i18n-attr="aria-label" hidden>
+          <input type="search" id="placeSearch" class="control-select" autocomplete="off" placeholder="Prefecture or city" aria-label="Prefecture or city" data-i18n-attr="placeholder aria-label" />
+          <ul id="placeList" class="place-list"></ul>
+        </div>
+        <div class="bar-panel" id="whatPanel" role="group" aria-label="What" data-i18n-attr="aria-label" hidden>
+          <div id="variableChoices" data-for="env"></div>
+          <div data-for="crowd">
+            <p class="card-title" data-i18n>Symptoms</p>
+            <div class="variable-chips" id="crowdMeasures" role="group" aria-label="What the reports are read by" data-i18n-attr="aria-label"></div>
+          </div>
+          <button type="button" class="btn-secondary btn-small bar-next" data-next="when" data-i18n>Next: the dates</button>
+        </div>
+        <div class="bar-panel" id="whenPanel" role="group" aria-label="When" data-i18n-attr="aria-label" hidden>
+          <div class="segmented" role="group" aria-label="Period" id="crowdWindow" data-for="crowd" data-i18n-attr="aria-label">
+            <button type="button" data-hours="24" aria-pressed="false" data-i18n>24 hours</button>
+            <button type="button" data-hours="168" aria-pressed="true" data-i18n>7 days</button>
+            <button type="button" data-hours="720" aria-pressed="false" data-i18n>30 days</button>
+          </div>
+          <div class="calendar">
+            <button type="button" class="icon-button" id="calendarBack" aria-label="Previous month" data-i18n-attr="aria-label">‹</button>
+            <div class="calendar-months" id="calendarMonths"></div>
+            <button type="button" class="icon-button" id="calendarForward" aria-label="Next month" data-i18n-attr="aria-label">›</button>
+          </div>
+          <p class="panel-note calendar-hint" id="calendarHint" aria-live="polite"></p>
+        </div>
+      </div>
 
       <div class="map-toolbar" id="mapToolbar">
         <!-- The two maps in one: what is in the air, and what people report. -->
@@ -226,6 +199,26 @@
           <span data-i18n>Grid lines</span>
         </label>
         <p class="map-notice" id="basemapNote" role="note" hidden></p>
+      </div>
+
+      <!-- The chosen day or days, and how they are read: hour by hour (one day), their mean or maximum. -->
+      <div class="time-dock" id="timeDock" role="group" aria-label="Time" data-for="env" data-i18n-attr="aria-label">
+        <div class="dock-row">
+          <button type="button" id="dayPrev" class="icon-button" aria-label="Previous day" data-i18n-attr="aria-label">‹</button>
+          <p class="dock-days" id="dockDays" aria-live="polite"></p>
+          <button type="button" id="dayNext" class="icon-button" aria-label="Next day" data-i18n-attr="aria-label">›</button>
+          <div class="segmented segmented-small" role="group" aria-label="Statistic" id="detailControl" data-i18n-attr="aria-label">
+            <button type="button" data-detail="hours" aria-pressed="true" data-i18n>Hours</button>
+            <button type="button" data-detail="mean" aria-pressed="false" data-i18n>Mean</button>
+            <button type="button" data-detail="max" aria-pressed="false" data-i18n>Maximum</button>
+          </div>
+        </div>
+        <div class="slider-row" id="hourlyControls">
+          <button type="button" id="playBtn" class="icon-button play-button" aria-label="Play through the hours" aria-pressed="false" disabled data-i18n-attr="aria-label">▶</button>
+          <input type="range" id="hourSlider" class="hour-slider" min="0" max="0" value="0" step="1" aria-label="Hour" disabled data-i18n-attr="aria-label" />
+          <span class="time-readout" id="timeReadout" aria-live="polite">—</span>
+          <button type="button" id="nowBtn" class="btn-secondary btn-small" disabled data-i18n>Now</button>
+        </div>
       </div>
 
       <p class="map-hint" id="mapHint" data-for="env" data-i18n>Move over the map for values, click for details.</p>

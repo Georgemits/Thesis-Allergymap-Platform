@@ -29,7 +29,10 @@ session cookie, which the browser only sends to the address that set it.
 | `scales.js`         | The colour classes: one flat colour per published level (allergens, particles) or per value class (temperature, humidity), from the scale the backend sends with each variable. Shared by the map and the health status page |
 | `mapstyle.js`       | The basemap (ES module): the MapLibre style around the data layers, for vector tiles and for the fallback without them; the fonts of the labels; the check that the tile server answers |
 | `maplayers.js`      | The data layers (ES module): one frame drawn by prefecture, by grid cell or as filled contours, the grid lines, hover and selection outlines, and reading the value at a point |
-| `map.js`           | The map page (ES module; MapLibre GL JS + the two modules above): categories and variables, views, time controls, legend, readout under the pointer, details of a prefecture, cell, city or station, ranking, markers, URL state |
+| `map.js`           | The map page (ES module; MapLibre GL JS + the modules it imports): variables, views, time, legend, readout under the pointer, details of a prefecture, cell, city or station, ranking, markers, URL state |
+| `mapbar.js`        | The bar over the map (ES module): *Where*, *What*, *When*, each with its panel; the list of places with its search and the calendar. Says what was chosen; `map.js` decides what it means |
+| `mapfold.js`       | The arrow on the panel's edge (ES module): slides the panel and the controls on the map away and back, keeping the map still, and calls the controls back while the pointer is where they stand |
+| `mixedframe.js`    | Several variables on one map (ES module, pure functions): the highest published level any of them has in each place, and which one has it |
 | `myhealth.js`       | The sections (tabs) of myHealth: asking who is signed in and showing a visitor the way to an account instead of the sections; then switching, the arrow keys, the open section in the page's #fragment, and starting a section's script the first time the section is opened |
 | `news.js`           | The News page: asks Bluesky's public service for the accounts' posts, puts them in one feed, newest first, and writes them into the page as text, links and pictures that are checked first. See *News* below |
 | `moved.js`          | Sends the old addresses (`health.html`, `dashboard.html`, `profile.html`) on to `myhealth.html`, keeping the query string and the #fragment |
@@ -211,7 +214,7 @@ Until September 2026 the frontend kept an anonymous device id in
 `localStorage` and offered it as a "transfer code" to copy to another device.
 That model, `identity.js`, and the `env.local.js` API-address override are gone.
 
-## The map (`index.html`, `js/map.js`, `js/maplayers.js`, `js/mapstyle.js`, `js/scales.js`)
+## The map (`index.html`, `js/map.js`, `js/mapbar.js`, `js/mapfold.js`, `js/mixedframe.js`, `js/maplayers.js`, `js/mapstyle.js`, `js/scales.js`)
 
 The landing page shows the environment across the whole of Greece. Its data
 is one value per cell of a 0.1° grid (about 11 × 9 km; 2,955 cells, 2,039 of
@@ -222,21 +225,52 @@ them on land) and one per prefecture, written by the collector
 | Request | When |
 |---|---|
 | `GET /api/env/grid` | Once: the cells, the variables with the scale each is read on, the three categories, the prefectures, and what is stored |
-| `GET /api/env/grid/times?variable=&kind=hourly|daily` | Per variable: the stored hours (slider range) or days (date picker range) |
+| `GET /api/env/grid/times?variable=&kind=hourly|daily` | Per variable: the stored hours (slider range) or days (the days open on the calendar) |
 | `GET /api/env/grid/hourly?variable=&at=` | One frame per slider position: a value per cell (`values`) and per prefecture (`region_values`); frames are kept in memory (up to 240) and the next hours are prefetched |
-| `GET /api/env/grid/daily?variable=&date=&stat=mean|max` (and `&to=` for a range of days) | One frame per day, or one for a whole range of days, in "Past days" |
+| `GET /api/env/grid/daily?variable=&date=&stat=mean|max` (and `&to=` for a range of days) | One frame per day, or one for a whole range of days |
 | `GET /api/env/grid/region?id=&at=` or `&date=` (and `&to=`) | On selecting a prefecture: every variable's mean over it and its highest cell |
 | `GET /api/env/grid/point?lat=&lon=&at=` | On selecting a cell: every variable in it, with its level, its prefecture, the nearest collected city and the nearest station |
 | `GET /api/env/map?offset_hours=` | The ten cities' own snapshots (markers, Google's pollen index in the details) |
 | `GET /api/env/stations?variable=&at=` | With "Measuring stations" on: every station measuring the variable, its hourly mean at the slider's hour and the model's value for its cell |
 | `GET /api/env/stations/<id>?variable=&hours=48` | On selecting a station: its last 48 h, summarised in one line of the details |
 
-**What is shown: three categories.** *Allergens* (the six pollen species),
-*Humidity and temperature*, and *Dust and particles* (Saharan dust, PM₁₀,
-PM₂.₅) are tabs; under them the variables of the chosen category are chips,
-and one variable is on the map at a time. The page remembers the variable
-last looked at in each category. A chip of an allergen in the participant's
-own profile says so in its tooltip.
+**One bar: where, what, when (`mapbar.js`).** The advisor asked (10 December
+2026) for one bar in the middle, like the search bar of a travel site, in
+place of the tabs and the *Time* box of the panel. It serves both maps
+(environment and symptom reports). Every choice takes effect at once, so the
+map behind an open panel already shows it.
+
+- *Where*: all of Greece, which is how the map opens; one of the collected
+  cities; or a prefecture. A search field finds them by either name, with or
+  without accents. The map goes there and the details of the place open (on
+  the reports map it only goes there). Selecting a place on the map or in the
+  ranking writes it in the bar too. `p=` in the URL.
+- *What*: *All allergens* or any of the six pollens, any of *Dust and
+  particles* (Saharan dust, PM₁₀, PM₂.₅), or temperature or humidity. The
+  first two groups can be chosen together; the weather is shown alone. With
+  all the allergens on, pressing one leaves only that one. What the page opened
+  on by itself is replaced by the first choice, not added to. Something always
+  stays chosen. On the reports map: the question the reports are read by.
+- *When*: a calendar of two months (one on a phone) where only the stored
+  days can be pressed. One click is one day; a second click makes it a range,
+  in either direction. The arrow keys move between the days. On the reports
+  map the last 24 hours, 7 or 30 days stand above it.
+
+Days chosen on one map are shown on the other too when the visitor switches,
+so that what was in the air and how people felt can be compared.
+
+**Several allergens together (`mixedframe.js`).** The concentrations of
+different pollens cannot be added: 100 grains/m³ are "moderate" for olive and
+"high" for grass. What they share is the published level, so each prefecture
+or cell takes the highest level any of the chosen has there, and the readout
+and the popup say which one that is ("because of: Olive"). Each value is
+turned into its level plus how far it is towards the next one; the whole part
+is exactly the published level, and the fraction only settles which of two
+equal levels leads, the order of the ranking and the contours of the smooth
+view. The page builds this from each variable's own frame, so the backend has
+no endpoint for it. If a variable has no frame at that time the status line
+says so and the map is of the others. A prefecture's level is the highest
+among the levels of its variables' means.
 
 **Three ways to see a frame** (the switch on the map, `view=` in the URL):
 
@@ -285,17 +319,29 @@ number of prefectures in the prefecture view, the share of the land cells in
 the other two. It collapses into one strip; on a phone it is a bar under the
 map and starts collapsed.
 
-**Time.** *Hour by hour* is a slider over every stored hour of the variable —
-the recent days and the forecast (up to five days ahead) — with a play
-button (one frame every 0.9 s) and "Now". *Past days* is a pair of date
-pickers, *From* and *To*, over the stored daily frames (up to six months back
-once the backfill has run). With the same day in both it shows that day's
-mean or maximum. With a later *To* it shows the whole range as one frame: the
-mean of the daily means, or the highest daily maximum ("Period mean",
-"Period maximum"). The arrows move the day, or the whole range keeping its
-length. A range may hold days that are not stored; the status line then says
-how many, and the frame is of the others. The range is `d` and `d2` in the
-page's address.
+**Time.** The dock under the map shows the chosen days, with arrows that move
+the day, or the whole range keeping its length. For one day that has stored
+hours (the recent days and the forecast, up to five days ahead) *Hours* gives
+a slider over the hours of that day, with a play button (one frame every
+0.9 s) and "Now"; moving to another day keeps the hour. *Mean* and *Maximum*
+show the day as a whole. Older days have only these two, and so has a range,
+which is one frame: the mean of the daily means, or the highest daily maximum.
+A range may hold days that are not stored; the status line then says how
+many, and the frame is of the others. In the page's address: `t` for an hour,
+`d` for a day and `d2` for the end of a range.
+
+**The whole width for the map (`mapfold.js`).** The arrow on the right edge
+of the panel, half way down, slides the panel out to the left and the two
+rows of controls (the bar, and the switches under it) out to the top; the
+same arrow, then on the left edge of the window, brings all of it back. The
+site's header stays. While they are away the two rows come down when the
+pointer goes where the bar stands (a short line marks the place; on a touch
+screen it is tapped), or when the Tab key enters them. They stay while a
+panel of the bar is open and leave shortly after the pointer does.
+A map somebody has moved stays exactly still on the screen; one that still shows the whole country is fitted to its new box. What is said only in
+the panel opens it again: the details asked for from a popup, and errors. The
+page always opens with everything in place. At 900 pixels or less the panel is
+under the map and there is no arrow.
 
 **Reading a value.** A one-line hint says how, until the first click: beside
 the map's controls on a wide screen, as a line between the map and the legend
@@ -309,10 +355,9 @@ the panel lists every factor's mean and highest cell there
 (`/api/env/grid/region`); a cell is outlined and the panel lists every factor
 in it (`/api/env/grid/point`); a city marker does the same for the city's
 cell and adds Google's pollen index where there is one. A popup on the map
-repeats the selected variable's value. In *Past days* a prefecture's panel
+repeats the value on the map. When days are shown as a whole, a prefecture's panel
 gives every factor's daily mean, or its mean over the chosen range of days
-(with the maximum chosen, the selected variable only, from the frame itself) and a cell's panel the selected
-variable only. Escape, the close button or a click on the sea deselects. Markers are real
+(with the maximum, only the chosen variables, from the frame itself) and a cell's panel only the chosen variables. Escape, the close button or a click on the sea deselects. Markers are real
 buttons (Tab reaches them, Enter or Space opens them), and the ranking list
 ("Highest first", by prefecture or by city) reaches every value without the
 map at all.
@@ -344,8 +389,8 @@ value is on top. A click, or Enter on a focused square, opens a popup —
 "Measured 31.0 µg/m³ at 14:00 · Model (cell) 24.0 µg/m³ · Difference +7.0"
 — and the details panel (measured, model and difference rows, the network,
 the observed hour, the station id, and one line summarising its last 48 h).
-The box is enabled only in *Hour by hour* and only for the particle
-variables; when the API answers 400 for a variable (Saharan dust) the box
+The box is enabled only by the hour and only for one particle variable
+alone; when the API answers 400 for a variable (Saharan dust) the box
 goes off with a note. In the forecast hours the squares disappear and the
 note says so, because a station has no future.
 
@@ -384,7 +429,7 @@ the folder, while the backend and the collector are images that have to be
 rebuilt, so the page also has to work for a while against the previous
 backend: without a value per prefecture the prefecture view and ranking are
 switched off (the borders stay) and the map opens on the cell view; without
-the weather variables that tab is disabled; and a variable whose frames have
+the weather variables the bar does not list them; and a variable whose frames have
 not been collected yet says so in the status line instead of showing an
 empty map without a reason.
 
@@ -412,19 +457,21 @@ uncoloured, and the legend says so.
 - Invent levels: the bands are the published ones, temperature and humidity
   get none, and a missing value is "no data", never "none".
 - Colour the sea, or anywhere outside Greece.
-- Guess at the time range: slider and date picker are bounded by what the
+- Guess at the time range: slider and calendar are bounded by what the
   backend says is stored, so a fresh installation simply shows fewer hours.
 
 **Default view and URL.** A signed-in participant with a profile starts on
-the allergen that affects them most. Otherwise the map opens on the pollen
-that is most pronounced right now relative to its scale, or, out of pollen
-season, whichever allergen or particle is. The map never waits more than
+the allergen that affects them most. Otherwise the map opens on all the
+allergens together or, when there is hardly any pollen in the cities, on the
+allergen or particle that is most pronounced right now relative to its scale.
+It opens on the present hour and on the whole of Greece. The map never waits more than
 1.5 s for the account before drawing. It opens fitted to the country and
 stays fitted when its box changes size (a window resized, a phone turned)
 until the camera is moved by a gesture, a control or a selection; after
 that a resize leaves the camera alone. The URL records the whole view, so it
 can be shared: `?v=olive_pollen&mode=hourly&view=regions&t=2026-11-06T15:00:00Z`,
-`?v=temperature_2m&mode=daily&view=smooth&d=2026-10-20&stat=max&grid=1`.
+`?v=temperature_2m&mode=daily&view=smooth&d=2026-10-20&stat=max&grid=1`,
+`?v=olive_pollen.birch_pollen&p=city:Athens`.
 
 ## Symptom reports on the map (`js/crowdmap.js`)
 
@@ -490,7 +537,7 @@ with the number of areas in each.
 **Simulated reports.** `backend/scripts/seed_crowd_reports.py` writes a
 simulated crowd so that the map can be judged before there are participants.
 The switch "Simulated reports" appears only when such reports are stored;
-while it is on, the toolbar carries a notice, and every count says how many
+while it is on, the toolbar and the legend carry a notice, and every count says how many
 of its reports are simulated. With it off the map shows real reports only.
 
 ## myHealth (`myhealth.html`, `js/myhealth.js`)

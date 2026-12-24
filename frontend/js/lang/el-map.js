@@ -1,6 +1,6 @@
 /**
  * lang/el-map.js — the Greek of the map page (index.html, js/map.js,
- * js/crowdmap.js). English on the left, Greek on the right; see
+ * js/crowdmap.js, js/mapbar.js). English on the left, Greek on the right; see
  * js/lang/el.js for how the Greek is written and js/i18n.js for how it is used.
  *
  * "Frame" (the values of one hour or one day) has no short Greek word here:
@@ -18,7 +18,6 @@ I18n.add("el", {
   "Loading the reports…": "Φορτώνουν οι αναφορές…",
   "Could not load the map data.": "Τα δεδομένα του χάρτη δεν μπόρεσαν να φορτωθούν.",
   "Retry": "Νέα προσπάθεια",
-  "Shown on the map": "Τι δείχνει ο χάρτης",
   "24 hours": "24 ώρες",
   "Simulated reports": "Προσομοιωμένες αναφορές",
   "In this period": "Σε αυτή την περίοδο",
@@ -26,9 +25,21 @@ I18n.add("el", {
   "Reports are stored at the exact position they were made from. The map never shows a single report: it counts them in areas that follow the zoom and are never smaller than about 450 m.": "Οι αναφορές αποθηκεύονται στην ακριβή θέση από όπου έγιναν. Ο χάρτης δεν δείχνει ποτέ μία μεμονωμένη αναφορά: τις μετράει σε περιοχές που ακολουθούν το ζουμ και δεν είναι ποτέ μικρότερες από περίπου 450 m.",
   "Method: colour by the level of the reported scores and opacity by the density of reports, as in the Allergymap allergens map (Kalogiros, Lagouvardos, Nikoletseas, Papadopoulos, Tzamalis, 2018).": "Μέθοδος: χρώμα ανάλογα με το επίπεδο των σκορ που αναφέρθηκαν και αδιαφάνεια ανάλογα με την πυκνότητα των αναφορών, όπως στον χάρτη αλλεργιογόνων του Allergymap (Kalogiros, Lagouvardos, Nikoletseas, Papadopoulos, Tzamalis, 2018).",
   "Scores: the VAS tool of the same platform, 0 (no symptoms) to 12 (a severe allergic outbreak).": "Σκορ: το εργαλείο VAS της ίδιας πλατφόρμας, από 0 (κανένα σύμπτωμα) έως 12 (σοβαρή αλλεργική κρίση).",
+  "How to read it": "Πώς διαβάζεται",
+  "Where": "Πού",
+  "All of Greece": "Όλη η Ελλάδα",
+  "What": "Τι",
+  "When": "Πότε",
+  "Symptoms": "Συμπτώματα",
+  "Next: the dates": "Επόμενο: ημερομηνίες",
+  "Hours": "Ώρες",
+  "Maximum": "Μέγιστο",
+  "Choose what the map shows": "Επιλέξτε τι δείχνει ο χάρτης",
+  "Prefecture or city": "Νομός ή πόλη",
+  "Previous month": "Προηγούμενος μήνας",
+  "Next month": "Επόμενος μήνας",
   "Time": "Χρόνος",
   "Hour by hour": "Ώρα με την ώρα",
-  "Past days": "Προηγούμενες ημέρες",
   "Hour": "Ώρα",
   "Now": "Τώρα",
   "Daily mean": "Ημερήσιος μέσος",
@@ -52,8 +63,6 @@ I18n.add("el", {
   "Colour classes": "Χρωματικές κλάσεις",
   "Map controls and readings": "Χειριστήρια και τιμές του χάρτη",
   "What the reports are read by": "Με ποια ερώτηση διαβάζονται οι αναφορές",
-  "Map category": "Κατηγορία του χάρτη",
-  "Variable": "Μεταβλητή",
   "Play through the hours": "Αναπαραγωγή ώρα με την ώρα",
   "Previous day": "Προηγούμενη ημέρα",
   "Next day": "Επόμενη ημέρα",
@@ -104,17 +113,26 @@ I18n.add("el", {
   "Moderate|upi": "Μέτριος",
   "High|upi": "Υψηλός",
   "Very High|upi": "Πολύ υψηλός",
+  "Stations measure one kind of particle each: choose one alone to see them.": "Οι σταθμοί μετρούν ένα είδος σωματιδίων τη φορά: επιλέξτε μόνο ένα για να τους δείτε.",
+  "All allergens": "Όλα τα αλλεργιογόνα",
+  "Every allergen together: each place shows the highest level any of them has there": "Όλα τα αλλεργιογόνα μαζί: κάθε περιοχή δείχνει το υψηλότερο επίπεδο που έχει εκεί κάποιο από αυτά",
+  "Shown one at a time: the weather has no allergy levels to compare.": "Εμφανίζονται ένα τη φορά: ο καιρός δεν έχει επίπεδα αλλεργίας για σύγκριση.",
+  "No days stored": "Χωρίς αποθηκευμένες ημέρες",
+  "{names}: each place shows the highest level any of them has there. Concentrations are not added up, because each has its own thresholds: choose one alone to see them.": "{names}: κάθε περιοχή δείχνει το υψηλότερο επίπεδο που έχει εκεί κάποιο από αυτά. Οι συγκεντρώσεις δεν προστίθενται, γιατί το καθένα έχει δικά του όρια: επιλέξτε μόνο ένα για να τα δείτε.",
+  "Hours are shown for one day: choose a single day": "Οι ώρες φαίνονται για μία ημέρα: επιλέξτε μόνο μία",
+  "No hours are stored for this day, only its mean and maximum": "Για αυτή την ημέρα δεν υπάρχουν αποθηκευμένες ώρες, μόνο ο μέσος και το μέγιστο",
+  "highest level of those chosen": "το υψηλότερο επίπεδο από όσα επιλέξατε",
+  "Levels of {names}, highest first": "Επίπεδα για {names}, πρώτα τα υψηλότερα",
+  "Nothing is stored for {names} at this time; the map is of the others.": "Δεν υπάρχουν αποθηκευμένα δεδομένα για {names} αυτή την ώρα. Ο χάρτης είναι για τα υπόλοιπα.",
+  "None of the chosen reaches the \"low\" level anywhere at this time.": "Κανένα από όσα επιλέξατε δεν φτάνει στο «χαμηλό» επίπεδο πουθενά αυτή την ώρα.",
+  "because of: {name}": "λόγω: {name}",
   "Period maximum": "Μέγιστο περιόδου",
   "Period mean": "Μέσος περιόδου",
-  "Not served by this backend yet: rebuild the backend and the collector.": "Αυτό το backend δεν το δίνει ακόμα: χρειάζεται rebuild το backend και ο συλλέκτης.",
   " · in your allergy profile": " · στο προφίλ αλλεργίας σας",
   " · no frames stored yet": " · χωρίς αποθηκευμένα δεδομένα ακόμα",
   "{label}, in {unit}. Levels: {source}.": "{label}, μονάδα {unit}. Επίπεδα: {source}.",
   "{label}, in {unit}. {source}": "{label}, μονάδα {unit}. {source}",
   "forecast": "πρόγνωση",
-  "no hours stored": "δεν υπάρχουν αποθηκευμένες ώρες",
-  "{n} days, Athens time": "{n} ημέρες, ώρα Αθήνας",
-  "One day, Athens time": "Μία ημέρα, ώρα Αθήνας",
   "Previous {days} days": "Προηγούμενες {days} ημέρες",
   "Next {days} days": "Επόμενες {days} ημέρες",
   "No estimates are stored for this hour.": "Δεν υπάρχουν αποθηκευμένες εκτιμήσεις για αυτή την ώρα.",
@@ -155,7 +173,7 @@ I18n.add("el", {
   "Nothing to rank yet.": "Δεν υπάρχει ακόμα τίποτα για κατάταξη.",
   "Show the first {n}": "Εμφάνιση των πρώτων {n}",
   "Show all {n}": "Εμφάνιση και των {n}",
-  "Stations report hourly means: switch to \"Hour by hour\" to see them.": "Οι σταθμοί δίνουν ωριαίους μέσους: επιλέξτε «Ώρα με την ώρα» για να τους δείτε.",
+  "Stations report hourly means: choose one day and \"Hours\" to see them.": "Οι σταθμοί δίνουν ωριαίους μέσους: επιλέξτε μία ημέρα και «Ώρες» για να τους δείτε.",
   "Hourly means measured by reference monitors, as squares beside the model field.": "Ωριαίοι μέσοι που μετρήθηκαν από σταθμούς αναφοράς, ως τετράγωνα δίπλα στο πεδίο του μοντέλου.",
   "Loading stations…": "Φορτώνουν οι σταθμοί…",
   "{n} station with a value within {hours} h of this hour; the model's value for each station's cell is in its popup.": "{n} σταθμός με τιμή μέσα σε {hours} ώρες από αυτή την ώρα. Η τιμή του μοντέλου για το κελί κάθε σταθμού είναι στο αναδυόμενο πλαίσιό του.",
@@ -178,8 +196,8 @@ I18n.add("el", {
   "Means of the days {days}, over the prefecture's land; \"highest cell\" is the cell with the highest mean of the period.": "Μέσοι των ημερών {days}, πάνω από την ξηρά του νομού. «Υψηλότερο κελί» είναι το κελί με τον υψηλότερο μέσο της περιόδου.",
   "Daily means for {day}, over the prefecture's land; \"highest cell\" is the cell with the highest daily mean.": "Ημερήσιοι μέσοι για {day}, πάνω από την ξηρά του νομού. «Υψηλότερο κελί» είναι το κελί με τον υψηλότερο ημερήσιο μέσο.",
   "No frame is stored for this time.": "Δεν είναι αποθηκευμένα δεδομένα για αυτή την ώρα.",
-  "Period maximum, {days}: each cell's highest hour of these days, averaged over the prefecture's land. Choose \"Period mean\" or \"Hour by hour\" for every factor.": "Μέγιστο περιόδου, {days}: η υψηλότερη ώρα κάθε κελιού μέσα σε αυτές τις ημέρες, ως μέσος πάνω από την ξηρά του νομού. Επιλέξτε «Μέσος περιόδου» ή «Ώρα με την ώρα» για όλους τους παράγοντες.",
-  "Daily maximum for {day}: each cell's highest hour of the day, averaged over the prefecture's land. Choose \"Daily mean\" or \"Hour by hour\" for every factor.": "Ημερήσιο μέγιστο για {day}: η υψηλότερη ώρα κάθε κελιού μέσα στην ημέρα, ως μέσος πάνω από την ξηρά του νομού. Επιλέξτε «Ημερήσιος μέσος» ή «Ώρα με την ώρα» για όλους τους παράγοντες.",
+  "Period maximum, {days}: each cell's highest hour of these days, averaged over the prefecture's land. Choose \"Mean\", or one day and \"Hours\", for every factor.": "Μέγιστο περιόδου, {days}: η υψηλότερη ώρα κάθε κελιού μέσα σε αυτές τις ημέρες, ως μέσος πάνω από την ξηρά του νομού. Επιλέξτε «Μέσος», ή μία ημέρα και «Ώρες», για όλους τους παράγοντες.",
+  "Daily maximum for {day}: each cell's highest hour of the day, averaged over the prefecture's land. Choose \"Mean\" or \"Hours\" for every factor.": "Ημερήσιο μέγιστο για {day}: η υψηλότερη ώρα κάθε κελιού μέσα στην ημέρα, ως μέσος πάνω από την ξηρά του νομού. Επιλέξτε «Μέσος» ή «Ώρες» για όλους τους παράγοντες.",
   "Could not load the other factors: {error}": "Οι άλλοι παράγοντες δεν μπόρεσαν να φορτωθούν: {error}",
   "Loading the other factors…": "Φορτώνουν οι άλλοι παράγοντες…",
   "Region": "Περιφέρεια",
@@ -200,8 +218,8 @@ I18n.add("el", {
   "{name}, {km} km": "{name}, {km} km",
   "Nearest station": "Κοντινότερος σταθμός",
   "{name}, {km} km: measured {figures} µg/m³ at {time}": "{name}, {km} km: μέτρηση {figures} µg/m³ στις {time}",
-  "{stat} of {days}, for the grid cell containing this point. Switch to \"Hour by hour\" for every factor at one hour.": "{stat}, {days}, για το κελί πλέγματος όπου βρίσκεται το σημείο. Επιλέξτε «Ώρα με την ώρα» για όλους τους παράγοντες μιας ώρας.",
-  "{stat} for {day}, for the grid cell containing this point. Switch to \"Hour by hour\" for every factor at one hour.": "{stat}, {day}, για το κελί πλέγματος όπου βρίσκεται το σημείο. Επιλέξτε «Ώρα με την ώρα» για όλους τους παράγοντες μιας ώρας.",
+  "{stat} of {days}, for the grid cell containing this point. Choose one day and \"Hours\" for every factor.": "{stat}, {days}, για το κελί πλέγματος όπου βρίσκεται το σημείο. Επιλέξτε μία ημέρα και «Ώρες» για όλους τους παράγοντες.",
+  "{stat} for {day}, for the grid cell containing this point. Choose one day and \"Hours\" for every factor.": "{stat}, {day}, για το κελί πλέγματος όπου βρίσκεται το σημείο. Επιλέξτε μία ημέρα και «Ώρες» για όλους τους παράγοντες.",
   "No frame is stored for this day.": "Δεν είναι αποθηκευμένα δεδομένα για αυτή την ημέρα.",
   "Google pollen index": "Δείκτης γύρης της Google",
   "no index for this plant": "δεν υπάρχει δείκτης για αυτό το φυτό",
@@ -283,9 +301,6 @@ I18n.add("el", {
   "all of them simulated": "όλες προσομοιωμένες",
   "Scores on the VAS scale, 0 to {max}. An area of about {size} × {size}, {period}; latest report {when}.": "Σκορ στην κλίμακα VAS, 0 έως {max}. Περιοχή περίπου {size} × {size}, {period}. Τελευταία αναφορά: {when}.",
   "Scores on the VAS scale, 0 to {max}. An area of about {size} × {size}, {period}.": "Σκορ στην κλίμακα VAS, 0 έως {max}. Περιοχή περίπου {size} × {size}, {period}.",
-  "One whole day, Athens time": "Μία ολόκληρη ημέρα, ώρα Αθήνας",
-  "{n} whole days, Athens time": "{n} ολόκληρες ημέρες, ώρα Αθήνας",
-  "; today counts up to now.": ". Η σημερινή ημέρα μετράει μέχρι αυτή τη στιγμή.",
   "{simulated} of the {total} reports on the map are simulated: made by a script to show the map working, not sent by anyone.": "{simulated} από τις {total} αναφορές του χάρτη είναι προσομοιωμένες: τις έφτιαξε ένα script για να φαίνεται πώς δουλεύει ο χάρτης, δεν τις έστειλε κανείς.",
   "A simulated crowd is stored for demonstration. Switch it on to see the map with many reports.": "Υπάρχει αποθηκευμένο ένα προσομοιωμένο πλήθος για επίδειξη. Ανοίξτε το για να δείτε τον χάρτη με πολλές αναφορές.",
   "Simulated reports: demonstration data": "Προσομοιωμένες αναφορές: δεδομένα επίδειξης",
@@ -330,4 +345,18 @@ I18n.add("el", {
   "Classes of 10 percentage points. No allergy threshold is published for relative humidity, so no level is named.": "Κλάσεις των 10 ποσοστιαίων μονάδων. Για τη σχετική υγρασία δεν έχει δημοσιευτεί όριο για αλλεργίες, γι' αυτό τα επίπεδα δεν έχουν όνομα.",
   "A prefecture's value is the average of the grid cells over its land, each cell counted by the area of it that lies in the prefecture; the highest cell is given beside it. The units are the 51 prefectures as they stood until 2010 (NUTS 2010 level 3) and Mount Athos.": "Η τιμή ενός νομού είναι ο μέσος όρος των κελιών του πλέγματος πάνω από την ξηρά του, το καθένα με βάρος την έκτασή του μέσα στον νομό. Δίπλα δίνεται το υψηλότερο κελί. Οι μονάδες είναι οι 51 νομοί όπως ήταν έως το 2010 (NUTS 2010, επίπεδο 3) και το Άγιον Όρος.",
   "Administrative boundaries: © EuroGeographics. Source: European Commission, Eurostat/GISCO": "Διοικητικά όρια: © EuroGeographics. Πηγή: Ευρωπαϊκή Επιτροπή, Eurostat/GISCO"
+});
+
+// ── What js/mapbar.js writes: the bar over the map ───────────────────────────
+I18n.add("el", {
+  "No prefecture or city with this name.": "Δεν υπάρχει νομός ή πόλη με αυτό το όνομα.",
+  "The map shows this day. Click a second day for a range.": "Ο χάρτης δείχνει αυτή την ημέρα. Επιλέξτε και δεύτερη για εύρος ημερών.",
+  "Click a day. A second click makes it a range of days.": "Επιλέξτε μία ημέρα. Με δεύτερη επιλογή γίνεται εύρος ημερών.",
+  ", today": ", σήμερα"
+});
+
+// ── What js/mapfold.js writes: the arrow on the panel's edge ─────────────────
+I18n.add("el", {
+  "Show the panel and the controls": "Εμφάνιση του πλαισίου και των επιλογών",
+  "Hide the panel and the controls": "Απόκρυψη του πλαισίου και των επιλογών"
 });

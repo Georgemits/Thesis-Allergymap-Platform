@@ -674,7 +674,7 @@ legend {
 }
 .muted { color: var(--text-secondary); }
 .btn-block { width: 100%; }
-.btn-small { padding: .35rem .9rem; font-size: var(--font-xs); }
+.btn-small { font-family: inherit; padding: .35rem .9rem; font-size: var(--font-xs); }
 .btn-secondary:focus-visible, .link-button:focus-visible, .text-link:focus-visible,
 .icon-button:focus-visible, .password-toggle:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
@@ -872,6 +872,52 @@ form[aria-busy="true"] { cursor: progress; }
   padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
   display: flex; flex-direction: column; gap: var(--space-2);
 }
+/* The arrow on the panel's edge (js/mapfold.js): it hides the panel and
+   the controls on the map together, so that the map has the whole width. */
+.map-layout { position: relative; }
+.map-layout > .map-panel { grid-area: 1 / 1; }
+.map-layout > .map-stage { grid-area: 1 / 2; }
+.panel-fold {
+  grid-area: 1 / 2; place-self: center start; z-index: 21;
+  display: grid; place-items: center; width: 1.5rem; height: 4rem; padding: 0;
+  border: 1px solid var(--border-firm); border-left: 0; border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--bg-surface); color: var(--accent); box-shadow: var(--shadow); cursor: pointer;
+}
+.panel-fold span { width: .55rem; height: .55rem; margin-left: .2rem; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(45deg); }
+.panel-fold[aria-expanded="false"] span { margin-left: -.2rem; transform: rotate(-135deg); }
+.panel-fold:hover { background: var(--accent); color: var(--text-on-accent); }
+.panel-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.controls-edge { display: none; }
+@media (min-width: 901px) {
+  /* The map's box takes the width at once; the panel and the controls slide
+     over it, by the times js/mapfold.js uses for the rest. */
+  .map-full .map-layout { grid-template-columns: minmax(0, 1fr); }
+  .map-full .map-layout > .map-stage, .map-full .panel-fold { grid-column: 1; }
+  .map-full .map-panel {
+    position: absolute; z-index: 20; top: 0; bottom: 0; left: 0; width: var(--fold-width);
+    translate: -100% 0; visibility: hidden;
+    transition: translate .32s cubic-bezier(.4, 0, .2, 1), visibility 0s .32s;
+  }
+  .map-full .map-bar, .map-full .map-toolbar {
+    translate: 0 -11rem; opacity: 0;
+    transition: translate .32s cubic-bezier(.4, 0, .2, 1), opacity .32s;
+  }
+  .map-full .map-hint { display: none; }
+  .map-full.map-unfolding .map-panel { translate: 0 0; visibility: visible; transition-delay: 0s; }
+  .map-full.controls-peek .map-bar, .map-full.controls-peek .map-toolbar { translate: 0 0; opacity: 1; }
+  .map-full .controls-edge {
+    display: grid; place-items: center; position: absolute; z-index: 6; top: 0; left: 50%;
+    width: 7rem; height: 1.1rem; margin-left: -3.5rem; cursor: pointer;
+  }
+  .map-full .controls-edge::after {
+    content: ""; width: 3rem; height: 4px; border-radius: var(--radius-pill); background: var(--accent); opacity: .55;
+  }
+  .fold-measure .map-panel, .fold-measure .map-bar, .fold-measure .map-toolbar { transition: none !important; }
+  .fold-measure .map-bar, .fold-measure .map-toolbar { translate: none !important; }
+}
+@media (min-width: 901px) and (prefers-reduced-motion: reduce) {
+  .map-full .map-panel, .map-full .map-bar, .map-full .map-toolbar { transition: none; }
+}
 .map-panel.is-refreshing .city-list { opacity: .6; transition: opacity .15s; }
 
 .panel-head { padding: 0 .15rem; }
@@ -895,19 +941,7 @@ form[aria-busy="true"] { cursor: progress; }
   background: var(--bg-elevated); border-radius: var(--radius-sm); padding: .45rem .6rem;
 }
 
-/* What is shown: three category tabs, then the variables of the chosen one. */
-.category-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
-.category-tab {
-  min-height: 2.9rem; padding: .35rem .4rem;
-  border: 1px solid var(--border-firm); border-radius: var(--radius-sm);
-  background: var(--bg-surface); color: var(--text-primary);
-  font: inherit; font-size: .78rem; font-weight: 600; line-height: 1.2; cursor: pointer;
-  transition: background .15s, border-color .15s, color .15s;
-}
-.category-tab:hover { border-color: var(--accent); color: var(--accent); }
-.category-tab[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }
-.category-tab:disabled { opacity: .5; cursor: not-allowed; }
-.category-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* What is shown: a chip for each variable or question. */
 .variable-chips { display: flex; flex-wrap: wrap; gap: .35rem; }
 .variable-chip {
   display: inline-flex; align-items: center; gap: .35rem;
@@ -921,24 +955,20 @@ form[aria-busy="true"] { cursor: progress; }
 .variable-chip.is-empty { border-style: dashed; color: var(--text-secondary); }
 .variable-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* Time controls: the hour slider with play / now, and the day picker. */
-.time-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
+/* The hour slider with play / now. */
 .time-readout { font-size: var(--font-sm); font-weight: 600; color: var(--text-primary); text-align: right; }
 .time-readout .badge { margin-left: .2rem; vertical-align: middle; }
-.slider-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .5rem; }
+/* The hidden attribute must win over the grid. */
+.slider-row[hidden] { display: none; }
+.slider-row { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: .5rem; }
 .play-button { width: 2rem; height: 2rem; font-size: .8rem; }
 .hour-slider { width: 100%; accent-color: var(--accent); cursor: pointer; margin: 0; }
 .hour-slider:disabled { cursor: not-allowed; opacity: .5; }
 .hour-slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.slider-ends { display: flex; justify-content: space-between; padding: 0 2.6rem 0 2.5rem; font-size: var(--font-xs); color: var(--text-secondary); }
-.day-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .4rem; }
-.day-row .icon-button { width: 2rem; height: 2rem; }
-.day-range-note { text-align: center; }
-/* A range of days: "From" and "To" side by side (both maps). */
+/* A range of days: "From" and "To" side by side (myHealth). */
 .date-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
 .date-field { display: grid; gap: .25rem; min-width: 0; }
 .date-range input[type="date"] { min-width: 0; padding-left: .45rem; padding-right: .3rem; }
-#crowdDates { margin-top: var(--space-2); }
 
 /* The stations control: a native checkbox with its label and a one-line
    status (what is shown, or why nothing can be). */
@@ -995,6 +1025,8 @@ form[aria-busy="true"] { cursor: progress; }
 .map-stage { position: relative; min-height: 0; overflow: hidden; background: #a9c8de; }
 /* Until there is a map (the grid still loading, or not collected yet), its
    overlays stay out of sight. */
+.map-stage.is-waiting .map-bar,
+.map-stage.is-waiting .time-dock,
 .map-stage.is-waiting .map-toolbar,
 .map-stage.is-waiting .map-hint,
 .map-stage.is-waiting .map-legend { visibility: hidden; }
@@ -1004,8 +1036,79 @@ form[aria-busy="true"] { cursor: progress; }
   text-align: center; color: var(--text-primary); background: var(--bg-canvas); font-size: var(--font-sm);
 }
 
+/* The bar over the map (js/mapbar.js): three fields in one pill, and under it
+   the panel of the field that is open. */
+.map-bar { position: absolute; top: .75rem; left: 50%; transform: translateX(-50%); z-index: 8; width: min(42rem, calc(100% - 7.5rem)); }
+.bar-fields {
+  display: grid; grid-template-columns: 1fr 1.15fr 1.15fr;
+  background: var(--bg-surface); border: 1px solid var(--border-firm); border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-lifted), var(--shadow);
+}
+.bar-field {
+  position: relative; display: grid; gap: .05rem; min-width: 0; padding: .5rem 1.4rem .55rem;
+  border: 0; border-radius: var(--radius-pill); background: none; font: inherit; text-align: left; cursor: pointer;
+}
+.bar-field + .bar-field::before { content: ""; position: absolute; left: 0; top: 25%; height: 50%; border-left: 1px solid var(--border-firm); }
+.bar-field:hover { background: var(--bg-elevated); }
+.bar-field[aria-expanded="true"] { background: var(--accent); }
+.bar-field[aria-expanded="true"] > span { color: var(--text-on-accent); }
+.bar-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bar-label { font-size: var(--font-xs); font-weight: 700; color: var(--accent); }
+.bar-value { font-size: var(--font-sm); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar-panel {
+  position: absolute; top: calc(100% + .5rem); left: 0; right: 0; padding: var(--space-3);
+  max-height: calc(100vh - var(--header-height) - 7rem); overflow-y: auto;
+  background: var(--bg-surface); border: 1px solid var(--border-firm); border-radius: 1.25rem;
+  box-shadow: 0 12px 32px -8px rgba(0, 52, 98, .35);
+}
+.place-list { list-style: none; margin-top: var(--space-1); max-height: 19rem; overflow-y: auto; }
+.place-group { padding: .7rem .75rem .2rem; font-size: var(--font-xs); font-weight: 700; color: var(--text-secondary); }
+.place-none { padding: .75rem; font-size: var(--font-sm); color: var(--text-secondary); }
+.place-option {
+  width: 100%; padding: .5rem .75rem; border: 0; border-radius: var(--radius-sm); background: none;
+  font: inherit; font-size: var(--font-sm); font-weight: 600; color: var(--text-primary); text-align: left; cursor: pointer;
+}
+.place-option small { font-weight: 500; color: var(--text-secondary); }
+.place-option:hover { background: var(--bg-elevated); }
+.place-option[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent); }
+.place-option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.choice-group { display: grid; gap: .5rem; }
+.choice-group + .choice-group { margin-top: var(--space-3); }
+.bar-panel .card-title { margin-bottom: .1rem; }
+.bar-next { display: block; margin: var(--space-3) 0 0 auto; }
+.calendar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: .5rem; }
+.map-layout[data-source="crowd"] .calendar { margin-top: var(--space-3); }
+.calendar-months { display: grid; align-items: start; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-4); }
+.calendar-month { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.calendar-month caption { padding: .3rem 0 .6rem; font-size: var(--font-sm); font-weight: 700; color: var(--accent); }
+.calendar-month th { padding-bottom: .3rem; font-size: .68rem; font-weight: 600; color: var(--text-secondary); }
+.calendar-month td { padding: 1px 0; }
+.calendar-day {
+  display: block; width: 100%; height: 2.25rem; border: 0; background: none;
+  font: inherit; font-size: var(--font-sm); font-weight: 600; color: var(--text-primary); cursor: pointer;
+}
+.calendar-day:hover { box-shadow: inset 0 0 0 1.5px var(--accent); border-radius: var(--radius-sm); }
+.calendar-day:disabled { color: var(--border-firm); font-weight: 500; cursor: default; box-shadow: none; }
+.calendar-day.is-today { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.calendar-day.is-chosen { background: var(--accent-tint); color: var(--accent); }
+.calendar-day.is-end { background: var(--accent); color: var(--text-on-accent); border-radius: var(--radius-sm); }
+.calendar-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.calendar-hint { margin-top: var(--space-2); text-align: center; }
+
+/* The dock under the map: the chosen days, how they are read, the hours. On
+   a wide map it stands between the legend and the scale. */
+.time-dock {
+  position: absolute; left: 18.6rem; bottom: 2.1rem; z-index: 5; width: min(31rem, calc(100% - 27rem));
+  display: grid; gap: .45rem; padding: .5rem .7rem;
+  background: rgba(255, 255, 255, .97); border: 1px solid var(--border-firm); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.dock-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.dock-row .icon-button { flex: none; width: 2rem; height: 2rem; }
+.dock-row .segmented { margin-left: auto; }
+.dock-days { font-size: var(--font-sm); font-weight: 600; text-align: center; white-space: nowrap; }
+
 .map-toolbar {
-  position: absolute; top: .75rem; left: .75rem; z-index: 5; max-width: calc(100% - 4.5rem);
+  position: absolute; top: 5rem; left: .75rem; z-index: 5; max-width: calc(100% - 4.5rem);
   display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
 }
 .view-switch {
@@ -1023,7 +1126,7 @@ form[aria-busy="true"] { cursor: progress; }
 .chip-toggle input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Said once, beside the map's controls, until the first click. */
 .map-hint {
-  position: absolute; right: 3.6rem; top: .8rem; z-index: 4;
+  position: absolute; right: .75rem; top: 8.3rem; z-index: 4;
   width: max-content; max-width: calc(100% - 34rem);
   background: rgba(255, 255, 255, .95); border: 1px solid var(--border); border-radius: var(--radius-pill);
   padding: .38rem .9rem; font-size: var(--font-xs); color: var(--text-primary);
@@ -1294,17 +1397,27 @@ form[aria-busy="true"] { cursor: progress; }
     border: none; border-top: 1px solid var(--border-firm); border-radius: 0; box-shadow: none;
   }
   .maplibregl-ctrl-bottom-right { max-width: none; }
+  .time-dock {
+    position: static; flex: none; width: auto;
+    border: none; border-top: 1px solid var(--border-firm); border-radius: 0; box-shadow: none;
+  }
 }
 
 @media (max-width: 900px) {
   .map-body { display: block; height: auto; overflow: visible; }
   .map-body .site-header { position: sticky; top: calc(-1 * var(--utility-height)); }
   .map-layout { display: flex; flex-direction: column; }
+  .panel-fold { display: none; }       /* the panel is under the map, not beside it */
   .map-stage { order: -1; overflow: visible; }
   #map { flex: none; height: 60vh; min-height: 22rem; }
   .map-panel { border-right: none; border-top: 1px solid var(--border-firm); overflow: visible; padding: var(--space-3) var(--space-2); }
   .hover-readout { display: none; }   /* touch screens have no hover; tap for details */
-  .map-toolbar { top: .5rem; left: .5rem; gap: .35rem; }
+  /* The bar is a strip of its own above the map; the toolbar starts under it. */
+  .map-bar { position: relative; top: auto; left: auto; transform: none; order: -1; flex: none; width: auto; height: 4.5rem; padding: .5rem; }
+  .bar-field { padding: .4rem .8rem .45rem; }
+  .bar-value { font-size: var(--font-xs); }
+  .bar-panel { top: 100%; left: .5rem; right: .5rem; padding: var(--space-2); max-height: 75vh; }
+  .map-toolbar { top: 5rem; left: .5rem; gap: .35rem; }
   .view-switch button { padding: .35rem .55rem; font-size: var(--font-xs); }
   .chip-toggle { padding: .32rem .65rem .32rem .55rem; font-size: var(--font-xs); }
   /* The toolbar wraps onto a second row here, so the hint cannot sit over
@@ -1675,7 +1788,7 @@ form[aria-busy="true"] { cursor: progress; }
 @media (prefers-reduced-motion: reduce) {
   .skeleton-row { animation: none; }
   .city-dot, .station-square, .legend-caret, .nav-links a, .nav-cta, .nav-account,
-  .category-tab, .variable-chip, .health-page .card, .tab-list [role="tab"] { transition: none; }
+  .variable-chip, .health-page .card, .tab-list [role="tab"] { transition: none; }
 }
 
 /* ── News: what two organisations post on Bluesky, as one feed (news.html, js/news.js) ── */

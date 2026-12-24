@@ -46,7 +46,7 @@
  * - "Cells": the squares exactly as counted, one flat colour per class.
  *
  * Simulated reports (backend/scripts/seed_crowd_reports.py) are drawn only
- * while the "Simulated reports" switch is on; the map then carries a notice,
+ * while the "Simulated reports" switch is on; the map and its legend then say so,
  * and every count says how many of its reports are simulated.
  *
  * An ES module used by js/map.js, which owns the map and tells this module
@@ -63,9 +63,7 @@ export const CROWD_WINDOWS = [
   { hours: 168, label: I18n.t("7 days"), text: I18n.t("the last 7 days"), sentence: I18n.t("in the last 7 days") },
   { hours: 720, label: I18n.t("30 days"), text: I18n.t("the last 30 days"), sentence: I18n.t("in the last 30 days") },
 ];
-//: A range of days ("Dates") opens on this many days, ending today, and may
-//: not be longer than the backend serves.
-const DEFAULT_RANGE_DAYS = 3;
+//: A range of days may not be longer than the backend serves.
 const MAX_RANGE_DAYS = 366;
 const DAYS_TIME_ZONE = "Europe/Athens";
 export const CROWD_VIEWS = ["heat", "cells"];
@@ -204,26 +202,12 @@ export class CrowdMap {
     if (map) map.on("moveend", this._onMoveEnd);
 
     $("crowdWindow").addEventListener("click", (event) => {
-      const button = event.target.closest("button[data-hours], button[data-period]");
+      const button = event.target.closest("button[data-hours]");
       if (!button) return;
-      if (button.dataset.period === "range") {
-        if (this.period === "range") return;
-        this.period = "range";
-        this._keepRangeValid();
-      } else {
-        this.period = "hours";
-        this.hours = Number(button.dataset.hours);
-      }
+      this.period = "hours";
+      this.hours = Number(button.dataset.hours);
       this._periodChanged();
     });
-    const onDate = (edited) => (event) => {
-      if (!isDay(event.target.value)) return;      // cleared, or still being typed
-      this[edited] = event.target.value;
-      this._keepRangeValid(edited);
-      this._periodChanged();
-    };
-    $("crowdFrom").addEventListener("change", onDate("from"));
-    $("crowdTo").addEventListener("change", onDate("to"));
     $("crowdMeasures").addEventListener("click", (event) => {
       const button = event.target.closest("button[data-measure]");
       if (!button) return;
@@ -251,23 +235,33 @@ export class CrowdMap {
 
   // ── The period ───────────────────────────────────────────────────────────
   /**
-   * Make `from`..`to` a range the backend serves: both set, in order, not
-   * in the future, not too long. The end the visitor did not touch gives way.
-   * @param {"from"|"to"} [edited] the end that was just chosen
+   * Show the reports of whole days (Athens time), both ends included.
+   * @param {string} from @param {string} to "YYYY-MM-DD", in order
    */
-  _keepRangeValid(edited = "to") {
+  setDays(from, to) {
+    this.period = "range";
+    this.from = from;
+    this.to = to;
+    this._keepRangeValid();
+    this._periodChanged();
+  }
+
+  /** Make `from`..`to` a range the backend serves: not in the future, not too long. */
+  _keepRangeValid() {
     const last = today();
-    if (!isDay(this.to)) this.to = last;
-    if (!isDay(this.from)) this.from = shiftDay(this.to, -(DEFAULT_RANGE_DAYS - 1));
     if (this.to > last) this.to = last;
-    if (this.from > last) this.from = last;
-    if (this.from > this.to) {
-      if (edited === "from") this.to = this.from; else this.from = this.to;
-    }
-    if (daysBetween(this.from, this.to) + 1 > MAX_RANGE_DAYS) {
-      if (edited === "from") this.to = shiftDay(this.from, MAX_RANGE_DAYS - 1);
-      else this.from = shiftDay(this.to, -(MAX_RANGE_DAYS - 1));
-    }
+    if (this.from > this.to) this.from = this.to;
+    if (daysBetween(this.from, this.to) + 1 > MAX_RANGE_DAYS) this.from = shiftDay(this.to, -(MAX_RANGE_DAYS - 1));
+  }
+
+  /** The first and last day of the calendar: the past the backend serves, up to today. */
+  dayLimits() {
+    return { min: shiftDay(today(), -(MAX_RANGE_DAYS - 1)), max: today() };
+  }
+
+  /** The name of the question the reports are read by. */
+  measureName() {
+    return (this.payload?.measures || []).find((m) => m.key === this.measure)?.label || I18n.t("All symptoms");
   }
 
   _periodChanged() {
@@ -423,6 +417,7 @@ export class CrowdMap {
       if (requestId === this.requestId) {
         this.loading = false;
         this.render();
+        this.onChange();         // the names of the questions came with the answer
       }
     }
   }
@@ -644,20 +639,6 @@ export class CrowdMap {
     $("crowdWindow").querySelectorAll("button[data-hours]").forEach((button) => {
       button.setAttribute("aria-pressed", String(!range && Number(button.dataset.hours) === this.hours));
     });
-    $("crowdWindow").querySelector('button[data-period="range"]').setAttribute("aria-pressed", String(range));
-    $("crowdDates").hidden = !range;
-    if (range) {
-      const last = today();
-      // Either end may be moved past the other; the other then follows it.
-      $("crowdFrom").value = this.from;
-      $("crowdFrom").max = last;
-      $("crowdTo").value = this.to;
-      $("crowdTo").max = last;
-      const days = daysBetween(this.from, this.to) + 1;
-      $("crowdDatesNote").textContent =
-        (days === 1 ? I18n.t("One whole day, Athens time") : I18n.t("{n} whole days, Athens time", { n: wholeFormat.format(days) })) +
-        (this.to === last ? I18n.t("; today counts up to now.") : ".");
-    }
     $("crowdViewControl").querySelectorAll("button[data-crowd-view]").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.crowdView === this.view));
     });
@@ -745,7 +726,9 @@ export class CrowdMap {
       });
     }
     $("crowdLegendTitle").textContent = I18n.t("{measure}: mean score", { measure: payload.measure_label });
-    $("crowdLegendUnit").textContent = `VAS 0–${payload.scale_max}`;
+    // Said here too, not only in the toolbar, which can be out of sight (js/mapfold.js).
+    $("crowdLegendUnit").textContent = `VAS 0–${payload.scale_max}`
+      + (this.simulated && payload.reports.simulated ? ` · ${I18n.t("Simulated reports: demonstration data")}` : "");
     const strip = $("crowdLegendStrip");
     strip.textContent = "";
     // How many of the areas on screen fall in each class.

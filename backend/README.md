@@ -1070,7 +1070,9 @@ on the real grid reads its own cell), the correlation routes' city scope
 (judged from the coordinates) and the cleanup script. Install it with
 `pip install -r requirements-dev.txt`; without it those tests are skipped.
 
-Two test files are about the frontend. `test_frontend_news.py` keeps the
+Three test files are about the frontend. `test_frontend_mapbar.py` keeps the
+bar over the map whole and checks that the variables it combines share the
+same five levels. `test_frontend_news.py` keeps the
 News page from turning other people's posts into markup, and its links and
 pictures checked (see *News* in `frontend/README.md`). `test_frontend_i18n.py` reads the pages,
 their scripts and the Greek texts (`frontend/js/lang/`) as text, without a
